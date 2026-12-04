@@ -1,4 +1,4 @@
-export type HeroModelId = 'liquid' | 'singularity' | 'gyroscope' | 'prism';
+export type HeroModelId = 'mobius' | 'liquid' | 'singularity' | 'gyroscope' | 'prism';
 
 export interface HeroModelOption {
   id: HeroModelId;
@@ -9,6 +9,13 @@ export interface HeroModelOption {
 }
 
 export const HERO_MODELS: HeroModelOption[] = [
+  {
+    id: 'mobius',
+    label: '无限莫比乌斯',
+    enLabel: 'Stopless Möbius',
+    desc: '源自无限实验室标志的斜置立体莫比乌斯光学玻璃丝带 + 永动穿梭流光脊线',
+    enDesc: 'Signature sculpted optical-glass Möbius infinity ribbon with perpetual luminous pulse',
+  },
   {
     id: 'singularity',
     label: '引力黑洞',

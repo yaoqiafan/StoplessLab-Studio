@@ -192,7 +192,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         <div
           role="tablist"
           aria-label={pick('切换首页 3D 折射模型', 'Switch 3D Hero Model')}
-          className="pointer-events-auto inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 sm:gap-1 rounded-full border border-white/12 bg-[#0a0d18]/80 p-1 sm:p-1.5 backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.55)]"
+          className="pointer-events-auto inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 sm:gap-1 rounded-2xl sm:rounded-full border border-white/12 bg-[#0a0d18]/80 p-1 sm:p-1.5 backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.55)]"
         >
           {HERO_MODELS.map((m) => {
             const active = modelId === m.id;

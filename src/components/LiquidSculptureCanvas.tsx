@@ -18,6 +18,7 @@ import { buildLiquidRig } from './hero3d/liquidModel';
 import { buildSingularityRig } from './hero3d/singularityModel';
 import { buildGyroscopeRig } from './hero3d/gyroscopeModel';
 import { buildPrismRig } from './hero3d/prismModel';
+import { buildMobiusRig } from './hero3d/mobiusModel';
 
 interface LiquidSculptureCanvasProps {
   modelId: HeroModelId;
@@ -38,6 +39,8 @@ const PERF_WARMUP_FRAMES = 90;
 
 function buildHeroModelRig(id: HeroModelId, ctx: RigBuildContext, maxAnisotropy: number): ActiveModelRig {
   switch (id) {
+    case 'mobius':
+      return buildMobiusRig(ctx);
     case 'liquid':
       return buildLiquidRig(ctx);
     case 'singularity':
@@ -117,6 +120,7 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
     // stageShift：取景区中心相对画布中心的世界单位偏移，相机整体下移使场景上移居中
     let camDist = 6;
     let stageShift = 0;
+    let activeFrame = FRAME;
     const computeFraming = () => {
       const cw = width();
       const ch = height();
@@ -127,7 +131,7 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
       const stageH = hasStage && stage ? stage.offsetHeight : ch;
       const stageW = hasStage && stage ? stage.offsetWidth : cw;
       const stageCy = hasStage && stage ? stage.offsetTop + stage.offsetHeight / 2 : ch / 2;
-      const visH = Math.max((2 * FRAME.radiusV * ch) / stageH, (2 * FRAME.radiusH * ch) / stageW);
+      const visH = Math.max((2 * activeFrame.radiusV * ch) / stageH, (2 * activeFrame.radiusH * ch) / stageW);
       camDist = visH / (2 * tanHalfFov);
       stageShift = ((ch / 2 - stageCy) * visH) / ch;
     };
@@ -248,6 +252,15 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
       rootModelGroup.add(next.group);
       bloomPass.strength = next.bloom?.strength ?? BLOOM.strength;
       bloomPass.radius = next.bloom?.radius ?? BLOOM.radius;
+      const nextFrame = next.frame ?? FRAME;
+      if (nextFrame.radiusV !== activeFrame.radiusV || nextFrame.radiusH !== activeFrame.radiusH) {
+        // 换取景半径：相机距离直接跳到位（背景平面同步铺满视锥，屏幕上背景不变，新模型本身就在缩放入场）
+        activeFrame = nextFrame;
+        computeFraming();
+        fitBackdropToFrustum();
+        camera.position.z = camDist;
+        camera.position.y = -stageShift;
+      }
       rootModelGroup.scale.setScalar(0.84);
       perfWarmup = PERF_WARMUP_FRAMES;
     };

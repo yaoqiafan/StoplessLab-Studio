@@ -25,7 +25,7 @@ function AppShell() {
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [selectedNote, setSelectedNote] = useState<LabNoteItem | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [heroModel, setHeroModel] = useState<HeroModelId>('singularity');
+  const [heroModel, setHeroModel] = useState<HeroModelId>('mobius');
   const [autoRotate, setAutoRotate] = useState(true);
   const [cursorMode, setCursorMode] = useState<CursorMode>('default');
   const [emailCopied, setEmailCopied] = useState(false);

@@ -33,6 +33,8 @@ export interface ActiveModelRig {
   dispose: () => void;
   /** 可选的逐模型泛光覆盖（例如黑洞需要更收敛的光晕，避免溢入事件视界） */
   bloom?: { strength: number; radius: number };
+  /** 可选的逐模型取景半径（默认 FRAME）：竖长 / 窄体模型可在竖屏上放得更大 */
+  frame?: { radiusV: number; radiusH: number };
 }
 
 /** 统一收集模型创建的 GPU 资源，切换模型 / 卸载时一次性释放 */
