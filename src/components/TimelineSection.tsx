@@ -14,7 +14,7 @@ export const TimelineSection: React.FC = () => {
     >
       <div className="mb-8 sm:mb-10">
         <p className="text-xs font-semibold uppercase tracking-[0.22em] text-violet-300/90">
-          04 // EVOLUTION
+          05 // EVOLUTION
         </p>
         <h2 className="font-display mt-2 text-2xl sm:text-5xl font-bold tracking-tight text-white">
           {pick('实验室轨迹', 'Lab Evolution')}

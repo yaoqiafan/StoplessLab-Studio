@@ -12,11 +12,14 @@ import {
   Share2,
   Sparkles,
   Volume2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { siteConfig, type ProjectItem } from '../data/site';
 import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
 import { labNotes, type LabNoteItem } from '../data/notes';
+import { TOOL_REGISTRY } from '../tools/registry';
+import { ToolIcon } from '../tools/ToolIcon';
 import { useLocale } from '../i18n/LocaleContext';
 
 interface CommandPaletteProps {
@@ -30,6 +33,7 @@ interface CommandPaletteProps {
   onToggleAudio: () => void;
   onCopyEmail: () => void;
   onOpenShareCard: () => void;
+  onOpenTool: (toolId: string) => void;
   onSelectProject: (project: ProjectItem) => void;
   onSelectNote: (note: LabNoteItem) => void;
 }
@@ -39,6 +43,7 @@ interface ActionEntry {
   group: string;
   label: string;
   hint?: string;
+  keywords?: string;
   icon: React.ReactNode;
   run: () => void;
 }
@@ -54,6 +59,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleAudio,
   onCopyEmail,
   onOpenShareCard,
+  onOpenTool,
   onSelectProject,
   onSelectNote,
 }) => {
@@ -107,6 +113,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         hint: '#works',
         icon: <Compass className="h-4 w-4 text-indigo-300" />,
         run: () => scrollTo('works'),
+      },
+      {
+        id: 'nav-tools',
+        group: pick('快速跳转', 'Navigation'),
+        label: pick('前往无限实验室每日工具箱', 'Jump to Daily Toolkit'),
+        hint: '#tools',
+        keywords: 'toolkit 工具箱 tools 实用小工具',
+        icon: <Wrench className="h-4 w-4 text-sky-300" />,
+        run: () => scrollTo('tools'),
       },
       {
         id: 'nav-notes',
@@ -224,6 +239,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     }));
 
+    const toolEntries: ActionEntry[] = TOOL_REGISTRY.map((t) => ({
+      id: `tool-${t.id}`,
+      group: pick('每日工具箱', 'Daily Toolkit'),
+      label: `${pick('打开工具：', 'Launch Tool: ')}${locale === 'zh' ? t.name : t.nameEn}`,
+      hint: t.badge,
+      keywords: [t.id, t.name, t.nameEn, ...t.keywords].join(' '),
+      icon: <ToolIcon icon={t.icon} className="h-4 w-4 text-sky-300" />,
+      run: () => {
+        onClose();
+        onOpenTool(t.id);
+      },
+    }));
+
     const noteEntries: ActionEntry[] = labNotes.map((n) => ({
       id: `note-${n.id}`,
       group: pick('实验笔记', 'Lab Notes'),
@@ -236,7 +264,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     }));
 
-    return [...controlEntries, ...modelEntries, ...projectEntries, ...noteEntries, ...navEntries];
+    return [
+      ...toolEntries,
+      ...controlEntries,
+      ...modelEntries,
+      ...projectEntries,
+      ...noteEntries,
+      ...navEntries,
+    ];
   }, [
     audioPlaying,
     autoRotate,
@@ -245,6 +280,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onClose,
     onCopyEmail,
     onOpenShareCard,
+    onOpenTool,
     onSelectModel,
     onSelectNote,
     onSelectProject,
@@ -261,7 +297,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       (a) =>
         a.label.toLowerCase().includes(q) ||
         a.group.toLowerCase().includes(q) ||
-        (a.hint?.toLowerCase().includes(q) ?? false),
+        (a.hint?.toLowerCase().includes(q) ?? false) ||
+        (a.keywords?.toLowerCase().includes(q) ?? false),
     );
   }, [actions, query]);
 
@@ -290,8 +327,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={pick(
-                  '搜索作品、实验笔记、切换 3D 模型或中英语言...',
-                  'Search projects, lab notes, 3D models, or switch language...',
+                  '搜索每日工具 (Modbus/JSON/配色/番茄钟)、作品、笔记或 3D 模型...',
+                  'Search daily tools (Modbus/JSON/Color/Timer), works, notes, or 3D models...',
                 )}
                 className="w-full bg-transparent text-sm text-white placeholder-slate-500 outline-none"
               />

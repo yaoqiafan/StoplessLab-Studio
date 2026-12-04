@@ -4,7 +4,7 @@ import { Command, Globe } from 'lucide-react';
 import { siteConfig } from '../data/site';
 import { useLocale } from '../i18n/LocaleContext';
 
-export type NavSectionId = 'hero' | 'bento' | 'works' | 'notes' | 'timeline' | 'contact';
+export type NavSectionId = 'hero' | 'bento' | 'works' | 'tools' | 'notes' | 'timeline' | 'contact';
 
 interface FloatingNavProps {
   activeSection: NavSectionId;
@@ -26,6 +26,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
     { id: 'hero', label: pick('首页', 'Home'), href: '#hero', hideOnXs: true },
     { id: 'bento', label: pick('空间', 'Studio'), href: '#bento' },
     { id: 'works', label: pick('作品', 'Works'), href: '#works' },
+    { id: 'tools', label: pick('工具', 'Tools'), href: '#tools' },
     { id: 'notes', label: pick('笔记', 'Notes'), href: '#notes' },
     { id: 'timeline', label: pick('轨迹', 'Journey'), href: '#timeline', hideOnXs: true },
     { id: 'contact', label: pick('联系', 'Contact'), href: '#contact' },
@@ -64,7 +65,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
               <a
                 key={item.id}
                 href={item.href}
-                className={`relative rounded-full px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
+                className={`relative rounded-full px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
                   item.hideOnXs ? 'hidden sm:inline-flex' : 'inline-flex'
                 } ${isActive ? 'text-[#05060B]' : 'text-slate-300/85 hover:text-white'}`}
               >

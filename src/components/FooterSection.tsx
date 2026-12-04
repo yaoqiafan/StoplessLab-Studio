@@ -28,7 +28,7 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
         <div className="flex flex-col items-start justify-between gap-7 lg:flex-row lg:items-end">
           <div className="max-w-xl">
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-indigo-300/90">
-              05 // START A CONVERSATION
+              06 // START A CONVERSATION
             </p>
             <h2 className="font-display mt-3 text-2xl sm:text-5xl font-bold tracking-tight text-white">
               {pick('有酷炫的想法？', 'Got an ambitious idea?')}

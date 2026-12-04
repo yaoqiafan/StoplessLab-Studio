@@ -38,7 +38,7 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
       <div className="mb-8 sm:mb-10 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300/90">
-            03 // LAB NOTES &amp; CHANGELOG
+            04 // LAB NOTES &amp; CHANGELOG
           </p>
           <h2 className="font-display mt-2 text-2xl sm:text-5xl font-bold tracking-tight text-white">
             {pick('实验笔记与发版日志', 'Lab Notes & Releases')}

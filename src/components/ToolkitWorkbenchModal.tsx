@@ -1,0 +1,247 @@
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Link2, Search, ShieldCheck, X } from 'lucide-react';
+import { TOOL_REGISTRY } from '../tools/registry';
+import { getCategoryAccent, ToolIcon } from '../tools/ToolIcon';
+import { useLocale } from '../i18n/LocaleContext';
+
+interface ToolkitWorkbenchModalProps {
+  activeToolId: string | null;
+  onSelectTool: (toolId: string) => void;
+  onClose: () => void;
+  onNotify: (msg: string) => void;
+}
+
+const MOBILE_CHIP_LABELS: Record<string, { zh: string; en: string }> = {
+  modbus: { zh: '工控报文', en: 'Modbus' },
+  json: { zh: 'JSON 代码', en: 'JSON' },
+  image: { zh: '图片压缩', en: 'Image' },
+  color: { zh: '配色对比', en: 'Color' },
+  timestamp: { zh: '时间戳/密钥', en: 'Time/UUID' },
+  focus: { zh: '番茄待办', en: 'Focus' },
+};
+
+export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
+  activeToolId,
+  onSelectTool,
+  onClose,
+  onNotify,
+}) => {
+  const { locale, pick } = useLocale();
+  const [sidebarQuery, setSidebarQuery] = useState('');
+
+  const activeTool = useMemo(
+    () => (activeToolId ? TOOL_REGISTRY.find((t) => t.id === activeToolId) ?? null : null),
+    [activeToolId],
+  );
+
+  const filteredTools = useMemo(() => {
+    const q = sidebarQuery.trim().toLowerCase();
+    if (!q) return TOOL_REGISTRY;
+    return TOOL_REGISTRY.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.nameEn.toLowerCase().includes(q) ||
+        t.badge.toLowerCase().includes(q) ||
+        t.keywords.some((k) => k.toLowerCase().includes(q)),
+    );
+  }, [sidebarQuery]);
+
+  useEffect(() => {
+    if (!activeTool) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeTool, onClose]);
+
+  const handleCopyDeepLink = () => {
+    if (!activeTool) return;
+    const url = `${window.location.origin}${window.location.pathname}#tool/${activeTool.id}`;
+    if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(url);
+    onNotify(`${pick('已复制直达书签链接：', 'Copied tool bookmark: ')}#tool/${activeTool.id}`);
+  };
+
+  const ActiveComponent = activeTool?.component;
+  const activeAccent = activeTool ? getCategoryAccent(activeTool.category) : null;
+
+  return (
+    <AnimatePresence>
+      {activeTool && ActiveComponent && activeAccent && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-2.5 sm:p-6 backdrop-blur-lg"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            transition={{ duration: 0.2 }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={locale === 'zh' ? activeTool.name : activeTool.nameEn}
+            className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#090c17]/96 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)]"
+          >
+            {/* 顶部工作台标题栏 */}
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-white/[0.02] px-4 py-3.5 sm:px-6">
+              <div className="flex min-w-0 items-center gap-3">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${activeAccent.iconBox}`}
+                >
+                  <ToolIcon icon={activeTool.icon} className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="truncate text-sm sm:text-base font-bold text-white">
+                      {locale === 'zh' ? activeTool.name : activeTool.nameEn}
+                    </h3>
+                    <span
+                      className={`hidden sm:inline-flex font-mono-tabular rounded-full border px-2 py-0.5 text-[10px] ${activeAccent.badge}`}
+                    >
+                      {activeTool.badge}
+                    </span>
+                  </div>
+                  <p className="hidden sm:block truncate text-xs text-slate-400">
+                    {locale === 'zh' ? activeTool.shortDesc : activeTool.shortDescEn}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyDeepLink}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-300/40 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                  title={pick('复制此工具的直达书签链接', 'Copy direct bookmark link')}
+                >
+                  <Link2 className="h-3.5 w-3.5 text-sky-300" />
+                  <span className="hidden sm:inline">{pick('复制直达链接', 'Copy Link')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label={pick('关闭工具箱', 'Close workbench')}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* 手机端横向工具快速切换条 */}
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/10 bg-black/25 px-3 py-2 md:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {TOOL_REGISTRY.map((tool) => {
+                const isActive = tool.id === activeTool.id;
+                const chip = MOBILE_CHIP_LABELS[tool.id];
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => onSelectTool(tool.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-gradient-to-r from-sky-200 via-white to-indigo-200 text-[#05060B] font-semibold'
+                        : 'border border-white/10 bg-white/[0.04] text-slate-300'
+                    }`}
+                  >
+                    <ToolIcon icon={tool.icon} className="h-3.5 w-3.5" />
+                    <span className="whitespace-nowrap">
+                      {chip
+                        ? locale === 'zh'
+                          ? chip.zh
+                          : chip.en
+                        : locale === 'zh'
+                          ? tool.name.slice(0, 4)
+                          : tool.nameEn.split(' ')[0]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 主工作区：左侧工具列表（桌面）+ 右侧懒加载面板 */}
+            <div className="flex min-h-0 flex-1">
+              <aside className="hidden md:flex md:w-64 shrink-0 flex-col border-r border-white/10 bg-black/30 p-3">
+                <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2">
+                  <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <input
+                    value={sidebarQuery}
+                    onChange={(e) => setSidebarQuery(e.target.value)}
+                    placeholder={pick('筛选工具...', 'Filter tools...')}
+                    className="w-full bg-transparent text-xs text-white placeholder-slate-500 outline-none"
+                  />
+                </div>
+
+                <div className="mt-3 flex-1 space-y-1 overflow-y-auto pr-0.5">
+                  {filteredTools.map((tool) => {
+                    const isActive = tool.id === activeTool.id;
+                    const accent = getCategoryAccent(tool.category);
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => onSelectTool(tool.id)}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors cursor-pointer ${
+                          isActive
+                            ? 'border border-sky-300/35 bg-sky-500/12 text-white shadow-[0_0_20px_rgba(56,189,248,0.12)]'
+                            : 'border border-transparent text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${accent.iconBox}`}
+                        >
+                          <ToolIcon icon={tool.icon} className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-semibold">
+                            {locale === 'zh' ? tool.name : tool.nameEn}
+                          </div>
+                          <div className="font-mono-tabular truncate text-[10px] text-slate-500">
+                            {tool.badge}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3 py-2 text-[11px] text-emerald-200/90">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>{pick('纯本地计算 · 零数据上传', 'Local-only · Zero upload')}</span>
+                </div>
+              </aside>
+
+              {/* 活跃工具渲染区 */}
+              <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6">
+                <Suspense
+                  fallback={
+                    <div className="flex h-64 flex-col items-center justify-center gap-3 text-slate-400">
+                      <div className="h-7 w-7 animate-spin rounded-full border-2 border-white/15 border-t-sky-300" />
+                      <span className="text-xs">
+                        {pick('正在按需加载工具模块...', 'Loading tool module...')}
+                      </span>
+                    </div>
+                  }
+                >
+                  <ActiveComponent key={activeTool.id} onNotify={onNotify} />
+                </Suspense>
+              </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};

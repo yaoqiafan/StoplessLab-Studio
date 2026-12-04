@@ -6,25 +6,38 @@ import { FloatingNav, type NavSectionId } from './components/FloatingNav';
 import { HeroSection } from './components/HeroSection';
 import { BentoSection } from './components/BentoSection';
 import { WorksSection } from './components/WorksSection';
+import { ToolkitSection } from './components/ToolkitSection';
 import { LabNotesSection } from './components/LabNotesSection';
 import { TimelineSection } from './components/TimelineSection';
 import { FooterSection } from './components/FooterSection';
 import { ProjectModal } from './components/ProjectModal';
 import { NoteModal } from './components/NoteModal';
 import { ShareCardModal } from './components/ShareCardModal';
+import { ToolkitWorkbenchModal } from './components/ToolkitWorkbenchModal';
 import { CommandPalette } from './components/CommandPalette';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import { BackToTop } from './components/BackToTop';
 import type { HeroModelId } from './data/heroModels';
+import { TOOL_REGISTRY } from './tools/registry';
 import { useAmbientAudio } from './hooks/useAmbientAudio';
 import { useGitHubStats, type GitHubRepoStats } from './hooks/useGitHubStats';
 import { LocaleProvider, useLocale } from './i18n/LocaleContext';
+
+function parseToolIdFromHash(hash: string): string | null {
+  const match = hash.match(/^#tool\/([a-z0-9-]+)$/i);
+  if (!match) return null;
+  const id = match[1].toLowerCase();
+  return TOOL_REGISTRY.some((t) => t.id === id) ? id : null;
+}
 
 function AppShell() {
   const { pick } = useLocale();
   const [activeSection, setActiveSection] = useState<NavSectionId>('hero');
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [selectedNote, setSelectedNote] = useState<LabNoteItem | null>(null);
+  const [activeToolId, setActiveToolId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseToolIdFromHash(window.location.hash) : null,
+  );
   const [shareOpen, setShareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [heroModel, setHeroModel] = useState<HeroModelId>('mobius');
@@ -76,6 +89,39 @@ function AppShell() {
     window.setTimeout(() => setEmailCopied(false), 2200);
   }, [pick, showToast]);
 
+  const handleOpenTool = useCallback((toolId: string) => {
+    setActiveToolId(toolId);
+    const targetHash = `#tool/${toolId}`;
+    if (window.location.hash !== targetHash) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}${targetHash}`,
+      );
+    }
+  }, []);
+
+  const handleCloseTool = useCallback(() => {
+    setActiveToolId(null);
+    if (window.location.hash.startsWith('#tool/')) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+    }
+  }, []);
+
+  // 监听 #tool/<id> 书签直达与外部 hash 变更
+  useEffect(() => {
+    const onHashChange = () => {
+      const id = parseToolIdFromHash(window.location.hash);
+      if (id) setActiveToolId(id);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   // 全局 Cmd/Ctrl + K 打开命令面板
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -90,7 +136,15 @@ function AppShell() {
 
   // 滚动监听高亮当前导航板块
   useEffect(() => {
-    const sectionIds: NavSectionId[] = ['hero', 'bento', 'works', 'notes', 'timeline', 'contact'];
+    const sectionIds: NavSectionId[] = [
+      'hero',
+      'bento',
+      'works',
+      'tools',
+      'notes',
+      'timeline',
+      'contact',
+    ];
     const elements = sectionIds
       .map((id) => document.getElementById(id))
       .filter((el): el is HTMLElement => Boolean(el));
@@ -167,6 +221,12 @@ function AppShell() {
           onCursorModeChange={setCursorMode}
         />
 
+        {/* 无限实验室 · 每日实用工具箱（100% 本地按需懒加载） */}
+        <ToolkitSection
+          onOpenTool={handleOpenTool}
+          onCursorModeChange={setCursorMode}
+        />
+
         {/* 纯静态 Lab Notes 实验笔记与发版日志 */}
         <LabNotesSection
           onSelectNote={setSelectedNote}
@@ -206,6 +266,14 @@ function AppShell() {
         onNotify={showToast}
       />
 
+      {/* 每日实用工具箱工作台弹窗 */}
+      <ToolkitWorkbenchModal
+        activeToolId={activeToolId}
+        onSelectTool={handleOpenTool}
+        onClose={handleCloseTool}
+        onNotify={showToast}
+      />
+
       {/* 全局 ⌘K 命令面板 */}
       <CommandPalette
         open={commandOpen}
@@ -218,6 +286,7 @@ function AppShell() {
         onToggleAudio={toggleAudio}
         onCopyEmail={handleCopyEmail}
         onOpenShareCard={() => setShareOpen(true)}
+        onOpenTool={handleOpenTool}
         onSelectProject={setSelectedProject}
         onSelectNote={setSelectedNote}
       />
