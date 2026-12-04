@@ -12,10 +12,13 @@ import {
   X,
 } from 'lucide-react';
 import { siteConfig, type ProjectItem } from '../data/site';
+import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
 
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
+  modelId: HeroModelId;
+  onSelectModel: (id: HeroModelId) => void;
   autoRotate: boolean;
   onToggleAutoRotate: () => void;
   audioPlaying: boolean;
@@ -36,6 +39,8 @@ interface ActionEntry {
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
   onClose,
+  modelId,
+  onSelectModel,
   autoRotate,
   onToggleAutoRotate,
   audioPlaying,
@@ -162,8 +167,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     }));
 
-    return [...controlEntries, ...navEntries, ...projectEntries];
-  }, [audioPlaying, autoRotate, onClose, onCopyEmail, onSelectProject, onToggleAudio, onToggleAutoRotate]);
+    const modelEntries: ActionEntry[] = HERO_MODELS.map((m) => ({
+      id: `model-${m.id}`,
+      group: '切换 3D 折射模型',
+      label: `切换首页 3D：${m.label} (${m.enLabel})${modelId === m.id ? ' · 当前' : ''}`,
+      hint: '3D Glass',
+      icon: <Move3d className="h-4 w-4 text-sky-300" />,
+      run: () => {
+        onSelectModel(m.id);
+        onClose();
+        document.getElementById('hero')?.scrollIntoView({ behavior: 'smooth' });
+      },
+    }));
+
+    return [...modelEntries, ...controlEntries, ...navEntries, ...projectEntries];
+  }, [audioPlaying, autoRotate, modelId, onClose, onCopyEmail, onSelectModel, onSelectProject, onToggleAudio, onToggleAutoRotate]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

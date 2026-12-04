@@ -10,12 +10,14 @@ import { FooterSection } from './components/FooterSection';
 import { ProjectModal } from './components/ProjectModal';
 import { CommandPalette } from './components/CommandPalette';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
+import type { HeroModelId } from './data/heroModels';
 import { useAmbientAudio } from './hooks/useAmbientAudio';
 
 export function App() {
   const [activeSection, setActiveSection] = useState<NavSectionId>('hero');
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [heroModel, setHeroModel] = useState<HeroModelId>('liquid');
   const [autoRotate, setAutoRotate] = useState(true);
   const [cursorMode, setCursorMode] = useState<CursorMode>('default');
   const [emailCopied, setEmailCopied] = useState(false);
@@ -107,8 +109,10 @@ export function App() {
       />
 
       <main>
-        {/* 方案二：3D 沉浸式液态铬金首屏 */}
+        {/* 方案二：4 款可选半透明光学折射 3D 首屏 */}
         <HeroSection
+          modelId={heroModel}
+          onSelectModel={setHeroModel}
           autoRotate={autoRotate}
           onToggleAutoRotate={() => setAutoRotate((v) => !v)}
           onSelectProject={setSelectedProject}
@@ -145,6 +149,8 @@ export function App() {
       <CommandPalette
         open={commandOpen}
         onClose={() => setCommandOpen(false)}
+        modelId={heroModel}
+        onSelectModel={setHeroModel}
         autoRotate={autoRotate}
         onToggleAutoRotate={() => setAutoRotate((v) => !v)}
         audioPlaying={audioPlaying}

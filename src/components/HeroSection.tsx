@@ -4,12 +4,15 @@ import { ArrowDownRight, ArrowUpRight, Move3d, Sparkles } from 'lucide-react';
 import { siteConfig, type ProjectItem } from '../data/site';
 import { ProjectVisual } from './ProjectVisual';
 import type { CursorMode } from './CustomCursor';
+import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
 
 const LiquidSculptureCanvas = lazy(() =>
   import('./LiquidSculptureCanvas').then((m) => ({ default: m.LiquidSculptureCanvas })),
 );
 
 interface HeroSectionProps {
+  modelId: HeroModelId;
+  onSelectModel: (id: HeroModelId) => void;
   autoRotate: boolean;
   onToggleAutoRotate: () => void;
   onSelectProject: (project: ProjectItem) => void;
@@ -17,16 +20,16 @@ interface HeroSectionProps {
 }
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
+  modelId,
+  onSelectModel,
   autoRotate,
   onToggleAutoRotate,
   onSelectProject,
   onCursorModeChange,
 }) => {
   const { scrollY } = useScroll();
-  // 随滚轮自然缩小、后退并淡出，丝滑衔接下方的 Bento 网格
   const heroScale = useTransform(scrollY, [0, 700], [1, 0.92]);
   const heroOpacity = useTransform(scrollY, [0, 620], [1, 0.25]);
-  const titleY = useTransform(scrollY, [0, 620], [0, -75]);
 
   const heroCards = siteConfig.projects.filter((p) => p.featuredInHero).slice(0, 3);
 
@@ -35,14 +38,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       id="hero"
       className="relative flex min-h-screen w-full flex-col justify-between overflow-hidden pt-24 pb-10"
     >
-      {/* 深空极光环境光晕 */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-24 left-1/2 h-[540px] w-[880px] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(99,102,241,0.28)_0%,rgba(56,189,248,0.14)_36%,transparent_72%)] blur-3xl" />
-        <div className="absolute bottom-10 left-1/4 h-[360px] w-[420px] rounded-full bg-fuchsia-500/10 blur-[120px]" />
-        <div className="absolute inset-0 bg-grid-obsidian opacity-65 [mask-image:radial-gradient(ellipse_at_center,black_38%,transparent_80%)]" />
-      </div>
+      {/* 语义化主标题（视觉排版已绘入 WebGL 内部以实现真实物理玻璃折射） */}
+      <h1 className="sr-only">
+        {siteConfig.heroWordmark} — {siteConfig.heroSubtitle}
+      </h1>
 
-      {/* 顶部微标语 */}
+      {/* 顶部微标语 + 3D 自转开关 */}
       <div className="relative z-20 mx-auto flex w-full max-w-7xl items-center justify-between px-6 sm:px-8 pt-2">
         <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.16em] text-slate-300 backdrop-blur-md">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]" />
@@ -59,23 +60,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         </button>
       </div>
 
-      {/* 方案二灵魂：3D 液态铬金舞台 + 超大排版 + 悬浮曲面预览卡 */}
+      {/* 全宽 3D 半透明折射舞台：背景 STOPLESSLAB 与极光在 WebGL 中被前方 3D 玻璃真实折射 */}
       <motion.div
         style={{ scale: heroScale, opacity: heroOpacity }}
-        className="relative z-10 mx-auto my-auto flex w-full max-w-7xl flex-1 items-center justify-center px-4 sm:px-8"
+        className="relative z-10 mx-auto my-auto flex w-full max-w-[1440px] flex-1 items-center justify-center px-2 sm:px-6"
       >
-        {/* 巨幅背景排版 */}
-        <motion.div
-          style={{ y: titleY }}
-          className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center select-none"
-        >
-          <h1 className="font-display text-center text-[15vw] sm:text-[13vw] lg:text-[138px] font-extrabold leading-[0.86] tracking-[-0.055em] text-transparent bg-clip-text bg-gradient-to-b from-white via-white/90 to-slate-400/35 drop-shadow-[0_12px_45px_rgba(129,140,248,0.18)]">
-            {siteConfig.heroWordmark}
-          </h1>
-        </motion.div>
-
-        {/* 中央可拖拽 3D 液态金属雕塑 */}
-        <div className="relative z-20 h-[400px] sm:h-[500px] lg:h-[560px] w-full max-w-[780px]">
+        <div className="relative z-20 h-[390px] sm:h-[460px] lg:h-[510px] w-full">
           <Suspense
             fallback={
               <div className="flex h-full w-full items-center justify-center">
@@ -84,6 +74,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             }
           >
             <LiquidSculptureCanvas
+              modelId={modelId}
               autoRotate={autoRotate}
               onPointerHoverChange={(hovering) =>
                 onCursorModeChange(hovering ? 'drag3d' : 'default')
@@ -92,7 +83,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </Suspense>
         </div>
 
-        {/* 桌面端环绕雕塑的 3 张透视玻璃作品悬浮卡（呼应方案二构图） */}
+        {/* 桌面端环绕雕塑的 3 张透视玻璃作品悬浮卡 */}
         {heroCards[0] && (
           <motion.button
             type="button"
@@ -104,9 +95,9 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             onMouseEnter={() => onCursorModeChange('view')}
             onMouseLeave={() => onCursorModeChange('default')}
             style={{ transform: 'perspective(900px) rotateY(14deg) rotateZ(-2deg)' }}
-            className="hidden xl:block absolute left-8 top-[14%] z-30 w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/75 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-indigo-300/50 transition-colors cursor-pointer"
+            className="hidden xl:block absolute left-8 top-[12%] z-30 w-52 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-indigo-300/50 transition-colors cursor-pointer"
           >
-            <div className="relative h-28 w-full overflow-hidden rounded-xl">
+            <div className="relative h-24 w-full overflow-hidden rounded-xl">
               <ProjectVisual
                 preset={heroCards[0].visualPreset}
                 coverImage={heroCards[0].coverImage}
@@ -136,9 +127,9 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             onMouseEnter={() => onCursorModeChange('view')}
             onMouseLeave={() => onCursorModeChange('default')}
             style={{ transform: 'perspective(900px) rotateY(16deg) rotateZ(2deg)' }}
-            className="hidden xl:block absolute left-14 bottom-[10%] z-30 w-60 rounded-2xl border border-white/15 bg-[#0b0e1a]/75 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-sky-300/50 transition-colors cursor-pointer"
+            className="hidden xl:block absolute left-14 bottom-[9%] z-30 w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-sky-300/50 transition-colors cursor-pointer"
           >
-            <div className="relative h-28 w-full overflow-hidden rounded-xl">
+            <div className="relative h-24 w-full overflow-hidden rounded-xl">
               <ProjectVisual
                 preset={heroCards[1].visualPreset}
                 coverImage={heroCards[1].coverImage}
@@ -165,9 +156,9 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             onMouseEnter={() => onCursorModeChange('view')}
             onMouseLeave={() => onCursorModeChange('default')}
             style={{ transform: 'perspective(900px) rotateY(-15deg) rotateZ(-1.5deg)' }}
-            className="hidden xl:block absolute right-10 bottom-[14%] z-30 w-60 rounded-2xl border border-white/15 bg-[#0b0e1a]/75 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-violet-300/50 transition-colors cursor-pointer"
+            className="hidden xl:block absolute right-10 bottom-[12%] z-30 w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-violet-300/50 transition-colors cursor-pointer"
           >
-            <div className="relative h-28 w-full overflow-hidden rounded-xl">
+            <div className="relative h-24 w-full overflow-hidden rounded-xl">
               <ProjectVisual
                 preset={heroCards[2].visualPreset}
                 coverImage={heroCards[2].coverImage}
@@ -184,14 +175,46 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         )}
       </motion.div>
 
-      {/* 底部简介 + 双按钮 CTA + 拖拽提示 */}
-      <div className="relative z-20 mx-auto flex w-full max-w-7xl flex-col items-center gap-6 px-6 text-center">
-        <div className="max-w-2xl space-y-2.5">
+      {/* 底部：4 款折射模型实时切换胶囊 + 简介 + CTA */}
+      <div className="relative z-20 mx-auto flex w-full max-w-7xl flex-col items-center gap-5 px-6 text-center">
+        {/* 实时 3D 半透明折射模型切换器 */}
+        <div
+          role="tablist"
+          aria-label="切换首页 3D 折射模型"
+          className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/12 bg-[#0a0d18]/80 p-1.5 backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.55)]"
+        >
+          {HERO_MODELS.map((m) => {
+            const active = modelId === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSelectModel(m.id)}
+                className={`relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  active ? 'text-[#05060B]' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="heroModelPill"
+                    transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                    className="absolute inset-0 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 shadow-[0_0_22px_rgba(129,140,248,0.55)]"
+                  />
+                )}
+                <span className="relative z-10">{m.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="max-w-2xl space-y-2">
           <p className="text-sm sm:text-base font-medium tracking-[0.12em] text-indigo-200/90">
             {siteConfig.heroSubtitle}
           </p>
           <p className="text-xs sm:text-sm leading-relaxed text-slate-400">
-            {siteConfig.heroDescription}
+            {HERO_MODELS.find((m) => m.id === modelId)?.desc ?? siteConfig.heroDescription}
           </p>
         </div>
 
@@ -211,12 +234,6 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           >
             <span>进入 Bento 空间</span>
           </a>
-        </div>
-
-        <div className="flex items-center gap-2 text-[11px] tracking-[0.2em] text-slate-500 uppercase">
-          <span>Drag sculpture to rotate</span>
-          <span>·</span>
-          <span>Scroll to enter studio</span>
         </div>
       </div>
     </section>
