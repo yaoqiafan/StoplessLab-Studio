@@ -1,0 +1,379 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Aperture,
+  ArrowUpRight,
+  Box,
+  Check,
+  Code2,
+  Compass,
+  Copy,
+  Cpu,
+  Film,
+  Layers,
+  Music,
+  Pause,
+  Play,
+  Sparkles,
+  Volume2,
+} from 'lucide-react';
+import { siteConfig, type CapabilityItem, type ProjectItem } from '../data/site';
+import { SpotlightCard } from './SpotlightCard';
+import { ProjectVisual } from './ProjectVisual';
+import type { CursorMode } from './CustomCursor';
+
+interface BentoSectionProps {
+  audioPlaying: boolean;
+  onToggleAudio: () => void;
+  onCopyEmail: () => void;
+  emailCopied: boolean;
+  onSelectProject: (project: ProjectItem) => void;
+  onCursorModeChange: (mode: CursorMode) => void;
+}
+
+const iconMap: Record<CapabilityItem['icon'], React.FC<{ className?: string }>> = {
+  film: Film,
+  box: Box,
+  sparkles: Sparkles,
+  code: Code2,
+  layers: Layers,
+  aperture: Aperture,
+  cpu: Cpu,
+  music: Music,
+  compass: Compass,
+};
+
+export const BentoSection: React.FC<BentoSectionProps> = ({
+  audioPlaying,
+  onToggleAudio,
+  onCopyEmail,
+  emailCopied,
+  onSelectProject,
+  onCursorModeChange,
+}) => {
+  const [timeParts, setTimeParts] = useState({ hhmm: '21:08', sec: '00', date: '' });
+  const [hoveredCap, setHoveredCap] = useState<CapabilityItem | null>(null);
+
+  useEffect(() => {
+    const updateClock = () => {
+      const now = new Date();
+      const fmtTime = new Intl.DateTimeFormat('en-GB', {
+        timeZone: siteConfig.timezone,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(now);
+      const [hh, mm, ss] = fmtTime.split(':');
+      const fmtDate = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: siteConfig.timezone,
+        month: 'short',
+        day: 'numeric',
+        weekday: 'short',
+      }).format(now);
+      setTimeParts({ hhmm: `${hh}:${mm}`, sec: ss, date: fmtDate });
+    };
+
+    updateClock();
+    const timer = window.setInterval(updateClock, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const bentoProjects = siteConfig.projects.filter((p) => p.featuredInBento).slice(0, 2);
+
+  return (
+    <section id="bento" className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-16 px-4 sm:px-8 py-20 sm:py-28">
+      {/* 区域标题 */}
+      <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-indigo-300/90">
+            01 // STUDIO IDENTITY
+          </p>
+          <h2 className="font-display mt-2 text-3xl sm:text-5xl font-bold tracking-tight text-white">
+            暗黑旗舰 Bento 空间
+          </h2>
+        </div>
+        <p className="max-w-md text-sm text-slate-400">
+          移动光标触发聚光灯玻璃高光边框——集中呈现个人状态、核心能力与实时环境音景。
+        </p>
+      </div>
+
+      {/* 方案一灵魂：不对称 Bento 网格 */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:gap-5">
+        {/* Card 1: 品牌/个人主名片（高卡片） */}
+        <SpotlightCard
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.6 }}
+          className="md:col-span-4 md:row-span-2 flex flex-col justify-between p-6"
+        >
+          {/* 生成式黑曜石头像徽章区 */}
+          <div className="relative mb-6 flex h-56 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070912]">
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_35%_25%,rgba(129,140,248,0.45),transparent_55%),radial-gradient(circle_at_75%_80%,rgba(56,189,248,0.35),transparent_55%)]" />
+            <div className="relative flex h-28 w-28 items-center justify-center rounded-full border border-white/20 bg-black/45 backdrop-blur-md shadow-[0_0_50px_rgba(129,140,248,0.45)]">
+              <span className="font-display text-4xl font-extrabold tracking-tighter text-transparent bg-clip-text bg-gradient-to-br from-white via-indigo-200 to-sky-300">
+                SL
+              </span>
+              <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#070912] bg-emerald-400">
+                <span className="h-2 w-2 rounded-full bg-white animate-ping" />
+              </span>
+            </div>
+            <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] text-slate-300/90">
+              <span className="font-mono-tabular uppercase tracking-wider">LAB // V2.6</span>
+              <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-emerald-300">
+                {siteConfig.availability}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <h3 className="text-xl font-bold text-white">
+                {siteConfig.brand}{' '}
+                <span className="text-indigo-300 font-medium">{siteConfig.brandSuffix}</span>
+              </h3>
+              <p className="text-xs tracking-wide text-slate-400 mt-0.5">{siteConfig.ownerRole}</p>
+            </div>
+            <p className="text-sm leading-relaxed text-slate-300/90">{siteConfig.bio}</p>
+          </div>
+
+          <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/8 pt-4">
+            <button
+              type="button"
+              onClick={onCopyEmail}
+              className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/12 transition-colors cursor-pointer"
+            >
+              {emailCopied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  <span className="text-emerald-300">已复制邮箱</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 text-indigo-300" />
+                  <span>复制联系邮箱</span>
+                </>
+              )}
+            </button>
+
+            <a
+              href={siteConfig.githubUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+            >
+              <span>GitHub</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </SpotlightCard>
+
+        {/* Card 2: 实时城市数字时钟（呼应方案一 SHANGHAI 21:08） */}
+        <SpotlightCard
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.6, delay: 0.08 }}
+          className="md:col-span-4 flex flex-col justify-between p-6"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
+              {siteConfig.city} · {siteConfig.utcLabel}
+            </span>
+            <span className="flex items-center gap-1.5 text-[11px] text-emerald-300">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399]" />
+              LIVE
+            </span>
+          </div>
+
+          <div className="my-4 flex items-baseline gap-2">
+            <span className="font-mono-tabular text-5xl sm:text-6xl font-bold tracking-tight text-white">
+              {timeParts.hhmm}
+            </span>
+            <span className="font-mono-tabular text-xl font-medium text-indigo-300/80">
+              :{timeParts.sec}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>{timeParts.date}</span>
+            <span className="text-slate-500">创作在线中</span>
+          </div>
+        </SpotlightCard>
+
+        {/* Card 3: Core Stack 3x3 发光能力徽章 */}
+        <SpotlightCard
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.6, delay: 0.14 }}
+          className="md:col-span-4 md:row-span-2 flex flex-col justify-between p-6"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-base font-semibold text-white">Core Stack</h3>
+            <span className="text-[11px] font-mono-tabular text-indigo-300/90">
+              {hoveredCap ? hoveredCap.label : '9 DISCIPLINES'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            {siteConfig.capabilities.map((cap) => {
+              const Icon = iconMap[cap.icon];
+              const isSelected = hoveredCap?.id === cap.id;
+              return (
+                <button
+                  key={cap.id}
+                  type="button"
+                  onMouseEnter={() => setHoveredCap(cap)}
+                  onFocus={() => setHoveredCap(cap)}
+                  onMouseLeave={() => setHoveredCap(null)}
+                  className={`group flex flex-col items-center justify-center gap-1.5 rounded-2xl border p-3.5 transition-all cursor-pointer ${
+                    isSelected
+                      ? 'border-indigo-400/55 bg-indigo-500/15 shadow-[0_0_24px_rgba(129,140,248,0.28)]'
+                      : 'border-white/8 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <Icon className="h-5 w-5 text-slate-200 group-hover:text-indigo-200 transition-colors" />
+                  <span className="text-[11px] font-medium text-slate-300 group-hover:text-white">
+                    {cap.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-4 rounded-xl border border-white/8 bg-black/30 px-3.5 py-2.5 text-xs text-slate-300 min-h-[42px] flex items-center">
+            {hoveredCap ? (
+              <span>
+                <strong className="text-white">{hoveredCap.label}：</strong>
+                {hoveredCap.shortDesc}
+              </span>
+            ) : (
+              <span className="text-slate-400">悬停图标查看每项技能方向</span>
+            )}
+          </div>
+        </SpotlightCard>
+
+        {/* Card 4: Web Audio 实时合成暗黑氛围音乐波形卡（零 MP3 带宽！） */}
+        <SpotlightCard
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.6, delay: 0.2 }}
+          className="md:col-span-4 flex flex-col justify-between p-5"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/12 bg-gradient-to-br from-indigo-500/40 via-slate-900 to-sky-500/30">
+              <Volume2
+                className={`h-6 w-6 transition-colors ${
+                  audioPlaying ? 'text-indigo-200' : 'text-slate-400'
+                }`}
+              />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-white">
+                {siteConfig.ambientTrack.title}
+              </p>
+              <p className="truncate text-xs text-slate-400">{siteConfig.ambientTrack.artist}</p>
+              <p className="mt-0.5 font-mono-tabular text-[10px] uppercase tracking-wider text-indigo-300/80">
+                {siteConfig.ambientTrack.bpm}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-5 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onToggleAudio}
+              onMouseEnter={() => onCursorModeChange('play')}
+              onMouseLeave={() => onCursorModeChange('default')}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#05060B] hover:scale-105 transition-transform shadow-[0_0_24px_rgba(255,255,255,0.3)] cursor-pointer"
+              aria-label={audioPlaying ? '暂停氛围音景' : '播放氛围音景'}
+            >
+              {audioPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
+            </button>
+
+            {/* 声波条 */}
+            <div className="flex flex-1 items-center justify-between gap-1 h-9 px-1">
+              {Array.from({ length: 24 }).map((_, i) => {
+                const baseHeight = 25 + ((i * 37) % 70);
+                return (
+                  <span
+                    key={i}
+                    style={{
+                      height: `${baseHeight}%`,
+                      animation: audioPlaying
+                        ? `pulseBar ${0.7 + (i % 5) * 0.18}s ease-in-out ${i * 0.05}s infinite`
+                        : 'none',
+                      transform: audioPlaying ? undefined : 'scaleY(0.32)',
+                    }}
+                    className={`w-1 rounded-full transition-colors ${
+                      audioPlaying
+                        ? 'bg-gradient-to-t from-indigo-500 via-violet-300 to-sky-300'
+                        : 'bg-slate-600/60'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        </SpotlightCard>
+
+        {/* Card 5: 轻量性能与理念指标横条 */}
+        <SpotlightCard
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.6, delay: 0.24 }}
+          className="md:col-span-5 flex items-center justify-around gap-4 p-6"
+        >
+          {siteConfig.metrics.map((m) => (
+            <div key={m.label} className="text-center">
+              <div className="font-display text-2xl sm:text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-b from-white to-indigo-300">
+                {m.value}
+              </div>
+              <div className="mt-1 text-[11px] sm:text-xs text-slate-400">{m.label}</div>
+            </div>
+          ))}
+        </SpotlightCard>
+
+        {/* Card 6 & 7: Bento 精选快览双卡（呼应方案一右下角两张宽卡） */}
+        <div className="md:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-5">
+          {bentoProjects.map((project, index) => (
+            <SpotlightCard
+              key={project.id}
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.6, delay: 0.28 + index * 0.08 }}
+              onClick={() => onSelectProject(project)}
+              onMouseEnter={() => onCursorModeChange('view')}
+              onMouseLeave={() => onCursorModeChange('default')}
+              className="group cursor-pointer p-3 flex flex-col justify-between"
+            >
+              <div className="relative h-32 w-full overflow-hidden rounded-2xl">
+                <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
+                  <ProjectVisual
+                    preset={project.visualPreset}
+                    coverImage={project.coverImage}
+                    alt={project.title}
+                  />
+                </div>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-2 px-1">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-white">{project.title}</p>
+                  <p className="truncate text-xs text-slate-400">{project.subtitle}</p>
+                </div>
+                <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-medium text-indigo-200">
+                  {project.category}
+                </span>
+              </div>
+            </SpotlightCard>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+};

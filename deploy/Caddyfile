@@ -1,0 +1,13 @@
+# StoplessLab Studio — Caddy 一键自动 HTTPS 极简配置
+# 如果你在轻量服务器上使用 Caddy，只需替换域名并 reload，Caddy 会自动申请与续期免费 SSL 证书。
+
+your-domain.com {
+    root * /var/www/stoplesslab
+    encode zstd gzip
+
+    @assets path /assets/*
+    header @assets Cache-Control "public, max-age=31536000, immutable"
+
+    file_server
+    try_files {path} /index.html
+}
