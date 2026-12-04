@@ -81,7 +81,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
   const bentoProjects = siteConfig.projects.filter((p) => p.featuredInBento).slice(0, 2);
 
   return (
-    <section id="bento" className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-16 px-4 sm:px-8 py-20 sm:py-28">
+    <section id="bento" className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-20 sm:pt-32 sm:pb-24">
       {/* 区域标题 */}
       <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -110,16 +110,18 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           {/* 生成式黑曜石头像徽章区 */}
           <div className="relative mb-6 flex h-56 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070912]">
             <div className="absolute inset-0 bg-[radial-gradient(circle_at_35%_25%,rgba(129,140,248,0.45),transparent_55%),radial-gradient(circle_at_75%_80%,rgba(56,189,248,0.35),transparent_55%)]" />
-            <div className="relative flex h-28 w-28 items-center justify-center rounded-full border border-white/20 bg-black/45 backdrop-blur-md shadow-[0_0_50px_rgba(129,140,248,0.45)]">
-              <span className="font-display text-4xl font-extrabold tracking-tighter text-transparent bg-clip-text bg-gradient-to-br from-white via-indigo-200 to-sky-300">
-                SL
-              </span>
-              <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#070912] bg-emerald-400">
+            <div className="relative h-32 w-32 rounded-full p-[2px] bg-gradient-to-br from-sky-300/60 via-indigo-400/40 to-fuchsia-400/50 shadow-[0_0_55px_rgba(129,140,248,0.45)]">
+              <img
+                src="/avatar.svg"
+                alt={`${siteConfig.ownerName} · ${siteConfig.brandCn}`}
+                className="h-full w-full rounded-full object-cover"
+              />
+              <span className="absolute bottom-0.5 right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#070912] bg-emerald-400">
                 <span className="h-2 w-2 rounded-full bg-white animate-ping" />
               </span>
             </div>
             <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] text-slate-300/90">
-              <span className="font-mono-tabular uppercase tracking-wider">LAB // V2.6</span>
+              <span className="font-mono-tabular tracking-wider">{siteConfig.ownerName}</span>
               <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-emerald-300">
                 {siteConfig.availability}
               </span>
@@ -129,10 +131,14 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           <div className="space-y-3">
             <div>
               <h3 className="text-xl font-bold text-white">
-                {siteConfig.brand}{' '}
-                <span className="text-indigo-300 font-medium">{siteConfig.brandSuffix}</span>
+                {siteConfig.ownerName}{' '}
+                <span className="text-indigo-300 font-medium text-base">
+                  · {siteConfig.brandCn}
+                </span>
               </h3>
-              <p className="text-xs tracking-wide text-slate-400 mt-0.5">{siteConfig.ownerRole}</p>
+              <p className="text-xs tracking-wide text-slate-400 mt-0.5">
+                {siteConfig.brand} {siteConfig.brandSuffix} · System Architect &amp; Builder
+              </p>
             </div>
             <p className="text-sm leading-relaxed text-slate-300/90">{siteConfig.bio}</p>
           </div>

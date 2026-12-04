@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <defs>
+    <radialGradient id="bgGlow1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(540 300) rotate(25) scale(520 340)">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#05060B" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bgGlow2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(760 350) scale(360 260)">
+      <stop offset="0%" stop-color="#C084FC" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#05060B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="600" y1="210" x2="600" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="og-under" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#312E81"/>
+      <stop offset="45%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="og-over" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="28%" stop-color="#38BDF8"/>
+      <stop offset="68%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#F0ABFC"/>
+    </linearGradient>
+    <filter id="og-drop" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.88"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="630" fill="#05060B"/>
+  <rect width="1200" height="630" fill="url(#bgGlow1)"/>
+  <rect width="1200" height="630" fill="url(#bgGlow2)"/>
+
+  <g stroke="rgba(255,255,255,0.045)" stroke-width="1">
+    <path d="M120 0V630M240 0V630M360 0V630M480 0V630M600 0V630M720 0V630M840 0V630M960 0V630M1080 0V630"/>
+    <path d="M0 105H1200M0 210H1200M0 315H1200M0 420H1200M0 525H1200"/>
+  </g>
+
+  <rect x="380" y="76" width="440" height="36" rx="18" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.14)"/>
+  <circle cx="404" cy="94" r="4" fill="#34D399"/>
+  <text x="608" y="99" text-anchor="middle" fill="#CBD5E1" font-family="Inter, PingFang SC, system-ui, sans-serif" font-size="13" font-weight="600" letter-spacing="2.4">ETHEN.GE · 无限实验室 · STOPLESSLAB</text>
+
+  <text x="600" y="346" text-anchor="middle" fill="url(#titleGrad)" font-family="Inter, SF Pro Display, system-ui, sans-serif" font-size="124" font-weight="900" letter-spacing="-5">STOPLESSLAB</text>
+
+  <!-- 居中 V1 -45° 液态铬金无限主标志 -->
+  <g transform="translate(600 310) rotate(-45) scale(1.38) translate(-128 -128)">
+    <path d="M 128 128 C 160 66, 224 66, 224 128 C 224 190, 160 190, 128 128 C 96 66, 32 66, 32 128 C 32 190, 96 190, 128 128"
+          fill="none" stroke="url(#og-under)" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+    <path d="M 32 128 C 32 66, 96 66, 128 128 C 160 190, 224 190, 224 128"
+          fill="none" stroke="url(#og-over)" stroke-width="32" stroke-linecap="round" filter="url(#og-drop)"/>
+    <path d="M 40 116 C 50 78, 96 78, 128 128 C 160 178, 206 178, 216 140"
+          fill="none" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <text x="600" y="522" text-anchor="middle" fill="#C7D2FE" font-family="Inter, PingFang SC, system-ui, sans-serif" font-size="22" font-weight="500" letter-spacing="3">无限实验室 · 工业架构 · AI 工具链 · 3D 光学视觉</text>
+  <text x="600" y="562" text-anchor="middle" fill="#64748B" font-family="JetBrains Mono, monospace" font-size="14" letter-spacing="2">stoplesslab@gmail.com  ·  github.com/yaoqiafan</text>
+</svg>

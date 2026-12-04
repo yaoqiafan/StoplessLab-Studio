@@ -5,6 +5,7 @@ import { siteConfig, type ProjectItem } from '../data/site';
 import { ProjectVisual } from './ProjectVisual';
 import type { CursorMode } from './CustomCursor';
 import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
+import { HeroLoader } from './HeroLoader';
 
 const LiquidSculptureCanvas = lazy(() =>
   import('./LiquidSculptureCanvas').then((m) => ({ default: m.LiquidSculptureCanvas })),
@@ -43,8 +44,27 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         {siteConfig.heroWordmark} — {siteConfig.heroSubtitle}
       </h1>
 
+      {/* 全屏 3D 半透明折射背景层：铺满整个首屏（含顶部导航与按钮区域），UI 悬浮其上 */}
+      <motion.div style={{ scale: heroScale, opacity: heroOpacity }} className="absolute inset-0 z-0">
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full items-center justify-center">
+              <HeroLoader progress={0.05} ceiling={0.42} label="加载 3D 引擎" />
+            </div>
+          }
+        >
+          <LiquidSculptureCanvas
+            modelId={modelId}
+            autoRotate={autoRotate}
+            onPointerHoverChange={(hovering) =>
+              onCursorModeChange(hovering ? 'drag3d' : 'default')
+            }
+          />
+        </Suspense>
+      </motion.div>
+
       {/* 顶部微标语 + 3D 自转开关 */}
-      <div className="relative z-20 mx-auto flex w-full max-w-7xl items-center justify-between px-6 sm:px-8 pt-2">
+      <div className="pointer-events-none relative z-20 mx-auto flex w-full max-w-7xl items-center justify-between px-6 sm:px-8 pt-2">
         <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.16em] text-slate-300 backdrop-blur-md">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]" />
           <span>{siteConfig.heroEyebrow}</span>
@@ -53,7 +73,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         <button
           type="button"
           onClick={onToggleAutoRotate}
-          className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.12em] text-slate-300 hover:border-indigo-400/40 hover:text-white transition-colors cursor-pointer backdrop-blur-md"
+          className="pointer-events-auto hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.12em] text-slate-300 hover:border-indigo-400/40 hover:text-white transition-colors cursor-pointer backdrop-blur-md"
         >
           <Move3d className="h-3.5 w-3.5 text-indigo-300" />
           <span>{autoRotate ? '3D AUTO-ORBIT: ON' : '3D AUTO-ORBIT: PAUSED'}</span>
@@ -61,27 +81,10 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       </div>
 
       {/* 全宽 3D 半透明折射舞台：背景 STOPLESSLAB 与极光在 WebGL 中被前方 3D 玻璃真实折射 */}
-      <motion.div
-        style={{ scale: heroScale, opacity: heroOpacity }}
-        className="relative z-10 mx-auto my-auto flex w-full max-w-[1440px] flex-1 items-center justify-center px-2 sm:px-6"
+      <div
+        data-hero-stage
+        className="pointer-events-none relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 min-h-[300px] items-center justify-center px-2 sm:px-6"
       >
-        <div className="relative z-20 h-[390px] sm:h-[460px] lg:h-[510px] w-full">
-          <Suspense
-            fallback={
-              <div className="flex h-full w-full items-center justify-center">
-                <div className="animate-liquid-float h-56 w-56 rounded-full bg-gradient-to-tr from-indigo-500/60 via-sky-300/60 to-violet-400/60 blur-2xl" />
-              </div>
-            }
-          >
-            <LiquidSculptureCanvas
-              modelId={modelId}
-              autoRotate={autoRotate}
-              onPointerHoverChange={(hovering) =>
-                onCursorModeChange(hovering ? 'drag3d' : 'default')
-              }
-            />
-          </Suspense>
-        </div>
 
         {/* 桌面端环绕雕塑的 3 张透视玻璃作品悬浮卡 */}
         {heroCards[0] && (
@@ -95,7 +98,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             onMouseEnter={() => onCursorModeChange('view')}
             onMouseLeave={() => onCursorModeChange('default')}
             style={{ transform: 'perspective(900px) rotateY(14deg) rotateZ(-2deg)' }}
-            className="hidden xl:block absolute left-8 top-[12%] z-30 w-52 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-indigo-300/50 transition-colors cursor-pointer"
+            className="pointer-events-auto hidden xl:block absolute left-8 top-[12%] z-30 w-52 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-indigo-300/50 transition-colors cursor-pointer"
           >
             <div className="relative h-24 w-full overflow-hidden rounded-xl">
               <ProjectVisual
@@ -127,7 +130,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             onMouseEnter={() => onCursorModeChange('view')}
             onMouseLeave={() => onCursorModeChange('default')}
             style={{ transform: 'perspective(900px) rotateY(16deg) rotateZ(2deg)' }}
-            className="hidden xl:block absolute left-14 bottom-[9%] z-30 w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-sky-300/50 transition-colors cursor-pointer"
+            className="pointer-events-auto hidden xl:block absolute left-14 bottom-[9%] z-30 w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-sky-300/50 transition-colors cursor-pointer"
           >
             <div className="relative h-24 w-full overflow-hidden rounded-xl">
               <ProjectVisual
@@ -156,7 +159,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             onMouseEnter={() => onCursorModeChange('view')}
             onMouseLeave={() => onCursorModeChange('default')}
             style={{ transform: 'perspective(900px) rotateY(-15deg) rotateZ(-1.5deg)' }}
-            className="hidden xl:block absolute right-10 bottom-[12%] z-30 w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-violet-300/50 transition-colors cursor-pointer"
+            className="pointer-events-auto hidden xl:block absolute right-10 bottom-[12%] z-30 w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-violet-300/50 transition-colors cursor-pointer"
           >
             <div className="relative h-24 w-full overflow-hidden rounded-xl">
               <ProjectVisual
@@ -173,15 +176,15 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             </div>
           </motion.button>
         )}
-      </motion.div>
+      </div>
 
       {/* 底部：4 款折射模型实时切换胶囊 + 简介 + CTA */}
-      <div className="relative z-20 mx-auto flex w-full max-w-7xl flex-col items-center gap-5 px-6 text-center">
+      <div className="pointer-events-none relative z-20 mx-auto flex w-full max-w-7xl flex-col items-center gap-5 px-6 text-center">
         {/* 实时 3D 半透明折射模型切换器 */}
         <div
           role="tablist"
           aria-label="切换首页 3D 折射模型"
-          className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/12 bg-[#0a0d18]/80 p-1.5 backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.55)]"
+          className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/12 bg-[#0a0d18]/80 p-1.5 backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.55)]"
         >
           {HERO_MODELS.map((m) => {
             const active = modelId === m.id;
@@ -218,7 +221,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-3.5">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-3.5">
           <a
             href="#works"
             className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-6 py-3 text-sm font-semibold text-[#05060B] shadow-[0_0_40px_rgba(129,140,248,0.45)] hover:shadow-[0_0_55px_rgba(165,180,252,0.7)] hover:-translate-y-0.5 transition-all"

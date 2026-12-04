@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="v1-bg" cx="30%" cy="22%" r="85%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="52%" stop-color="#080b16"/>
+      <stop offset="100%" stop-color="#030408"/>
+    </radialGradient>
+    <!-- 一体化液态铬金渐变 -->
+    <linearGradient id="v1-ribbon" x1="12%" y1="18%" x2="88%" y2="82%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="22%" stop-color="#38bdf8"/>
+      <stop offset="56%" stop-color="#6366f1"/>
+      <stop offset="82%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#f0abfc"/>
+    </linearGradient>
+    <!-- 高光脊线两端柔和隐入 -->
+    <linearGradient id="v1-spec" x1="10%" y1="30%" x2="90%" y2="70%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#e0f2fe" stop-opacity="0.9"/>
+      <stop offset="82%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="v1-spec-sub" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#bae6fd" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#bae6fd" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0"/>
+    </linearGradient>
+    <!-- 中心交叉压叠柔边遮罩（消除一切接缝） -->
+    <radialGradient id="v1-cross-mask-grad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="52%" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="88%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="v1-cross-mask">
+      <circle cx="128" cy="128" r="68" fill="url(#v1-cross-mask-grad)"/>
+    </mask>
+    <filter id="v1-bloom" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+    <filter id="v1-shadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+
+  <rect width="256" height="256" fill="url(#v1-bg)"/>
+  <!-- 对角环境柔光 -->
+  <ellipse cx="128" cy="128" rx="112" ry="44" transform="rotate(-45 128 128)" fill="#6366f1" opacity="0.28" filter="url(#v1-bloom)"/>
+
+  <g transform="rotate(-45 128 128)">
+    <!-- 1. 完整无缝闭合的莫比乌斯主体带 -->
+    <path d="M 128 128 C 160 66, 224 66, 224 128 C 224 190, 160 190, 128 128 C 96 66, 32 66, 32 128 C 32 190, 96 190, 128 128 Z"
+          fill="none" stroke="url(#v1-ribbon)" stroke-width="34" stroke-linejoin="round"/>
+
+    <!-- 2. 内侧暗部折痕（增强管状立体感） -->
+    <path d="M 128 128 C 160 66, 224 66, 224 128 C 224 190, 160 190, 128 128 C 96 66, 32 66, 32 128 C 32 190, 96 190, 128 128 Z"
+          fill="none" stroke="#05060b" stroke-opacity="0.22" stroke-width="11" stroke-linejoin="round"/>
+
+    <!-- 3. 交叉点压叠投射暗影（仅作用于中心交叉区，两端平滑隐入，0 接缝！） -->
+    <g mask="url(#v1-cross-mask)">
+      <path d="M 32 128 C 32 66, 96 66, 128 128 C 160 190, 224 190, 224 128"
+            transform="translate(0, 5)"
+            fill="none" stroke="#020308" stroke-opacity="0.92" stroke-width="38" filter="url(#v1-shadow)"/>
+      <!-- 顶层穿过的同一段丝带，色泽与主体 100% 连续无断口 -->
+      <path d="M 32 128 C 32 66, 96 66, 128 128 C 160 190, 224 190, 224 128"
+            fill="none" stroke="url(#v1-ribbon)" stroke-width="34"/>
+    </g>
+
+    <!-- 4. 丝绸般两端渐隐的刀锋镜面高光带 -->
+    <path d="M 38 118 C 46 74, 96 74, 128 128 C 160 182, 210 182, 218 138"
+          fill="none" stroke="url(#v1-spec)" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M 142 96 C 174 70, 216 78, 218 120"
+          fill="none" stroke="url(#v1-spec-sub)" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M 38 136 C 40 178, 82 186, 114 160"
+          fill="none" stroke="url(#v1-spec-sub)" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+</svg>

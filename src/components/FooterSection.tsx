@@ -92,8 +92,8 @@ export const FooterSection: React.FC<FooterSectionProps> = ({ onCopyEmail, email
 
         <div className="mt-4 flex flex-col items-center justify-between gap-2 text-xs text-slate-500 sm:flex-row">
           <span>
-            © {new Date().getFullYear()} {siteConfig.brand} {siteConfig.brandSuffix}. All rights
-            reserved.
+            © {new Date().getFullYear()} {siteConfig.brandCn} · {siteConfig.brand}{' '}
+            {siteConfig.brandSuffix}. All rights reserved.
           </span>
           <span className="font-mono-tabular">Press Ctrl / ⌘ + K for Command Palette</span>
         </div>

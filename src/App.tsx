@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
 import { siteConfig, type ProjectItem } from './data/site';
 import { FloatingNav, type NavSectionId } from './components/FloatingNav';
@@ -12,18 +12,37 @@ import { CommandPalette } from './components/CommandPalette';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import type { HeroModelId } from './data/heroModels';
 import { useAmbientAudio } from './hooks/useAmbientAudio';
+import { useGitHubStats, type GitHubRepoStats } from './hooks/useGitHubStats';
 
 export function App() {
   const [activeSection, setActiveSection] = useState<NavSectionId>('hero');
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [heroModel, setHeroModel] = useState<HeroModelId>('liquid');
+  const [heroModel, setHeroModel] = useState<HeroModelId>('singularity');
   const [autoRotate, setAutoRotate] = useState(true);
   const [cursorMode, setCursorMode] = useState<CursorMode>('default');
   const [emailCopied, setEmailCopied] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const { playing: audioPlaying, toggle: toggleAudio } = useAmbientAudio();
+
+  const { repoSlugs, initialGitHubStats } = useMemo(() => {
+    const slugs: string[] = [];
+    const init: Record<string, GitHubRepoStats> = {};
+    for (const p of siteConfig.projects) {
+      if (p.githubRepo) {
+        slugs.push(p.githubRepo);
+        init[p.githubRepo] = {
+          stars: p.stars ?? 0,
+          forks: p.forks ?? 0,
+          language: p.language,
+        };
+      }
+    }
+    return { repoSlugs: slugs, initialGitHubStats: init };
+  }, []);
+
+  const githubStats = useGitHubStats(repoSlugs, initialGitHubStats);
 
   const { scrollYProgress } = useScroll();
   const smoothProgress = useSpring(scrollYProgress, {
@@ -129,8 +148,9 @@ export function App() {
           onCursorModeChange={setCursorMode}
         />
 
-        {/* 精选作品墙 */}
+        {/* 开源生态与精选作品墙（A 筛选顶部 × B 7:5 旗舰矩阵） */}
         <WorksSection
+          githubStats={githubStats}
           onSelectProject={setSelectedProject}
           onCursorModeChange={setCursorMode}
         />
@@ -142,8 +162,13 @@ export function App() {
       {/* 仪式感页脚 */}
       <FooterSection onCopyEmail={handleCopyEmail} emailCopied={emailCopied} />
 
-      {/* 沉浸式作品详情弹窗 */}
-      <ProjectModal project={selectedProject} onClose={() => setSelectedProject(null)} />
+      {/* 沉浸式工程级作品详情弹窗 */}
+      <ProjectModal
+        project={selectedProject}
+        githubStats={githubStats}
+        onCopyCommand={(cmd) => showToast(`已复制命令：${cmd}`)}
+        onClose={() => setSelectedProject(null)}
+      />
 
       {/* 全局 ⌘K 命令面板 */}
       <CommandPalette

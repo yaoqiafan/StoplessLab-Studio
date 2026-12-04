@@ -31,12 +31,17 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
         {/* Brand monogram */}
         <a
           href="#hero"
-          className="flex items-center gap-2 rounded-full pl-2.5 pr-3 py-1.5 text-xs font-semibold tracking-[0.14em] text-white/90 hover:text-white transition-colors"
+          className="flex items-center gap-2 rounded-full pl-2 pr-3 py-1.5 text-xs font-semibold tracking-[0.14em] text-white/90 hover:text-white transition-colors"
         >
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-indigo-400/90 via-sky-300/80 to-violet-500/90 text-[11px] font-bold text-[#05060B] shadow-[0_0_16px_rgba(129,140,248,0.65)]">
-            S
-          </span>
+          <img
+            src="/avatar.svg"
+            alt={siteConfig.brandCn}
+            className="h-6 w-6 rounded-full border border-white/20 object-cover shadow-[0_0_16px_rgba(129,140,248,0.55)]"
+          />
           <span className="hidden sm:inline uppercase">{siteConfig.brand}</span>
+          <span className="hidden lg:inline text-[11px] font-medium tracking-normal text-indigo-300/85">
+            {siteConfig.brandCn}
+          </span>
         </a>
 
         <div className="h-4 w-px bg-white/10 hidden sm:block" />
