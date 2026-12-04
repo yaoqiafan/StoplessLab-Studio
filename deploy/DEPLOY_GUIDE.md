@@ -67,3 +67,34 @@ scp -r dist/* root@你的服务器公网IP:/var/www/stoplesslab/
 4. **国内 vs 海外节点提示**：
    - **国内轻量云**：绑定域名走 80/443 需先完成 ICP 备案；备案前可先用 IP 或海外节点测试。
    - **海外 / 香港轻量云**：免备案直接绑域名，可在前面免费套一层 **Cloudflare CDN**，全国访问更稳且隐藏源站 IP。
+
+---
+
+## 方式三：启用在线管理后台（Node.js + SQLite 轻量 CMS）
+
+后台服务位于 `server/`，**零第三方 npm 依赖**，使用 Node 22+ 原生 `node:sqlite` 单文件数据库，常驻内存仅约 **30 MB**。
+
+### 1. 上传静态前端 + `server/` + `deploy/` 到轻量云
+```powershell
+npm run build
+scp -r dist/* root@你的服务器IP:/var/www/stoplesslab/
+ssh root@你的服务器IP "mkdir -p /opt/stoplesslab-cms/server /opt/stoplesslab-cms/deploy"
+scp -r server/* root@你的服务器IP:/opt/stoplesslab-cms/server/
+scp -r deploy/* root@你的服务器IP:/opt/stoplesslab-cms/deploy/
+```
+
+### 2. 在服务器启动守护服务（首次执行一次即可）
+```bash
+chmod +x /opt/stoplesslab-cms/deploy/setup-cms.sh
+sudo /opt/stoplesslab-cms/deploy/setup-cms.sh
+```
+
+### 3. 在 Nginx 或 Caddy 中启用 `/api/` 与 `/uploads/` 反代
+参考最新 [deploy/nginx.conf](./nginx.conf) 或 [deploy/Caddyfile](./Caddyfile) 重载配置：
+- **Nginx**：`sudo nginx -t && sudo systemctl reload nginx`
+- **Caddy**：`sudo systemctl reload caddy`
+
+### 4. 打开浏览器初始化主理人账号
+访问 `https://你的域名/#admin`（或点击页脚低调的「管理」按钮 / 按 `Ctrl+K` 搜索 `admin`），首次打开会引导你创建管理员用户名与强密码；创建完成后即可在线发 Markdown 帖子、自动 WebP 传图、发布排序作品与编辑个人档案！
+
+> 整站数据集中在 `/var/lib/stoplesslab-cms/`（包含 `stoplesslab.db` 与 `uploads/`），也可以直接在后台「档案与设置」中一键下载全站 JSON 备份。

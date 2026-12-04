@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, BookOpen, Calendar, Clock } from 'lucide-react';
-import { labNotes, type LabNoteItem, type NoteCategory } from '../data/notes';
+import type { LabNoteItem, NoteCategory } from '../data/notes';
+import { useSiteContent } from '../cms/ContentContext';
 import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
 import type { CursorMode } from './CustomCursor';
@@ -16,6 +17,7 @@ const categories: Array<'All' | NoteCategory> = [
   'Architecture',
   'AI Tooling',
   'WebGL & Lab',
+  'Lab Log',
 ];
 
 export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
@@ -23,12 +25,13 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
   onCursorModeChange,
 }) => {
   const { locale, pick } = useLocale();
+  const { notes } = useSiteContent();
   const [activeCategory, setActiveCategory] = useState<'All' | NoteCategory>('All');
 
   const filtered = useMemo(() => {
-    if (activeCategory === 'All') return labNotes;
-    return labNotes.filter((n) => n.category === activeCategory);
-  }, [activeCategory]);
+    if (activeCategory === 'All') return notes;
+    return notes.filter((n) => n.category === activeCategory);
+  }, [activeCategory, notes]);
 
   return (
     <section
@@ -83,17 +86,26 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
             <SpotlightCard
               key={note.id}
               layout
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96 }}
-              viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.5, delay: idx * 0.08 }}
+              transition={{ duration: 0.35, delay: idx * 0.05 }}
               onClick={() => onSelectNote(note)}
               onMouseEnter={() => onCursorModeChange('view')}
               onMouseLeave={() => onCursorModeChange('default')}
               className="group flex flex-col justify-between p-5 sm:p-6 cursor-pointer hover:-translate-y-1"
             >
               <div>
+                {note.coverImage && (
+                  <div className="mb-4 aspect-[16/9] w-full overflow-hidden rounded-2xl border border-white/10 bg-black/40">
+                    <img
+                      src={note.coverImage}
+                      alt={locale === 'zh' ? note.title : note.titleEn}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
                     {note.tag}

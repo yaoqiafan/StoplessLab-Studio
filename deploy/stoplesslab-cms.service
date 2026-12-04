@@ -1,0 +1,18 @@
+[Unit]
+Description=StoplessLab Studio Lightweight Node.js + SQLite CMS
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/stoplesslab-cms
+ExecStart=/usr/bin/node /opt/stoplesslab-cms/server/index.mjs
+Environment=HOST=127.0.0.1
+Environment=PORT=3080
+Environment=DATA_DIR=/var/lib/stoplesslab-cms
+Restart=always
+RestartSec=3
+MemoryMax=160M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

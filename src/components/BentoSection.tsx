@@ -17,6 +17,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { siteConfig, type CapabilityItem, type ProjectItem } from '../data/site';
+import { useSiteContent } from '../cms/ContentContext';
 import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
 import { ProjectVisual } from './ProjectVisual';
@@ -52,14 +53,16 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
   onCursorModeChange,
 }) => {
   const { locale, pick } = useLocale();
+  const { profile, projects } = useSiteContent();
   const [timeParts, setTimeParts] = useState({ hhmm: '21:08', sec: '00', date: '' });
   const [hoveredCap, setHoveredCap] = useState<CapabilityItem | null>(null);
 
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
+      const tz = profile.timezone || 'Asia/Shanghai';
       const fmtTime = new Intl.DateTimeFormat('en-GB', {
-        timeZone: siteConfig.timezone,
+        timeZone: tz,
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
@@ -67,7 +70,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
       }).format(now);
       const [hh, mm, ss] = fmtTime.split(':');
       const fmtDate = new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', {
-        timeZone: siteConfig.timezone,
+        timeZone: tz,
         month: 'short',
         day: 'numeric',
         weekday: 'short',
@@ -78,9 +81,9 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
     updateClock();
     const timer = window.setInterval(updateClock, 1000);
     return () => window.clearInterval(timer);
-  }, [locale]);
+  }, [locale, profile.timezone]);
 
-  const bentoProjects = siteConfig.projects.filter((p) => p.featuredInBento).slice(0, 2);
+  const bentoProjects = projects.filter((p) => p.featuredInBento).slice(0, 2);
 
   return (
     <section
@@ -120,7 +123,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
             <div className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-full p-[2px] bg-gradient-to-br from-sky-300/60 via-indigo-400/40 to-fuchsia-400/50 shadow-[0_0_55px_rgba(129,140,248,0.45)]">
               <img
                 src="/avatar.svg"
-                alt={`${siteConfig.ownerName} · ${siteConfig.brandCn}`}
+                alt={`${profile.ownerName} · ${profile.brandCn}`}
                 className="h-full w-full rounded-full object-cover"
               />
               <span className="absolute bottom-0.5 right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#070912] bg-emerald-400">
@@ -128,9 +131,9 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
               </span>
             </div>
             <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] text-slate-300/90">
-              <span className="font-mono-tabular tracking-wider">{siteConfig.ownerName}</span>
+              <span className="font-mono-tabular tracking-wider">{profile.ownerName}</span>
               <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-emerald-300">
-                {siteConfig.availability}
+                {profile.availability}
               </span>
             </div>
           </div>
@@ -138,19 +141,17 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           <div className="space-y-2.5 sm:space-y-3">
             <div>
               <h3 className="text-xl font-bold text-white">
-                {siteConfig.ownerName}{' '}
+                {profile.ownerName}{' '}
                 <span className="text-indigo-300 font-medium text-base">
-                  · {locale === 'zh' ? siteConfig.brandCn : siteConfig.brand}
+                  · {locale === 'zh' ? profile.brandCn : profile.brand}
                 </span>
               </h3>
               <p className="text-xs tracking-wide text-slate-400 mt-0.5">
-                {locale === 'zh'
-                  ? `${siteConfig.brand} ${siteConfig.brandSuffix} · System Architect & Builder`
-                  : siteConfig.ownerRoleEn}
+                {locale === 'zh' ? profile.ownerRole : profile.ownerRoleEn}
               </p>
             </div>
             <p className="text-xs sm:text-sm leading-relaxed text-slate-300/90">
-              {locale === 'zh' ? siteConfig.bio : siteConfig.bioEn}
+              {locale === 'zh' ? profile.bio : profile.bioEn}
             </p>
           </div>
 
@@ -174,7 +175,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
             </button>
 
             <a
-              href={siteConfig.githubUrl}
+              href={profile.githubUrl}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 text-xs font-medium text-slate-300 hover:text-white transition-colors"
@@ -195,7 +196,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
-              {siteConfig.city} · {siteConfig.utcLabel}
+              {profile.city} · {profile.utcLabel}
             </span>
             <span className="flex items-center gap-1.5 text-[11px] text-emerald-300">
               <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399]" />

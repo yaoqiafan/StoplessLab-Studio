@@ -1,7 +1,8 @@
 import React, { Suspense, lazy } from 'react';
 import { motion, useScroll, useTransform } from 'framer-motion';
 import { ArrowDownRight, ArrowUpRight, Move3d, Sparkles } from 'lucide-react';
-import { siteConfig, type ProjectItem } from '../data/site';
+import type { ProjectItem } from '../data/site';
+import { useSiteContent } from '../cms/ContentContext';
 import { ProjectVisual } from './ProjectVisual';
 import type { CursorMode } from './CustomCursor';
 import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
@@ -30,11 +31,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   onCursorModeChange,
 }) => {
   const { locale, pick } = useLocale();
+  const { profile, projects } = useSiteContent();
   const { scrollY } = useScroll();
   const heroScale = useTransform(scrollY, [0, 700], [1, 0.92]);
   const heroOpacity = useTransform(scrollY, [0, 620], [1, 0.25]);
 
-  const heroCards = siteConfig.projects.filter((p) => p.featuredInHero).slice(0, 3);
+  const heroCards = projects.filter((p) => p.featuredInHero).slice(0, 3);
   const currentModel = HERO_MODELS.find((m) => m.id === modelId);
 
   return (
@@ -44,7 +46,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
     >
       {/* 语义化主标题（视觉排版已绘入 WebGL 内部以实现真实物理玻璃折射） */}
       <h1 className="sr-only">
-        {siteConfig.heroWordmark} — {locale === 'zh' ? siteConfig.heroSubtitle : siteConfig.heroSubtitleEn}
+        {profile.heroWordmark} — {locale === 'zh' ? profile.heroSubtitle : profile.heroSubtitleEn}
       </h1>
 
       {/* 全屏 3D 半透明折射背景层：铺满整个首屏（含顶部导航与按钮区域），UI 悬浮其上 */}
@@ -75,7 +77,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 sm:px-3.5 py-1.5 text-[10px] sm:text-[11px] font-medium tracking-[0.12em] sm:tracking-[0.16em] text-slate-300 backdrop-blur-md">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]" />
           <span className="truncate">
-            {locale === 'zh' ? siteConfig.heroEyebrow : siteConfig.heroEyebrowEn}
+            {locale === 'zh' ? profile.heroEyebrow : profile.heroEyebrowEn}
           </span>
         </div>
 
@@ -222,7 +224,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
         <div className="max-w-2xl space-y-1.5 sm:space-y-2 px-1">
           <p className="text-xs sm:text-base font-medium tracking-[0.08em] sm:tracking-[0.12em] text-indigo-200/90">
-            {locale === 'zh' ? siteConfig.heroSubtitle : siteConfig.heroSubtitleEn}
+            {locale === 'zh' ? profile.heroSubtitle : profile.heroSubtitleEn}
           </p>
           <p className="text-xs sm:text-sm leading-relaxed text-slate-400">
             {currentModel
@@ -230,8 +232,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 ? currentModel.desc
                 : currentModel.enDesc
               : locale === 'zh'
-                ? siteConfig.heroDescription
-                : siteConfig.heroDescriptionEn}
+                ? profile.heroDescription
+                : profile.heroDescriptionEn}
           </p>
         </div>
 

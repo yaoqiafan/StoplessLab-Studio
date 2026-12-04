@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
-import { siteConfig, type ProjectItem } from './data/site';
+import type { ProjectItem } from './data/site';
 import type { LabNoteItem } from './data/notes';
 import { FloatingNav, type NavSectionId } from './components/FloatingNav';
 import { HeroSection } from './components/HeroSection';
@@ -19,9 +19,12 @@ import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import { BackToTop } from './components/BackToTop';
 import type { HeroModelId } from './data/heroModels';
 import { TOOL_REGISTRY } from './tools/registry';
+import { ContentProvider, useSiteContent } from './cms/ContentContext';
 import { useAmbientAudio } from './hooks/useAmbientAudio';
 import { useGitHubStats, type GitHubRepoStats } from './hooks/useGitHubStats';
 import { LocaleProvider, useLocale } from './i18n/LocaleContext';
+
+const AdminModal = lazy(() => import('./components/admin/AdminModal'));
 
 function parseToolIdFromHash(hash: string): string | null {
   const match = hash.match(/^#tool\/([a-z0-9-]+)$/i);
@@ -30,13 +33,21 @@ function parseToolIdFromHash(hash: string): string | null {
   return TOOL_REGISTRY.some((t) => t.id === id) ? id : null;
 }
 
+function isAdminHash(hash: string): boolean {
+  return /^#admin(\/.*)?$/i.test(hash);
+}
+
 function AppShell() {
   const { pick } = useLocale();
+  const { profile, projects } = useSiteContent();
   const [activeSection, setActiveSection] = useState<NavSectionId>('hero');
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [selectedNote, setSelectedNote] = useState<LabNoteItem | null>(null);
   const [activeToolId, setActiveToolId] = useState<string | null>(() =>
     typeof window !== 'undefined' ? parseToolIdFromHash(window.location.hash) : null,
+  );
+  const [adminOpen, setAdminOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isAdminHash(window.location.hash) : false,
   );
   const [shareOpen, setShareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -51,7 +62,7 @@ function AppShell() {
   const { repoSlugs, initialGitHubStats } = useMemo(() => {
     const slugs: string[] = [];
     const init: Record<string, GitHubRepoStats> = {};
-    for (const p of siteConfig.projects) {
+    for (const p of projects) {
       if (p.githubRepo) {
         slugs.push(p.githubRepo);
         init[p.githubRepo] = {
@@ -62,7 +73,7 @@ function AppShell() {
       }
     }
     return { repoSlugs: slugs, initialGitHubStats: init };
-  }, []);
+  }, [projects]);
 
   const githubStats = useGitHubStats(repoSlugs, initialGitHubStats);
 
@@ -82,14 +93,15 @@ function AppShell() {
 
   const handleCopyEmail = useCallback(() => {
     if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(siteConfig.email);
+      void navigator.clipboard.writeText(profile.email);
     }
     setEmailCopied(true);
-    showToast(`${pick('已复制邮箱：', 'Email copied: ')}${siteConfig.email}`);
+    showToast(`${pick('已复制邮箱：', 'Email copied: ')}${profile.email}`);
     window.setTimeout(() => setEmailCopied(false), 2200);
-  }, [pick, showToast]);
+  }, [pick, profile.email, showToast]);
 
   const handleOpenTool = useCallback((toolId: string) => {
+    setAdminOpen(false);
     setActiveToolId(toolId);
     const targetHash = `#tool/${toolId}`;
     if (window.location.hash !== targetHash) {
@@ -112,11 +124,42 @@ function AppShell() {
     }
   }, []);
 
-  // 监听 #tool/<id> 书签直达与外部 hash 变更
+  const handleOpenAdmin = useCallback(() => {
+    setActiveToolId(null);
+    setAdminOpen(true);
+    if (!isAdminHash(window.location.hash)) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}#admin`,
+      );
+    }
+  }, []);
+
+  const handleCloseAdmin = useCallback(() => {
+    setAdminOpen(false);
+    if (isAdminHash(window.location.hash)) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+    }
+  }, []);
+
+  // 监听 #tool/<id> 与 #admin 书签直达
   useEffect(() => {
     const onHashChange = () => {
+      if (isAdminHash(window.location.hash)) {
+        setActiveToolId(null);
+        setAdminOpen(true);
+        return;
+      }
       const id = parseToolIdFromHash(window.location.hash);
-      if (id) setActiveToolId(id);
+      if (id) {
+        setAdminOpen(false);
+        setActiveToolId(id);
+      }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -237,11 +280,12 @@ function AppShell() {
         <TimelineSection />
       </main>
 
-      {/* 仪式感页脚 + 工信部合规 ICP 备案号 */}
+      {/* 仪式感页脚 + 工信部合规 ICP 备案号 + 隐蔽后台入口 */}
       <FooterSection
         onCopyEmail={handleCopyEmail}
         emailCopied={emailCopied}
         onOpenShareCard={() => setShareOpen(true)}
+        onOpenAdmin={handleOpenAdmin}
       />
 
       {/* 沉浸式工程级作品详情弹窗 */}
@@ -274,6 +318,13 @@ function AppShell() {
         onNotify={showToast}
       />
 
+      {/* 按需懒加载暗黑旗舰管理后台（访客首屏 0 KB 负担） */}
+      {adminOpen && (
+        <Suspense fallback={null}>
+          <AdminModal open={adminOpen} onClose={handleCloseAdmin} onNotify={showToast} />
+        </Suspense>
+      )}
+
       {/* 全局 ⌘K 命令面板 */}
       <CommandPalette
         open={commandOpen}
@@ -286,6 +337,7 @@ function AppShell() {
         onToggleAudio={toggleAudio}
         onCopyEmail={handleCopyEmail}
         onOpenShareCard={() => setShareOpen(true)}
+        onOpenAdmin={handleOpenAdmin}
         onOpenTool={handleOpenTool}
         onSelectProject={setSelectedProject}
         onSelectNote={setSelectedNote}
@@ -311,7 +363,9 @@ function AppShell() {
 export function App() {
   return (
     <LocaleProvider>
-      <AppShell />
+      <ContentProvider>
+        <AppShell />
+      </ContentProvider>
     </LocaleProvider>
   );
 }

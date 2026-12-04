@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, Calendar, Check, CheckCircle2, Clock, Copy, X } from 'lucide-react';
 import type { LabNoteItem } from '../data/notes';
 import { useLocale } from '../i18n/LocaleContext';
+import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface NoteModalProps {
   note: LabNoteItem | null;
@@ -101,63 +102,87 @@ export const NoteModal: React.FC<NoteModalProps> = ({ note, onCopySnippet, onClo
               </p>
             </div>
 
+            {note.coverImage && (
+              <div className="mt-5 overflow-hidden rounded-2xl border border-white/10 bg-black/40">
+                <img
+                  src={note.coverImage}
+                  alt={locale === 'zh' ? note.title : note.titleEn}
+                  className="max-h-72 w-full object-cover"
+                />
+              </div>
+            )}
+
             <div className="mt-7 space-y-7 border-t border-white/10 pt-6">
-              {note.sections.map((sec, idx) => {
-                const heading = locale === 'zh' ? sec.heading : sec.headingEn;
-                const paragraphs = locale === 'zh' ? sec.paragraphs : sec.paragraphsEn;
-                const bullets = locale === 'zh' ? sec.bullets : sec.bulletsEn;
-                const codeKey = `${note.id}-${idx}`;
+              {note.contentMd || note.contentMdEn ? (
+                <MarkdownRenderer
+                  markdown={
+                    locale === 'en' && note.contentMdEn
+                      ? note.contentMdEn
+                      : note.contentMd || note.contentMdEn || ''
+                  }
+                  onCopyCode={onCopySnippet}
+                />
+              ) : (
+                (note.sections ?? []).map((sec, idx) => {
+                  const heading = locale === 'zh' ? sec.heading : sec.headingEn;
+                  const paragraphs = locale === 'zh' ? sec.paragraphs : sec.paragraphsEn;
+                  const bullets = locale === 'zh' ? sec.bullets : sec.bulletsEn;
+                  const codeKey = `${note.id}-${idx}`;
 
-                return (
-                  <div key={heading} className="space-y-3.5">
-                    <h4 className="text-base sm:text-lg font-bold text-white">{heading}</h4>
-                    {paragraphs.map((p) => (
-                      <p key={p} className="text-sm leading-relaxed text-slate-300">
-                        {p}
-                      </p>
-                    ))}
+                  return (
+                    <div key={heading} className="space-y-3.5">
+                      <h4 className="text-base sm:text-lg font-bold text-white">{heading}</h4>
+                      {paragraphs.map((p) => (
+                        <p key={p} className="text-sm leading-relaxed text-slate-300">
+                          {p}
+                        </p>
+                      ))}
 
-                    {bullets && bullets.length > 0 && (
-                      <ul className="space-y-2 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
-                        {bullets.map((b) => (
-                          <li key={b} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-200">
-                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                            <span>{b}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                      {bullets && bullets.length > 0 && (
+                        <ul className="space-y-2 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+                          {bullets.map((b) => (
+                            <li
+                              key={b}
+                              className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-200"
+                            >
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                              <span>{b}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
 
-                    {sec.code && (
-                      <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#04060d]">
-                        <div className="flex items-center justify-between border-b border-white/8 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
-                          <span className="font-mono-tabular uppercase">{sec.code.lang}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyCode(codeKey, sec.code!.snippet)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/10 cursor-pointer"
-                          >
-                            {copiedKey === codeKey ? (
-                              <>
-                                <Check className="h-3 w-3 text-emerald-300" />
-                                <span className="text-emerald-200">{pick('已复制', 'Copied')}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3 w-3" />
-                                <span>{pick('复制代码', 'Copy')}</span>
-                              </>
-                            )}
-                          </button>
+                      {sec.code && (
+                        <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#04060d]">
+                          <div className="flex items-center justify-between border-b border-white/8 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
+                            <span className="font-mono-tabular uppercase">{sec.code.lang}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyCode(codeKey, sec.code!.snippet)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/10 cursor-pointer"
+                            >
+                              {copiedKey === codeKey ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-300" />
+                                  <span className="text-emerald-200">{pick('已复制', 'Copied')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>{pick('复制代码', 'Copy')}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                          <pre className="overflow-x-auto p-4 text-xs leading-relaxed text-sky-100/95 font-mono-tabular">
+                            <code>{sec.code.snippet}</code>
+                          </pre>
                         </div>
-                        <pre className="overflow-x-auto p-4 text-xs leading-relaxed text-sky-100/95 font-mono-tabular">
-                          <code>{sec.code.snippet}</code>
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
 
             {note.repoUrl && (

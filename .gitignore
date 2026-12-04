@@ -17,7 +17,8 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
-# Env
+# Env & Runtime Data
 .env
 .env.local
 .env.*.local
+data/

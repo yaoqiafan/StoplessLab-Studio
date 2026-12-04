@@ -1,7 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, GitFork, Link2, PlayCircle, Star } from 'lucide-react';
-import { siteConfig, type ProjectCategory, type ProjectItem } from '../data/site';
+import type { ProjectCategory, ProjectItem } from '../data/site';
+import { useSiteContent } from '../cms/ContentContext';
 import type { GitHubRepoStats } from '../hooks/useGitHubStats';
 import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
@@ -217,25 +218,26 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
   onCursorModeChange,
 }) => {
   const { locale, pick } = useLocale();
+  const { profile, projects } = useSiteContent();
   const [activeCategory, setActiveCategory] = useState<'All' | ProjectCategory>('All');
 
   const flagship = useMemo(
-    () => siteConfig.projects.find((p) => p.ecosystemSlot === 'flagship'),
-    [],
+    () => projects.find((p) => p.ecosystemSlot === 'flagship'),
+    [projects],
   );
   const secondaryRepos = useMemo(
-    () => siteConfig.projects.filter((p) => p.ecosystemSlot === 'secondary').slice(0, 2),
-    [],
+    () => projects.filter((p) => p.ecosystemSlot === 'secondary').slice(0, 2),
+    [projects],
   );
-  const otherWorks = useMemo(
-    () => siteConfig.projects.filter((p) => !p.ecosystemSlot),
-    [],
-  );
+  const otherWorks = useMemo(() => {
+    const secondaryIds = new Set(secondaryRepos.map((p) => p.id));
+    return projects.filter((p) => p.id !== flagship?.id && !secondaryIds.has(p.id));
+  }, [flagship?.id, projects, secondaryRepos]);
 
   const filtered = useMemo(() => {
-    if (activeCategory === 'All') return siteConfig.projects;
-    return siteConfig.projects.filter((p) => p.category === activeCategory);
-  }, [activeCategory]);
+    if (activeCategory === 'All') return projects;
+    return projects.filter((p) => p.category === activeCategory);
+  }, [activeCategory, projects]);
 
   const flagshipStats = flagship ? resolveRepoMetrics(flagship, githubStats) : null;
 
@@ -255,7 +257,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
           </h2>
           <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-2xl sm:rounded-full border border-indigo-400/25 bg-indigo-500/10 px-3.5 py-1.5 text-[11px] sm:text-xs text-indigo-200/95">
             <Link2 className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-            <span>{locale === 'zh' ? siteConfig.ecosystemBanner : siteConfig.ecosystemBannerEn}</span>
+            <span>{locale === 'zh' ? profile.ecosystemBanner : profile.ecosystemBannerEn}</span>
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-export type NoteCategory = 'Architecture' | 'AI Tooling' | 'WebGL & Lab';
+export type NoteCategory = 'Architecture' | 'AI Tooling' | 'WebGL & Lab' | 'Lab Log';
 
 export interface NoteSectionBlock {
   heading: string;
@@ -15,6 +15,7 @@ export interface NoteSectionBlock {
 
 export interface LabNoteItem {
   id: string;
+  status?: 'published' | 'draft';
   date: string;
   readTime: string;
   readTimeEn: string;
@@ -24,9 +25,14 @@ export interface LabNoteItem {
   titleEn: string;
   excerpt: string;
   excerptEn: string;
+  coverImage?: string;
   repoUrl?: string;
   repoLabel?: string;
-  sections: NoteSectionBlock[];
+  /** 后台 Markdown 编辑器正文（优先于 sections 渲染） */
+  contentMd?: string;
+  contentMdEn?: string;
+  updatedAt?: string;
+  sections?: NoteSectionBlock[];
 }
 
 /**

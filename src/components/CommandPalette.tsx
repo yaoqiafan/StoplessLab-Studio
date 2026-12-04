@@ -7,6 +7,7 @@ import {
   Copy,
   Github,
   Globe,
+  Lock,
   Move3d,
   Search,
   Share2,
@@ -15,9 +16,10 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { siteConfig, type ProjectItem } from '../data/site';
+import type { ProjectItem } from '../data/site';
 import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
-import { labNotes, type LabNoteItem } from '../data/notes';
+import type { LabNoteItem } from '../data/notes';
+import { useSiteContent } from '../cms/ContentContext';
 import { TOOL_REGISTRY } from '../tools/registry';
 import { ToolIcon } from '../tools/ToolIcon';
 import { useLocale } from '../i18n/LocaleContext';
@@ -33,6 +35,7 @@ interface CommandPaletteProps {
   onToggleAudio: () => void;
   onCopyEmail: () => void;
   onOpenShareCard: () => void;
+  onOpenAdmin: () => void;
   onOpenTool: (toolId: string) => void;
   onSelectProject: (project: ProjectItem) => void;
   onSelectNote: (note: LabNoteItem) => void;
@@ -59,11 +62,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleAudio,
   onCopyEmail,
   onOpenShareCard,
+  onOpenAdmin,
   onOpenTool,
   onSelectProject,
   onSelectNote,
 }) => {
   const { locale, toggleLocale, pick } = useLocale();
+  const { profile, projects, notes } = useSiteContent();
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -180,6 +185,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
       {
+        id: 'ctrl-admin',
+        group: pick('交互控制', 'Controls'),
+        label: pick('打开站点管理后台（发帖 / 作品 / 图库）', 'Open Admin CMS (Posts / Works / Media)'),
+        hint: '#admin',
+        keywords: 'admin cms login 后台 管理 登录 发帖 作品 图库',
+        icon: <Lock className="h-4 w-4 text-amber-300" />,
+        run: () => {
+          onClose();
+          onOpenAdmin();
+        },
+      },
+      {
         id: 'ctrl-share',
         group: pick('交互控制', 'Controls'),
         label: pick('打开分享名片与海报导出', 'Open Share Card & Poster Export'),
@@ -193,7 +210,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'ctrl-email',
         group: pick('交互控制', 'Controls'),
-        label: `${pick('复制邮箱', 'Copy Email')} (${siteConfig.email})`,
+        label: `${pick('复制邮箱', 'Copy Email')} (${profile.email})`,
         hint: 'Clipboard',
         icon: <Copy className="h-4 w-4 text-emerald-300" />,
         run: () => {
@@ -208,7 +225,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         hint: 'External',
         icon: <Github className="h-4 w-4 text-slate-300" />,
         run: () => {
-          window.open(siteConfig.githubUrl, '_blank', 'noopener,noreferrer');
+          window.open(profile.githubUrl, '_blank', 'noopener,noreferrer');
           onClose();
         },
       },
@@ -227,7 +244,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     }));
 
-    const projectEntries: ActionEntry[] = siteConfig.projects.map((p) => ({
+    const projectEntries: ActionEntry[] = projects.map((p) => ({
       id: `proj-${p.id}`,
       group: pick('精选作品', 'Projects'),
       label: `${p.title} — ${locale === 'zh' ? p.subtitle : p.subtitleEn}`,
@@ -252,7 +269,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     }));
 
-    const noteEntries: ActionEntry[] = labNotes.map((n) => ({
+    const noteEntries: ActionEntry[] = notes.map((n) => ({
       id: `note-${n.id}`,
       group: pick('实验笔记', 'Lab Notes'),
       label: locale === 'zh' ? n.title : n.titleEn,
@@ -277,8 +294,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     autoRotate,
     locale,
     modelId,
+    notes,
     onClose,
     onCopyEmail,
+    onOpenAdmin,
     onOpenShareCard,
     onOpenTool,
     onSelectModel,
@@ -287,6 +306,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onToggleAudio,
     onToggleAutoRotate,
     pick,
+    profile.email,
+    profile.githubUrl,
+    projects,
     toggleLocale,
   ]);
 

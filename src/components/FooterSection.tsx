@@ -1,20 +1,24 @@
 import React from 'react';
-import { ArrowUpRight, Check, Copy, Mail, Share2, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Lock, Mail, Share2, ShieldCheck } from 'lucide-react';
 import { siteConfig } from '../data/site';
+import { useSiteContent } from '../cms/ContentContext';
 import { useLocale } from '../i18n/LocaleContext';
 
 interface FooterSectionProps {
   onCopyEmail: () => void;
   emailCopied: boolean;
   onOpenShareCard: () => void;
+  onOpenAdmin: () => void;
 }
 
 export const FooterSection: React.FC<FooterSectionProps> = ({
   onCopyEmail,
   emailCopied,
   onOpenShareCard,
+  onOpenAdmin,
 }) => {
   const { pick } = useLocale();
+  const { profile } = useSiteContent();
 
   return (
     <footer
@@ -50,19 +54,19 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
                   <Check className="h-4 w-4 shrink-0 text-emerald-700" />
                   <span className="truncate">
                     {pick('已复制：', 'Copied: ')}
-                    {siteConfig.email}
+                    {profile.email}
                   </span>
                 </>
               ) : (
                 <>
                   <Copy className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{siteConfig.email}</span>
+                  <span className="truncate">{profile.email}</span>
                 </>
               )}
             </button>
 
             <a
-              href={`mailto:${siteConfig.email}`}
+              href={`mailto:${profile.email}`}
               className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium text-white hover:bg-white/12 transition-colors"
             >
               <Mail className="h-4 w-4 text-indigo-300" />
@@ -106,26 +110,38 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
         {/* 巨型仪式感水印 */}
         <div className="mt-8 sm:mt-10 select-none overflow-hidden text-center">
           <p className="font-display text-[13vw] lg:text-[132px] font-extrabold leading-none tracking-[-0.06em] text-white/[0.045]">
-            {siteConfig.heroWordmark}
+            {profile.heroWordmark}
           </p>
         </div>
 
-        {/* 版权信息 + 工信部合规 ICP 备案号（直链 beian.miit.gov.cn） */}
+        {/* 版权信息 + 工信部合规 ICP 备案号（直链 beian.miit.gov.cn）+ 隐蔽后台入口 */}
         <div className="mt-5 flex flex-col items-center justify-between gap-3 border-t border-white/6 pt-5 pb-1 text-center text-xs text-slate-400 sm:flex-row sm:pr-14 sm:text-left">
-          <span className="text-slate-500">
-            © {new Date().getFullYear()} {siteConfig.ownerName} · {siteConfig.brandCn} (
-            {siteConfig.brand} {siteConfig.brandSuffix})
-          </span>
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-start">
+            <span className="text-slate-500">
+              © {new Date().getFullYear()} {profile.ownerName} · {profile.brandCn} (
+              {profile.brand} {profile.brandSuffix})
+            </span>
 
-          {siteConfig.icpNumber && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="inline-flex items-center gap-1 rounded-full border border-white/8 bg-white/[0.025] px-2.5 py-0.5 text-[11px] text-slate-500 hover:border-indigo-400/35 hover:bg-white/[0.07] hover:text-indigo-200 transition-colors cursor-pointer"
+              title={pick('登录站点管理后台 (#admin)', 'Open Admin CMS (#admin)')}
+            >
+              <Lock className="h-2.5 w-2.5" />
+              <span>{pick('管理', 'Admin')}</span>
+            </button>
+          </div>
+
+          {profile.icpNumber && (
             <a
-              href={siteConfig.icpUrl}
+              href={profile.icpUrl}
               target="_blank"
               rel="noreferrer noopener"
               className="inline-flex items-center gap-1.5 font-mono-tabular text-xs text-slate-400 hover:text-white underline-offset-4 hover:underline transition-colors"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-slate-500" />
-              <span>{siteConfig.icpNumber}</span>
+              <span>{profile.icpNumber}</span>
             </a>
           )}
         </div>

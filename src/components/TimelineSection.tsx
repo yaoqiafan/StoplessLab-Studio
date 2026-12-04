@@ -1,11 +1,12 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { siteConfig } from '../data/site';
+import { useSiteContent } from '../cms/ContentContext';
 import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
 
 export const TimelineSection: React.FC = () => {
   const { locale, pick } = useLocale();
+  const { timeline } = useSiteContent();
 
   return (
     <section
@@ -22,7 +23,7 @@ export const TimelineSection: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5">
-        {siteConfig.timeline.map((item, idx) => (
+        {timeline.map((item, idx) => (
           <SpotlightCard
             key={item.period}
             initial={{ opacity: 0, y: 20 }}
