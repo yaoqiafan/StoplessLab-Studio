@@ -1,37 +1,47 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Command } from 'lucide-react';
+import { Command, Globe } from 'lucide-react';
 import { siteConfig } from '../data/site';
+import { useLocale } from '../i18n/LocaleContext';
 
-export type NavSectionId = 'hero' | 'bento' | 'works' | 'timeline' | 'contact';
+export type NavSectionId = 'hero' | 'bento' | 'works' | 'notes' | 'timeline' | 'contact';
 
 interface FloatingNavProps {
   activeSection: NavSectionId;
   onOpenCommandPalette: () => void;
 }
 
-const navItems: Array<{ id: NavSectionId; label: string; href: string }> = [
-  { id: 'hero', label: 'Home', href: '#hero' },
-  { id: 'bento', label: 'Studio', href: '#bento' },
-  { id: 'works', label: 'Works', href: '#works' },
-  { id: 'timeline', label: 'Journey', href: '#timeline' },
-  { id: 'contact', label: 'Contact', href: '#contact' },
-];
-
 export const FloatingNav: React.FC<FloatingNavProps> = ({
   activeSection,
   onOpenCommandPalette,
 }) => {
+  const { locale, toggleLocale, pick } = useLocale();
+
+  const navItems: Array<{
+    id: NavSectionId;
+    label: string;
+    href: string;
+    hideOnXs?: boolean;
+  }> = [
+    { id: 'hero', label: pick('首页', 'Home'), href: '#hero', hideOnXs: true },
+    { id: 'bento', label: pick('空间', 'Studio'), href: '#bento' },
+    { id: 'works', label: pick('作品', 'Works'), href: '#works' },
+    { id: 'notes', label: pick('笔记', 'Notes'), href: '#notes' },
+    { id: 'timeline', label: pick('轨迹', 'Journey'), href: '#timeline', hideOnXs: true },
+    { id: 'contact', label: pick('联系', 'Contact'), href: '#contact' },
+  ];
+
   return (
-    <header className="fixed top-5 inset-x-0 z-40 flex justify-center px-4 pointer-events-none">
+    <header className="fixed top-4 sm:top-5 inset-x-0 z-40 flex justify-center px-3 sm:px-4 pointer-events-none">
       <nav
-        aria-label="主导航"
-        className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/12 bg-[#0a0c16]/70 px-2 py-1.5 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.12)]"
+        aria-label={pick('主导航', 'Main navigation')}
+        className="pointer-events-auto flex max-w-full items-center gap-1 sm:gap-1.5 rounded-full border border-white/12 bg-[#0a0c16]/78 px-1.5 sm:px-2 py-1.5 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.12)]"
       >
-        {/* Brand monogram */}
+        {/* Brand avatar monogram（手机端点击即可回首页，节省空间） */}
         <a
           href="#hero"
-          className="flex items-center gap-2 rounded-full pl-2 pr-3 py-1.5 text-xs font-semibold tracking-[0.14em] text-white/90 hover:text-white transition-colors"
+          aria-label={siteConfig.brandCn}
+          className="flex shrink-0 items-center gap-2 rounded-full pl-1 sm:pl-2 pr-1.5 sm:pr-3 py-1 text-xs font-semibold tracking-[0.14em] text-white/90 hover:text-white transition-colors"
         >
           <img
             src="/avatar.svg"
@@ -46,7 +56,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
 
         <div className="h-4 w-px bg-white/10 hidden sm:block" />
 
-        {/* Navigation links */}
+        {/* Navigation links（390px 窄屏精准单行不溢屏） */}
         <div className="flex items-center gap-0.5">
           {navItems.map((item) => {
             const isActive = activeSection === item.id;
@@ -54,9 +64,9 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
               <a
                 key={item.id}
                 href={item.href}
-                className={`relative rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-[13px] font-medium transition-colors ${
-                  isActive ? 'text-[#05060B]' : 'text-slate-300/85 hover:text-white'
-                }`}
+                className={`relative rounded-full px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
+                  item.hideOnXs ? 'hidden sm:inline-flex' : 'inline-flex'
+                } ${isActive ? 'text-[#05060B]' : 'text-slate-300/85 hover:text-white'}`}
               >
                 {isActive && (
                   <motion.span
@@ -71,14 +81,26 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
           })}
         </div>
 
-        <div className="h-4 w-px bg-white/10 hidden md:block" />
+        <div className="h-4 w-px bg-white/10" />
 
-        {/* Cmd+K shortcut */}
+        {/* 中 / EN 语言切换胶囊（桌面 + 手机端均可见） */}
+        <button
+          type="button"
+          onClick={toggleLocale}
+          aria-label={pick('切换为英文', 'Switch to Chinese')}
+          title={pick('切换为英文 (EN)', 'Switch to Chinese (中文)')}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 hover:border-indigo-300/50 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+        >
+          <Globe className="h-3 w-3 text-sky-300 hidden xs:inline sm:inline" />
+          <span>{locale === 'zh' ? 'EN' : '中文'}</span>
+        </button>
+
+        {/* Cmd+K shortcut（桌面端） */}
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="hidden md:flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-          title="打开快捷命令面板 (Ctrl+K / ⌘K)"
+          className="hidden md:flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+          title={pick('打开快捷命令面板 (Ctrl+K / ⌘K)', 'Open Command Palette (Ctrl+K / ⌘K)')}
         >
           <Command className="h-3.5 w-3.5 text-indigo-300" />
           <span className="font-mono-tabular text-[11px] text-slate-300">K</span>

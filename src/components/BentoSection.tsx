@@ -17,6 +17,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { siteConfig, type CapabilityItem, type ProjectItem } from '../data/site';
+import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
 import { ProjectVisual } from './ProjectVisual';
 import type { CursorMode } from './CustomCursor';
@@ -50,6 +51,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
   onSelectProject,
   onCursorModeChange,
 }) => {
+  const { locale, pick } = useLocale();
   const [timeParts, setTimeParts] = useState({ hhmm: '21:08', sec: '00', date: '' });
   const [hoveredCap, setHoveredCap] = useState<CapabilityItem | null>(null);
 
@@ -64,7 +66,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
         hour12: false,
       }).format(now);
       const [hh, mm, ss] = fmtTime.split(':');
-      const fmtDate = new Intl.DateTimeFormat('zh-CN', {
+      const fmtDate = new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', {
         timeZone: siteConfig.timezone,
         month: 'short',
         day: 'numeric',
@@ -76,41 +78,46 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
     updateClock();
     const timer = window.setInterval(updateClock, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [locale]);
 
   const bentoProjects = siteConfig.projects.filter((p) => p.featuredInBento).slice(0, 2);
 
   return (
-    <section id="bento" className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-20 sm:pt-32 sm:pb-24">
+    <section
+      id="bento"
+      className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-16 sm:pt-32 sm:pb-24"
+    >
       {/* 区域标题 */}
-      <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="mb-8 sm:mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-indigo-300/90">
             01 // STUDIO IDENTITY
           </p>
-          <h2 className="font-display mt-2 text-3xl sm:text-5xl font-bold tracking-tight text-white">
-            暗黑旗舰 Bento 空间
+          <h2 className="font-display mt-2 text-2xl sm:text-5xl font-bold tracking-tight text-white">
+            {pick('暗黑旗舰 Bento 空间', 'Dark Flagship Bento Studio')}
           </h2>
         </div>
-        <p className="max-w-md text-sm text-slate-400">
-          移动光标触发聚光灯玻璃高光边框——集中呈现个人状态、核心能力与实时环境音景。
+        <p className="max-w-md text-xs sm:text-sm text-slate-400">
+          {pick(
+            '移动光标触发聚光灯玻璃高光边框——集中呈现个人状态、核心能力与实时环境音景。',
+            'Interactive spotlight glass cards combining founder identity, live local telemetry, core stack, and generative audio.',
+          )}
         </p>
       </div>
 
-      {/* 方案一灵魂：不对称 Bento 网格 */}
+      {/* 不对称 Bento 网格 */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:gap-5">
-        {/* Card 1: 品牌/个人主名片（高卡片） */}
+        {/* Card 1: 品牌/个人主名片 */}
         <SpotlightCard
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.6 }}
-          className="md:col-span-4 md:row-span-2 flex flex-col justify-between p-6"
+          className="md:col-span-4 md:row-span-2 flex flex-col justify-between p-5 sm:p-6"
         >
-          {/* 生成式黑曜石头像徽章区 */}
-          <div className="relative mb-6 flex h-56 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070912]">
+          <div className="relative mb-5 sm:mb-6 flex h-52 sm:h-56 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070912]">
             <div className="absolute inset-0 bg-[radial-gradient(circle_at_35%_25%,rgba(129,140,248,0.45),transparent_55%),radial-gradient(circle_at_75%_80%,rgba(56,189,248,0.35),transparent_55%)]" />
-            <div className="relative h-32 w-32 rounded-full p-[2px] bg-gradient-to-br from-sky-300/60 via-indigo-400/40 to-fuchsia-400/50 shadow-[0_0_55px_rgba(129,140,248,0.45)]">
+            <div className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-full p-[2px] bg-gradient-to-br from-sky-300/60 via-indigo-400/40 to-fuchsia-400/50 shadow-[0_0_55px_rgba(129,140,248,0.45)]">
               <img
                 src="/avatar.svg"
                 alt={`${siteConfig.ownerName} · ${siteConfig.brandCn}`}
@@ -128,22 +135,26 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5 sm:space-y-3">
             <div>
               <h3 className="text-xl font-bold text-white">
                 {siteConfig.ownerName}{' '}
                 <span className="text-indigo-300 font-medium text-base">
-                  · {siteConfig.brandCn}
+                  · {locale === 'zh' ? siteConfig.brandCn : siteConfig.brand}
                 </span>
               </h3>
               <p className="text-xs tracking-wide text-slate-400 mt-0.5">
-                {siteConfig.brand} {siteConfig.brandSuffix} · System Architect &amp; Builder
+                {locale === 'zh'
+                  ? `${siteConfig.brand} ${siteConfig.brandSuffix} · System Architect & Builder`
+                  : siteConfig.ownerRoleEn}
               </p>
             </div>
-            <p className="text-sm leading-relaxed text-slate-300/90">{siteConfig.bio}</p>
+            <p className="text-xs sm:text-sm leading-relaxed text-slate-300/90">
+              {locale === 'zh' ? siteConfig.bio : siteConfig.bioEn}
+            </p>
           </div>
 
-          <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/8 pt-4">
+          <div className="mt-5 sm:mt-6 flex items-center justify-between gap-3 border-t border-white/8 pt-4">
             <button
               type="button"
               onClick={onCopyEmail}
@@ -152,12 +163,12 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
               {emailCopied ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  <span className="text-emerald-300">已复制邮箱</span>
+                  <span className="text-emerald-300">{pick('已复制邮箱', 'Email Copied')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5 text-indigo-300" />
-                  <span>复制联系邮箱</span>
+                  <span>{pick('复制联系邮箱', 'Copy Email')}</span>
                 </>
               )}
             </button>
@@ -174,13 +185,13 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           </div>
         </SpotlightCard>
 
-        {/* Card 2: 实时城市数字时钟（呼应方案一 SHANGHAI 21:08） */}
+        {/* Card 2: 实时城市数字时钟 */}
         <SpotlightCard
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.6, delay: 0.08 }}
-          className="md:col-span-4 flex flex-col justify-between p-6"
+          className="md:col-span-4 flex flex-col justify-between p-5 sm:p-6"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
@@ -192,18 +203,18 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
             </span>
           </div>
 
-          <div className="my-4 flex items-baseline gap-2">
-            <span className="font-mono-tabular text-5xl sm:text-6xl font-bold tracking-tight text-white">
+          <div className="my-3 sm:my-4 flex items-baseline gap-2">
+            <span className="font-mono-tabular text-4xl sm:text-6xl font-bold tracking-tight text-white">
               {timeParts.hhmm}
             </span>
-            <span className="font-mono-tabular text-xl font-medium text-indigo-300/80">
+            <span className="font-mono-tabular text-lg sm:text-xl font-medium text-indigo-300/80">
               :{timeParts.sec}
             </span>
           </div>
 
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>{timeParts.date}</span>
-            <span className="text-slate-500">创作在线中</span>
+            <span className="text-slate-500">{pick('创作在线中', 'Building online')}</span>
           </div>
         </SpotlightCard>
 
@@ -213,16 +224,20 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.6, delay: 0.14 }}
-          className="md:col-span-4 md:row-span-2 flex flex-col justify-between p-6"
+          className="md:col-span-4 md:row-span-2 flex flex-col justify-between p-5 sm:p-6"
         >
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-base font-semibold text-white">Core Stack</h3>
             <span className="text-[11px] font-mono-tabular text-indigo-300/90">
-              {hoveredCap ? hoveredCap.label : '9 DISCIPLINES'}
+              {hoveredCap
+                ? locale === 'zh'
+                  ? hoveredCap.label
+                  : hoveredCap.labelEn
+                : '9 DISCIPLINES'}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
             {siteConfig.capabilities.map((cap) => {
               const Icon = iconMap[cap.icon];
               const isSelected = hoveredCap?.id === cap.id;
@@ -230,18 +245,19 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
                 <button
                   key={cap.id}
                   type="button"
+                  onClick={() => setHoveredCap(cap)}
                   onMouseEnter={() => setHoveredCap(cap)}
                   onFocus={() => setHoveredCap(cap)}
                   onMouseLeave={() => setHoveredCap(null)}
-                  className={`group flex flex-col items-center justify-center gap-1.5 rounded-2xl border p-3.5 transition-all cursor-pointer ${
+                  className={`group flex flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 sm:p-3.5 transition-all cursor-pointer ${
                     isSelected
                       ? 'border-indigo-400/55 bg-indigo-500/15 shadow-[0_0_24px_rgba(129,140,248,0.28)]'
                       : 'border-white/8 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]'
                   }`}
                 >
                   <Icon className="h-5 w-5 text-slate-200 group-hover:text-indigo-200 transition-colors" />
-                  <span className="text-[11px] font-medium text-slate-300 group-hover:text-white">
-                    {cap.label}
+                  <span className="text-[10px] sm:text-[11px] font-medium text-center text-slate-300 group-hover:text-white leading-tight">
+                    {locale === 'zh' ? cap.label : cap.labelEn}
                   </span>
                 </button>
               );
@@ -251,16 +267,21 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           <div className="mt-4 rounded-xl border border-white/8 bg-black/30 px-3.5 py-2.5 text-xs text-slate-300 min-h-[42px] flex items-center">
             {hoveredCap ? (
               <span>
-                <strong className="text-white">{hoveredCap.label}：</strong>
-                {hoveredCap.shortDesc}
+                <strong className="text-white">
+                  {locale === 'zh' ? hoveredCap.label : hoveredCap.labelEn}
+                  {pick('：', ': ')}
+                </strong>
+                {locale === 'zh' ? hoveredCap.shortDesc : hoveredCap.shortDescEn}
               </span>
             ) : (
-              <span className="text-slate-400">悬停图标查看每项技能方向</span>
+              <span className="text-slate-400">
+                {pick('悬停或点击图标查看技能方向', 'Hover or tap any icon to inspect discipline')}
+              </span>
             )}
           </div>
         </SpotlightCard>
 
-        {/* Card 4: Web Audio 实时合成暗黑氛围音乐波形卡（零 MP3 带宽！） */}
+        {/* Card 4: Web Audio 实时合成暗黑氛围音乐波形卡 */}
         <SpotlightCard
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -269,7 +290,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           className="md:col-span-4 flex flex-col justify-between p-5"
         >
           <div className="flex items-center gap-3.5">
-            <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/12 bg-gradient-to-br from-indigo-500/40 via-slate-900 to-sky-500/30">
+            <div className="relative flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/12 bg-gradient-to-br from-indigo-500/40 via-slate-900 to-sky-500/30">
               <Volume2
                 className={`h-6 w-6 transition-colors ${
                   audioPlaying ? 'text-indigo-200' : 'text-slate-400'
@@ -281,7 +302,11 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
               <p className="truncate text-sm font-semibold text-white">
                 {siteConfig.ambientTrack.title}
               </p>
-              <p className="truncate text-xs text-slate-400">{siteConfig.ambientTrack.artist}</p>
+              <p className="truncate text-xs text-slate-400">
+                {locale === 'zh'
+                  ? siteConfig.ambientTrack.artist
+                  : siteConfig.ambientTrack.artistEn}
+              </p>
               <p className="mt-0.5 font-mono-tabular text-[10px] uppercase tracking-wider text-indigo-300/80">
                 {siteConfig.ambientTrack.bpm}
               </p>
@@ -295,12 +320,11 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
               onMouseEnter={() => onCursorModeChange('play')}
               onMouseLeave={() => onCursorModeChange('default')}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#05060B] hover:scale-105 transition-transform shadow-[0_0_24px_rgba(255,255,255,0.3)] cursor-pointer"
-              aria-label={audioPlaying ? '暂停氛围音景' : '播放氛围音景'}
+              aria-label={audioPlaying ? pick('暂停氛围音景', 'Pause ambient synth') : pick('播放氛围音景', 'Play ambient synth')}
             >
               {audioPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
             </button>
 
-            {/* 声波条 */}
             <div className="flex flex-1 items-center justify-between gap-1 h-9 px-1">
               {Array.from({ length: 24 }).map((_, i) => {
                 const baseHeight = 25 + ((i * 37) % 70);
@@ -326,25 +350,27 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           </div>
         </SpotlightCard>
 
-        {/* Card 5: 轻量性能与理念指标横条 */}
+        {/* Card 5: 核心量化亮点横条 */}
         <SpotlightCard
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.6, delay: 0.24 }}
-          className="md:col-span-5 flex items-center justify-around gap-4 p-6"
+          className="md:col-span-5 flex items-center justify-around gap-3 p-5 sm:p-6"
         >
           {siteConfig.metrics.map((m) => (
             <div key={m.label} className="text-center">
               <div className="font-display text-2xl sm:text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-b from-white to-indigo-300">
                 {m.value}
               </div>
-              <div className="mt-1 text-[11px] sm:text-xs text-slate-400">{m.label}</div>
+              <div className="mt-1 text-[11px] sm:text-xs text-slate-400">
+                {locale === 'zh' ? m.label : m.labelEn}
+              </div>
             </div>
           ))}
         </SpotlightCard>
 
-        {/* Card 6 & 7: Bento 精选快览双卡（呼应方案一右下角两张宽卡） */}
+        {/* Card 6 & 7: Bento 精选快览双卡 */}
         <div className="md:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-5">
           {bentoProjects.map((project, index) => (
             <SpotlightCard
@@ -370,7 +396,9 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
               <div className="mt-3 flex items-center justify-between gap-2 px-1">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-white">{project.title}</p>
-                  <p className="truncate text-xs text-slate-400">{project.subtitle}</p>
+                  <p className="truncate text-xs text-slate-400">
+                    {locale === 'zh' ? project.subtitle : project.subtitleEn}
+                  </p>
                 </div>
                 <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-medium text-indigo-200">
                   {project.category}

@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
+  BookOpen,
   Compass,
   Copy,
   Github,
+  Globe,
   Move3d,
   Search,
   Sparkles,
@@ -13,6 +15,8 @@ import {
 } from 'lucide-react';
 import { siteConfig, type ProjectItem } from '../data/site';
 import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
+import { labNotes, type LabNoteItem } from '../data/notes';
+import { useLocale } from '../i18n/LocaleContext';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -25,6 +29,7 @@ interface CommandPaletteProps {
   onToggleAudio: () => void;
   onCopyEmail: () => void;
   onSelectProject: (project: ProjectItem) => void;
+  onSelectNote: (note: LabNoteItem) => void;
 }
 
 interface ActionEntry {
@@ -47,7 +52,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleAudio,
   onCopyEmail,
   onSelectProject,
+  onSelectNote,
 }) => {
+  const { locale, toggleLocale, pick } = useLocale();
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -76,32 +83,40 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const navEntries: ActionEntry[] = [
       {
         id: 'nav-hero',
-        group: '快速跳转',
-        label: '返回 3D 液态金属首屏',
+        group: pick('快速跳转', 'Navigation'),
+        label: pick('返回 3D 光学折射首屏', 'Jump to 3D Optical Hero'),
         hint: '#hero',
         icon: <Compass className="h-4 w-4 text-indigo-300" />,
         run: () => scrollTo('hero'),
       },
       {
         id: 'nav-bento',
-        group: '快速跳转',
-        label: '前往 Bento 个人空间',
+        group: pick('快速跳转', 'Navigation'),
+        label: pick('前往 Bento 个人空间', 'Jump to Bento Studio'),
         hint: '#bento',
         icon: <Compass className="h-4 w-4 text-indigo-300" />,
         run: () => scrollTo('bento'),
       },
       {
         id: 'nav-works',
-        group: '快速跳转',
-        label: '浏览精选作品墙',
+        group: pick('快速跳转', 'Navigation'),
+        label: pick('浏览开源生态与作品墙', 'Jump to Open Source & Works'),
         hint: '#works',
         icon: <Compass className="h-4 w-4 text-indigo-300" />,
         run: () => scrollTo('works'),
       },
       {
+        id: 'nav-notes',
+        group: pick('快速跳转', 'Navigation'),
+        label: pick('查看 Lab Notes 实验笔记', 'Jump to Lab Notes'),
+        hint: '#notes',
+        icon: <BookOpen className="h-4 w-4 text-emerald-300" />,
+        run: () => scrollTo('notes'),
+      },
+      {
         id: 'nav-contact',
-        group: '快速跳转',
-        label: '联系 StoplessLab Studio',
+        group: pick('快速跳转', 'Navigation'),
+        label: pick('联系 Ethen.Ge / 无限实验室', 'Jump to Contact'),
         hint: '#contact',
         icon: <Compass className="h-4 w-4 text-indigo-300" />,
         run: () => scrollTo('contact'),
@@ -110,9 +125,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     const controlEntries: ActionEntry[] = [
       {
+        id: 'ctrl-lang',
+        group: pick('交互控制', 'Controls'),
+        label: pick('切换界面语言为 English (EN)', 'Switch Language to 中文 (ZH)'),
+        hint: locale === 'zh' ? 'ZH → EN' : 'EN → ZH',
+        icon: <Globe className="h-4 w-4 text-sky-300" />,
+        run: () => {
+          toggleLocale();
+          onClose();
+        },
+      },
+      {
         id: 'ctrl-3d',
-        group: '交互控制',
-        label: autoRotate ? '暂停 3D 雕塑自动旋转' : '开启 3D 雕塑自动旋转',
+        group: pick('交互控制', 'Controls'),
+        label: autoRotate
+          ? pick('暂停 3D 雕塑自动旋转', 'Pause 3D Auto-Orbit')
+          : pick('开启 3D 雕塑自动旋转', 'Resume 3D Auto-Orbit'),
         hint: 'WebGL',
         icon: <Move3d className="h-4 w-4 text-sky-300" />,
         run: () => {
@@ -122,8 +150,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'ctrl-audio',
-        group: '交互控制',
-        label: audioPlaying ? '关闭深空氛围合成音景' : '开启深空氛围合成音景',
+        group: pick('交互控制', 'Controls'),
+        label: audioPlaying
+          ? pick('关闭深空氛围合成音景', 'Mute Ambient Synth')
+          : pick('开启深空氛围合成音景', 'Play Ambient Synth'),
         hint: 'WebAudio',
         icon: <Volume2 className="h-4 w-4 text-violet-300" />,
         run: () => {
@@ -133,8 +163,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'ctrl-email',
-        group: '交互控制',
-        label: `复制邮箱 (${siteConfig.email})`,
+        group: pick('交互控制', 'Controls'),
+        label: `${pick('复制邮箱', 'Copy Email')} (${siteConfig.email})`,
         hint: 'Clipboard',
         icon: <Copy className="h-4 w-4 text-emerald-300" />,
         run: () => {
@@ -144,8 +174,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'ctrl-github',
-        group: '交互控制',
-        label: '访问 GitHub 仓库',
+        group: pick('交互控制', 'Controls'),
+        label: pick('访问 GitHub 主页', 'Open GitHub Profile'),
         hint: 'External',
         icon: <Github className="h-4 w-4 text-slate-300" />,
         run: () => {
@@ -155,22 +185,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     ];
 
-    const projectEntries: ActionEntry[] = siteConfig.projects.map((p) => ({
-      id: `proj-${p.id}`,
-      group: '精选作品',
-      label: `${p.title} — ${p.subtitle}`,
-      hint: p.category,
-      icon: <Sparkles className="h-4 w-4 text-indigo-300" />,
-      run: () => {
-        onClose();
-        onSelectProject(p);
-      },
-    }));
-
     const modelEntries: ActionEntry[] = HERO_MODELS.map((m) => ({
       id: `model-${m.id}`,
-      group: '切换 3D 折射模型',
-      label: `切换首页 3D：${m.label} (${m.enLabel})${modelId === m.id ? ' · 当前' : ''}`,
+      group: pick('切换 3D 折射模型', '3D Hero Models'),
+      label: `${pick('切换首页 3D：', 'Switch 3D Hero: ')}${locale === 'zh' ? m.label : m.enLabel}${modelId === m.id ? (locale === 'zh' ? ' · 当前' : ' · Active') : ''}`,
       hint: '3D Glass',
       icon: <Move3d className="h-4 w-4 text-sky-300" />,
       run: () => {
@@ -180,8 +198,46 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     }));
 
-    return [...modelEntries, ...controlEntries, ...navEntries, ...projectEntries];
-  }, [audioPlaying, autoRotate, modelId, onClose, onCopyEmail, onSelectModel, onSelectProject, onToggleAudio, onToggleAutoRotate]);
+    const projectEntries: ActionEntry[] = siteConfig.projects.map((p) => ({
+      id: `proj-${p.id}`,
+      group: pick('精选作品', 'Projects'),
+      label: `${p.title} — ${locale === 'zh' ? p.subtitle : p.subtitleEn}`,
+      hint: p.category,
+      icon: <Sparkles className="h-4 w-4 text-indigo-300" />,
+      run: () => {
+        onClose();
+        onSelectProject(p);
+      },
+    }));
+
+    const noteEntries: ActionEntry[] = labNotes.map((n) => ({
+      id: `note-${n.id}`,
+      group: pick('实验笔记', 'Lab Notes'),
+      label: locale === 'zh' ? n.title : n.titleEn,
+      hint: n.date,
+      icon: <BookOpen className="h-4 w-4 text-emerald-300" />,
+      run: () => {
+        onClose();
+        onSelectNote(n);
+      },
+    }));
+
+    return [...controlEntries, ...modelEntries, ...projectEntries, ...noteEntries, ...navEntries];
+  }, [
+    audioPlaying,
+    autoRotate,
+    locale,
+    modelId,
+    onClose,
+    onCopyEmail,
+    onSelectModel,
+    onSelectNote,
+    onSelectProject,
+    onToggleAudio,
+    onToggleAutoRotate,
+    pick,
+    toggleLocale,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -202,7 +258,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[12vh] backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[10vh] sm:pt-[12vh] backdrop-blur-md"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: -12 }}
@@ -218,7 +274,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 ref={inputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="输入关键词搜索作品、跳转页面或切换 3D / 音效..."
+                placeholder={pick(
+                  '搜索作品、实验笔记、切换 3D 模型或中英语言...',
+                  'Search projects, lab notes, 3D models, or switch language...',
+                )}
                 className="w-full bg-transparent text-sm text-white placeholder-slate-500 outline-none"
               />
               <button
@@ -232,7 +291,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
             <div className="max-h-[55vh] overflow-y-auto p-2">
               {filtered.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-500">没有匹配的指令或作品</div>
+                <div className="py-10 text-center text-sm text-slate-500">
+                  {pick('没有匹配的指令、作品或笔记', 'No matching commands, projects, or notes')}
+                </div>
               ) : (
                 filtered.map((item) => (
                   <button
@@ -260,7 +321,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
             <div className="flex items-center justify-between border-t border-white/8 px-4 py-2.5 text-[11px] text-slate-500">
               <span>StoplessLab Command Launcher</span>
-              <span className="font-mono-tabular">ESC 关闭</span>
+              <span className="font-mono-tabular">{pick('ESC 关闭', 'ESC to close')}</span>
             </div>
           </motion.div>
         </motion.div>

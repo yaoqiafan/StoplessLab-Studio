@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, GitFork, Link2, PlayCircle, Star } from 'lucide-react';
 import { siteConfig, type ProjectCategory, type ProjectItem } from '../data/site';
 import type { GitHubRepoStats } from '../hooks/useGitHubStats';
+import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
 import { ProjectVisual } from './ProjectVisual';
 import type { CursorMode } from './CustomCursor';
@@ -48,6 +49,7 @@ const TiltProjectCard: React.FC<TiltProjectCardProps> = ({
   onSelect,
   onCursorModeChange,
 }) => {
+  const { locale } = useLocale();
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, hovered: false });
   const videoRef = useRef<HTMLVideoElement>(null);
   const repoInfo = resolveRepoMetrics(project, githubStats);
@@ -173,9 +175,11 @@ const TiltProjectCard: React.FC<TiltProjectCardProps> = ({
                 </span>
               )}
             </div>
-            <p className="mt-1 text-xs font-medium text-indigo-300/90">{project.subtitle}</p>
+            <p className="mt-1 text-xs font-medium text-indigo-300/90">
+              {locale === 'zh' ? project.subtitle : project.subtitleEn}
+            </p>
             <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-slate-400">
-              {project.description}
+              {locale === 'zh' ? project.description : project.descriptionEn}
             </p>
           </div>
 
@@ -212,6 +216,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
   onSelectProject,
   onCursorModeChange,
 }) => {
+  const { locale, pick } = useLocale();
   const [activeCategory, setActiveCategory] = useState<'All' | ProjectCategory>('All');
 
   const flagship = useMemo(
@@ -237,24 +242,24 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
   return (
     <section
       id="works"
-      className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-20 sm:pt-32 sm:pb-24"
+      className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-16 sm:pt-32 sm:pb-24"
     >
       {/* 方案 A 灵魂：顶部标题 + 生态微标 + 丝滑弹簧筛选胶囊 */}
-      <div className="mb-10 flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+      <div className="mb-8 sm:mb-10 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-sky-300/90">
             02 // OPEN SOURCE &amp; SELECTED ARCHIVE
           </p>
-          <h2 className="font-display mt-2 text-3xl sm:text-5xl font-bold tracking-tight text-white">
-            开源生态与精选作品
+          <h2 className="font-display mt-2 text-2xl sm:text-5xl font-bold tracking-tight text-white">
+            {pick('开源生态与精选作品', 'Open Source & Selected Works')}
           </h2>
-          <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-indigo-400/25 bg-indigo-500/10 px-3.5 py-1 text-xs text-indigo-200/95">
+          <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-2xl sm:rounded-full border border-indigo-400/25 bg-indigo-500/10 px-3.5 py-1.5 text-[11px] sm:text-xs text-indigo-200/95">
             <Link2 className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-            <span>{siteConfig.ecosystemBanner}</span>
+            <span>{locale === 'zh' ? siteConfig.ecosystemBanner : siteConfig.ecosystemBannerEn}</span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.03] p-1.5 backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1.5 backdrop-blur-md">
           {categories.map((cat) => {
             const active = activeCategory === cat;
             return (
@@ -262,7 +267,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                 key={cat}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                className={`relative rounded-xl px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                className={`relative rounded-xl px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-medium transition-colors cursor-pointer ${
                   active ? 'text-[#05060B]' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -282,8 +287,8 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
 
       {/* 方案 B 灵魂（All 视图）：上方 7:5 开源生态旗舰矩阵 + 下方创意实验室作品网格 */}
       {activeCategory === 'All' && flagship ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="space-y-5 sm:space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
             {/* 左侧 7 列：PF.AutoFramework 超大旗舰主卡 */}
             <SpotlightCard
               initial={{ opacity: 0, y: 24 }}
@@ -295,7 +300,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
               onMouseLeave={() => onCursorModeChange('default')}
               className="group lg:col-span-7 flex flex-col justify-between cursor-pointer hover:-translate-y-1 shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
             >
-              <div className="relative aspect-[16/9] sm:aspect-[16/8.8] w-full overflow-hidden border-b border-white/10">
+              <div className="relative aspect-[16/10] sm:aspect-[16/8.8] w-full overflow-hidden border-b border-white/10">
                 <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-[1.03]">
                   <ProjectVisual
                     preset={flagship.visualPreset}
@@ -303,11 +308,11 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                     alt={flagship.title}
                   />
                 </div>
-                <div className="absolute top-4 left-4 right-4 flex flex-wrap items-center justify-between gap-2">
-                  <span className="rounded-full border border-sky-300/40 bg-sky-500/20 px-3 py-1 text-xs font-semibold tracking-wide text-sky-100 backdrop-blur-md">
-                    FLAGSHIP · 旗舰开源框架
+                <div className="absolute top-3 left-3 right-3 sm:top-4 sm:left-4 sm:right-4 flex flex-wrap items-center justify-between gap-2">
+                  <span className="rounded-full border border-sky-300/40 bg-sky-500/20 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold tracking-wide text-sky-100 backdrop-blur-md">
+                    {pick('FLAGSHIP · 旗舰开源框架', 'FLAGSHIP · OPEN SOURCE')}
                   </span>
-                  <span className="font-mono-tabular inline-flex items-center gap-1.5 rounded-full border border-amber-300/35 bg-black/70 px-3 py-1 text-xs text-amber-200 backdrop-blur-md">
+                  <span className="font-mono-tabular inline-flex items-center gap-1.5 rounded-full border border-amber-300/35 bg-black/70 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs text-amber-200 backdrop-blur-md">
                     <Star className="h-3.5 w-3.5 fill-amber-300/80 text-amber-200" />
                     <span>{flagshipStats?.stars ?? flagship.stars}</span>
                     <span className="text-white/25">·</span>
@@ -319,19 +324,21 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-1 flex-col justify-between p-6 sm:p-7 space-y-5">
+              <div className="flex flex-1 flex-col justify-between p-5 sm:p-7 space-y-5">
                 <div>
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="font-display text-2xl sm:text-3xl font-bold text-white group-hover:text-sky-200 transition-colors">
                       {flagship.title}
                     </h3>
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white group-hover:border-sky-300/60 group-hover:bg-sky-400/20 transition-all">
+                    <span className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white group-hover:border-sky-300/60 group-hover:bg-sky-400/20 transition-all">
                       <ArrowUpRight className="h-4 w-4" />
                     </span>
                   </div>
-                  <p className="mt-1.5 text-sm font-medium text-sky-300/95">{flagship.subtitle}</p>
-                  <p className="mt-3 text-xs sm:text-sm leading-relaxed text-slate-300/90">
-                    {flagship.description}
+                  <p className="mt-1.5 text-xs sm:text-sm font-medium text-sky-300/95">
+                    {locale === 'zh' ? flagship.subtitle : flagship.subtitleEn}
+                  </p>
+                  <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-slate-300/90">
+                    {locale === 'zh' ? flagship.description : flagship.descriptionEn}
                   </p>
                 </div>
 
@@ -340,10 +347,14 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                     {flagship.metrics.map((m) => (
                       <div
                         key={m.label}
-                        className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-3"
+                        className="rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5 sm:px-3.5 sm:py-3"
                       >
-                        <div className="text-sm font-bold text-white">{m.value}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-400">{m.label}</div>
+                        <div className="text-sm font-bold text-white">
+                          {locale === 'zh' ? m.value : (m.valueEn ?? m.value)}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">
+                          {locale === 'zh' ? m.label : m.labelEn}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -352,19 +363,23 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 text-xs">
                   {flagship.ecosystemNote && (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/35 bg-violet-500/15 px-3 py-1 text-violet-200">
-                      <Link2 className="h-3.5 w-3.5" />
-                      <span>{flagship.ecosystemNote}</span>
+                      <Link2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {locale === 'zh'
+                          ? flagship.ecosystemNote
+                          : (flagship.ecosystemNoteEn ?? flagship.ecosystemNote)}
+                      </span>
                     </span>
                   )}
                   <span className="font-medium text-white group-hover:text-sky-200 transition-colors">
-                    查看架构详情与克隆命令 →
+                    {pick('查看架构详情与克隆命令 →', 'Inspect architecture & CLI →')}
                   </span>
                 </div>
               </div>
             </SpotlightCard>
 
             {/* 右侧 5 列：AI.Cockpit + PF.UI 叠放双星卡 */}
-            <div className="lg:col-span-5 flex flex-col gap-5">
+            <div className="lg:col-span-5 flex flex-col gap-4 sm:gap-5">
               {secondaryRepos.map((repo, idx) => {
                 const stats = resolveRepoMetrics(repo, githubStats);
                 return (
@@ -416,7 +431,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                           <ArrowUpRight className="h-4 w-4 text-slate-400 group-hover:text-white transition-colors" />
                         </div>
                         <p className="mt-1 text-xs font-medium text-indigo-300/90">
-                          {repo.subtitle}
+                          {locale === 'zh' ? repo.subtitle : repo.subtitleEn}
                         </p>
                       </div>
 
@@ -427,7 +442,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                               key={m.label}
                               className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-200"
                             >
-                              {m.value}
+                              {locale === 'zh' ? m.value : (m.valueEn ?? m.value)}
                             </span>
                           ))}
                         </div>
@@ -439,9 +454,8 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
             </div>
           </div>
 
-          {/* 下排：3D / 视觉 / 实验室创意作品 3 列 3D 视差卡片 */}
           {otherWorks.length > 0 && (
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-3 pt-1">
+            <div className="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-3 pt-1">
               {otherWorks.map((project, index) => (
                 <TiltProjectCard
                   key={project.id}
@@ -456,8 +470,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
           )}
         </div>
       ) : (
-        /* 单分类筛选态：丝滑展开匹配作品 */
-        <motion.div layout className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <motion.div layout className="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
           <AnimatePresence mode="popLayout">
             {filtered.map((project, index) => (
               <TiltProjectCard
