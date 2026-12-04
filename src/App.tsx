@@ -11,6 +11,7 @@ import { TimelineSection } from './components/TimelineSection';
 import { FooterSection } from './components/FooterSection';
 import { ProjectModal } from './components/ProjectModal';
 import { NoteModal } from './components/NoteModal';
+import { ShareCardModal } from './components/ShareCardModal';
 import { CommandPalette } from './components/CommandPalette';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import { BackToTop } from './components/BackToTop';
@@ -24,6 +25,7 @@ function AppShell() {
   const [activeSection, setActiveSection] = useState<NavSectionId>('hero');
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [selectedNote, setSelectedNote] = useState<LabNoteItem | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [heroModel, setHeroModel] = useState<HeroModelId>('mobius');
   const [autoRotate, setAutoRotate] = useState(true);
@@ -176,7 +178,11 @@ function AppShell() {
       </main>
 
       {/* 仪式感页脚 + 工信部合规 ICP 备案号 */}
-      <FooterSection onCopyEmail={handleCopyEmail} emailCopied={emailCopied} />
+      <FooterSection
+        onCopyEmail={handleCopyEmail}
+        emailCopied={emailCopied}
+        onOpenShareCard={() => setShareOpen(true)}
+      />
 
       {/* 沉浸式工程级作品详情弹窗 */}
       <ProjectModal
@@ -193,6 +199,13 @@ function AppShell() {
         onClose={() => setSelectedNote(null)}
       />
 
+      {/* 专属分享名片与海报导出弹窗 */}
+      <ShareCardModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        onNotify={showToast}
+      />
+
       {/* 全局 ⌘K 命令面板 */}
       <CommandPalette
         open={commandOpen}
@@ -204,6 +217,7 @@ function AppShell() {
         audioPlaying={audioPlaying}
         onToggleAudio={toggleAudio}
         onCopyEmail={handleCopyEmail}
+        onOpenShareCard={() => setShareOpen(true)}
         onSelectProject={setSelectedProject}
         onSelectNote={setSelectedNote}
       />

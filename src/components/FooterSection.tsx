@@ -1,14 +1,19 @@
 import React from 'react';
-import { ArrowUpRight, Check, Copy, Mail, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Mail, Share2, ShieldCheck } from 'lucide-react';
 import { siteConfig } from '../data/site';
 import { useLocale } from '../i18n/LocaleContext';
 
 interface FooterSectionProps {
   onCopyEmail: () => void;
   emailCopied: boolean;
+  onOpenShareCard: () => void;
 }
 
-export const FooterSection: React.FC<FooterSectionProps> = ({ onCopyEmail, emailCopied }) => {
+export const FooterSection: React.FC<FooterSectionProps> = ({
+  onCopyEmail,
+  emailCopied,
+  onOpenShareCard,
+}) => {
   const { pick } = useLocale();
 
   return (
@@ -63,6 +68,15 @@ export const FooterSection: React.FC<FooterSectionProps> = ({ onCopyEmail, email
               <Mail className="h-4 w-4 text-indigo-300" />
               <span>{pick('发邮件', 'Email Me')}</span>
             </a>
+
+            <button
+              type="button"
+              onClick={onOpenShareCard}
+              className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/12 px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium text-indigo-100 hover:border-indigo-300/60 hover:bg-indigo-500/22 transition-colors cursor-pointer"
+            >
+              <Share2 className="h-4 w-4 text-sky-300" />
+              <span>{pick('分享名片', 'Share Card')}</span>
+            </button>
           </div>
         </div>
 

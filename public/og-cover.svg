@@ -1,60 +1,138 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
   <defs>
-    <radialGradient id="bgGlow1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(540 300) rotate(25) scale(520 340)">
-      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.45"/>
-      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.16"/>
+    <radialGradient id="og-glow-1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(920 315) rotate(135) scale(460 360)">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.46"/>
+      <stop offset="48%" stop-color="#38BDF8" stop-opacity="0.18"/>
       <stop offset="100%" stop-color="#05060B" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="bgGlow2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(760 350) scale(360 260)">
-      <stop offset="0%" stop-color="#C084FC" stop-opacity="0.34"/>
+    <radialGradient id="og-glow-2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(260 120) scale(420 280)">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#05060B" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="titleGrad" x1="600" y1="210" x2="600" y2="390" gradientUnits="userSpaceOnUse">
+    <radialGradient id="og-glow-3" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 440) scale(280 220)">
+      <stop offset="0%" stop-color="#C084FC" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#05060B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="og-word" x1="76" y1="180" x2="76" y2="295" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="65%" stop-color="#E2E8F0"/>
-      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.45"/>
+      <stop offset="72%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
     </linearGradient>
-    <linearGradient id="og-under" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#312E81"/>
-      <stop offset="45%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#0EA5E9"/>
-    </linearGradient>
-    <linearGradient id="og-over" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="28%" stop-color="#38BDF8"/>
-      <stop offset="68%" stop-color="#818CF8"/>
+    <linearGradient id="og-cn" x1="76" y1="310" x2="480" y2="355" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD"/>
+      <stop offset="50%" stop-color="#C7D2FE"/>
       <stop offset="100%" stop-color="#F0ABFC"/>
     </linearGradient>
-    <filter id="og-drop" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.88"/>
+    <!-- Seamless V1 -45° Möbius gradients -->
+    <linearGradient id="mb-ribbon" x1="12%" y1="18%" x2="88%" y2="82%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="22%" stop-color="#38BDF8"/>
+      <stop offset="56%" stop-color="#6366F1"/>
+      <stop offset="82%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#F0ABFC"/>
+    </linearGradient>
+    <linearGradient id="mb-spec" x1="10%" y1="30%" x2="90%" y2="70%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="50%" stop-color="#E0F2FE" stop-opacity="0.9"/>
+      <stop offset="82%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mb-spec-sub" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#BAE6FD" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="mb-cm" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="88%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="mb-mask">
+      <circle cx="128" cy="128" r="68" fill="url(#mb-cm)"/>
+    </mask>
+    <filter id="mb-sh" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <filter id="mb-bloom" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14"/>
     </filter>
   </defs>
 
+  <!-- Deep obsidian base & aurora layers -->
   <rect width="1200" height="630" fill="#05060B"/>
-  <rect width="1200" height="630" fill="url(#bgGlow1)"/>
-  <rect width="1200" height="630" fill="url(#bgGlow2)"/>
+  <rect width="1200" height="630" fill="url(#og-glow-1)"/>
+  <rect width="1200" height="630" fill="url(#og-glow-2)"/>
+  <rect width="1200" height="630" fill="url(#og-glow-3)"/>
 
-  <g stroke="rgba(255,255,255,0.045)" stroke-width="1">
-    <path d="M120 0V630M240 0V630M360 0V630M480 0V630M600 0V630M720 0V630M840 0V630M960 0V630M1080 0V630"/>
-    <path d="M0 105H1200M0 210H1200M0 315H1200M0 420H1200M0 525H1200"/>
+  <!-- Fine architectural blueprint grid -->
+  <g stroke="rgba(255,255,255,0.042)" stroke-width="1">
+    <path d="M100 0V630M200 0V630M300 0V630M400 0V630M500 0V630M600 0V630M700 0V630M800 0V630M900 0V630M1000 0V630M1100 0V630"/>
+    <path d="M0 90H1200M0 180H1200M0 270H1200M0 360H1200M0 450H1200M0 540H1200"/>
   </g>
 
-  <rect x="380" y="76" width="440" height="36" rx="18" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.14)"/>
-  <circle cx="404" cy="94" r="4" fill="#34D399"/>
-  <text x="608" y="99" text-anchor="middle" fill="#CBD5E1" font-family="Inter, PingFang SC, system-ui, sans-serif" font-size="13" font-weight="600" letter-spacing="2.4">ETHEN.GE · 无限实验室 · STOPLESSLAB</text>
+  <!-- Subtle luxury inner frame -->
+  <rect x="28" y="28" width="1144" height="574" rx="30" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="1.5"/>
 
-  <text x="600" y="346" text-anchor="middle" fill="url(#titleGrad)" font-family="Inter, SF Pro Display, system-ui, sans-serif" font-size="124" font-weight="900" letter-spacing="-5">STOPLESSLAB</text>
+  <!-- Top-left identity pill -->
+  <rect x="76" y="74" width="318" height="40" rx="20" fill="rgba(255,255,255,0.055)" stroke="rgba(255,255,255,0.14)"/>
+  <circle cx="102" cy="94" r="5" fill="#34D399"/>
+  <text x="120" y="99" fill="#E2E8F0" font-family="Segoe UI, PingFang SC, Microsoft YaHei, system-ui, sans-serif" font-size="14" font-weight="600" letter-spacing="2">ETHEN.GE · 无限实验室</text>
 
-  <!-- 居中 V1 -45° 液态铬金无限主标志 -->
-  <g transform="translate(600 310) rotate(-45) scale(1.38) translate(-128 -128)">
-    <path d="M 128 128 C 160 66, 224 66, 224 128 C 224 190, 160 190, 128 128 C 96 66, 32 66, 32 128 C 32 190, 96 190, 128 128"
-          fill="none" stroke="url(#og-under)" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
-    <path d="M 32 128 C 32 66, 96 66, 128 128 C 160 190, 224 190, 224 128"
-          fill="none" stroke="url(#og-over)" stroke-width="32" stroke-linecap="round" filter="url(#og-drop)"/>
-    <path d="M 40 116 C 50 78, 96 78, 128 128 C 160 178, 206 178, 216 140"
-          fill="none" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="5" stroke-linecap="round"/>
+  <!-- Left Monumental Brand Title -->
+  <text x="74" y="232" fill="url(#og-word)" font-family="Segoe UI, SF Pro Display, Inter, system-ui, sans-serif" font-size="82" font-weight="900" letter-spacing="-3.5">STOPLESSLAB</text>
+  <text x="78" y="294" fill="url(#og-cn)" font-family="Microsoft YaHei, PingFang SC, Segoe UI, system-ui, sans-serif" font-size="34" font-weight="700" letter-spacing="2">无限实验室 · Studio</text>
+
+  <!-- Discipline summary -->
+  <text x="78" y="352" fill="#CBD5E1" font-family="Microsoft YaHei, PingFang SC, Segoe UI, system-ui, sans-serif" font-size="20" font-weight="400">工业自动化架构 · 企业级 UI 系统 · AI 驾驶舱 · 3D 光学视觉</text>
+
+  <!-- 3 Real Open-Source Flagship Pills -->
+  <g>
+    <rect x="78" y="396" width="212" height="42" rx="14" fill="rgba(56,189,248,0.12)" stroke="rgba(56,189,248,0.42)"/>
+    <circle cx="100" cy="417" r="4.5" fill="#38BDF8"/>
+    <text x="115" y="422" fill="#E0F2FE" font-family="Consolas, JetBrains Mono, monospace" font-size="15" font-weight="600">PF.AutoFramework</text>
+
+    <rect x="306" y="396" width="144" height="42" rx="14" fill="rgba(129,140,248,0.14)" stroke="rgba(129,140,248,0.45)"/>
+    <circle cx="328" cy="417" r="4.5" fill="#818CF8"/>
+    <text x="343" y="422" fill="#E0E7FF" font-family="Consolas, JetBrains Mono, monospace" font-size="15" font-weight="600">AI.Cockpit</text>
+
+    <rect x="466" y="396" width="104" height="42" rx="14" fill="rgba(192,132,252,0.14)" stroke="rgba(192,132,252,0.45)"/>
+    <circle cx="488" cy="417" r="4.5" fill="#C084FC"/>
+    <text x="503" y="422" fill="#F3E8FF" font-family="Consolas, JetBrains Mono, monospace" font-size="15" font-weight="600">PF.UI</text>
   </g>
 
-  <text x="600" y="522" text-anchor="middle" fill="#C7D2FE" font-family="Inter, PingFang SC, system-ui, sans-serif" font-size="22" font-weight="500" letter-spacing="3">无限实验室 · 工业架构 · AI 工具链 · 3D 光学视觉</text>
-  <text x="600" y="562" text-anchor="middle" fill="#64748B" font-family="JetBrains Mono, monospace" font-size="14" letter-spacing="2">stoplesslab@gmail.com  ·  github.com/yaoqiafan</text>
+  <!-- Divider & Contact Footer -->
+  <line x1="78" y1="490" x2="620" y2="490" stroke="rgba(255,255,255,0.1)"/>
+  <text x="78" y="534" fill="#94A3B8" font-family="Consolas, JetBrains Mono, monospace" font-size="16" letter-spacing="0.5">stoplesslab@gmail.com   ·   github.com/yaoqiafan</text>
+
+  <!-- Right Column: Sculpted V1 -45° Seamless Liquid Chrome Möbius Showcase -->
+  <g transform="translate(930 315)">
+    <!-- Ambient halo & precision astrolabe ring -->
+    <circle cx="0" cy="0" r="196" fill="rgba(99,102,241,0.06)" stroke="rgba(165,180,252,0.18)" stroke-width="1.5"/>
+    <circle cx="0" cy="0" r="168" fill="none" stroke="rgba(56,189,248,0.22)" stroke-width="1" stroke-dasharray="4 8"/>
+    <ellipse cx="0" cy="0" rx="140" ry="54" transform="rotate(-45)" fill="#6366F1" opacity="0.34" filter="url(#mb-bloom)"/>
+
+    <!-- Seamless V1 -45° Möbius Emblem -->
+    <g transform="scale(1.48) translate(-128 -128)">
+      <g transform="rotate(-45 128 128)">
+        <path d="M 128 128 C 160 66, 224 66, 224 128 C 224 190, 160 190, 128 128 C 96 66, 32 66, 32 128 C 32 190, 96 190, 128 128 Z"
+              fill="none" stroke="url(#mb-ribbon)" stroke-width="34" stroke-linejoin="round"/>
+        <path d="M 128 128 C 160 66, 224 66, 224 128 C 224 190, 160 190, 128 128 C 96 66, 32 66, 32 128 C 32 190, 96 190, 128 128 Z"
+              fill="none" stroke="#05060B" stroke-opacity="0.22" stroke-width="11" stroke-linejoin="round"/>
+        <g mask="url(#mb-mask)">
+          <path d="M 32 128 C 32 66, 96 66, 128 128 C 160 190, 224 190, 224 128"
+                transform="translate(0, 5)"
+                fill="none" stroke="#020308" stroke-opacity="0.92" stroke-width="38" filter="url(#mb-sh)"/>
+          <path d="M 32 128 C 32 66, 96 66, 128 128 C 160 190, 224 190, 224 128"
+                fill="none" stroke="url(#mb-ribbon)" stroke-width="34"/>
+        </g>
+        <path d="M 38 118 C 46 74, 96 74, 128 128 C 160 182, 210 182, 218 138"
+              fill="none" stroke="url(#mb-spec)" stroke-width="5.5" stroke-linecap="round"/>
+        <path d="M 142 96 C 174 70, 216 78, 218 120"
+              fill="none" stroke="url(#mb-spec-sub)" stroke-width="3.5" stroke-linecap="round"/>
+        <path d="M 38 136 C 40 178, 82 186, 114 160"
+              fill="none" stroke="url(#mb-spec-sub)" stroke-width="3.5" stroke-linecap="round"/>
+      </g>
+    </g>
+  </g>
 </svg>

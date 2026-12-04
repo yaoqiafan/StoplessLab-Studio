@@ -9,6 +9,7 @@ import {
   Globe,
   Move3d,
   Search,
+  Share2,
   Sparkles,
   Volume2,
   X,
@@ -28,6 +29,7 @@ interface CommandPaletteProps {
   audioPlaying: boolean;
   onToggleAudio: () => void;
   onCopyEmail: () => void;
+  onOpenShareCard: () => void;
   onSelectProject: (project: ProjectItem) => void;
   onSelectNote: (note: LabNoteItem) => void;
 }
@@ -51,6 +53,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   audioPlaying,
   onToggleAudio,
   onCopyEmail,
+  onOpenShareCard,
   onSelectProject,
   onSelectNote,
 }) => {
@@ -162,6 +165,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
       {
+        id: 'ctrl-share',
+        group: pick('交互控制', 'Controls'),
+        label: pick('打开分享名片与海报导出', 'Open Share Card & Poster Export'),
+        hint: 'PNG / OG',
+        icon: <Share2 className="h-4 w-4 text-sky-300" />,
+        run: () => {
+          onClose();
+          onOpenShareCard();
+        },
+      },
+      {
         id: 'ctrl-email',
         group: pick('交互控制', 'Controls'),
         label: `${pick('复制邮箱', 'Copy Email')} (${siteConfig.email})`,
@@ -230,6 +244,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     modelId,
     onClose,
     onCopyEmail,
+    onOpenShareCard,
     onSelectModel,
     onSelectNote,
     onSelectProject,
