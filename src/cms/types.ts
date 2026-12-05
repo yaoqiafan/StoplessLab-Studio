@@ -96,3 +96,32 @@ export interface AdminOverview extends CmsContentPayload {
   users: ManagedUser[];
   invites: InviteCodeItem[];
 }
+
+export interface AdminCosConfigView {
+  configured: boolean;
+  fromEnv: boolean;
+  bucket: string;
+  region: string;
+  basePrefix: string;
+  secretIdMasked: string;
+  hasSecretKey: boolean;
+}
+
+export interface VaultStsInfo {
+  configured: boolean;
+  bucket: string;
+  region: string;
+  userPrefix: string;
+}
+
+export interface VaultStsCredentials {
+  ok: boolean;
+  tmpSecretId: string;
+  tmpSecretKey: string;
+  sessionToken: string;
+  startTime: number;
+  expiredTime: number;
+  bucket: string;
+  region: string;
+  prefix: string;
+}

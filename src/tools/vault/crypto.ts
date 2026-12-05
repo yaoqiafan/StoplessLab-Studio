@@ -1,0 +1,89 @@
+/**
+ * 零知识端到端加密引擎（浏览器原生 Web Crypto API）
+ * 算法：PBKDF2 (SHA-256, 200,000 次迭代) -> AES-256-GCM
+ * 二进制封装：[4B magic "SLV1"] [16B salt] [12B iv] [ciphertext + 16B auth tag]
+ * 云端（无论是网站还是腾讯云 COS）均只能看到无法还原的随机密文。
+ */
+const MAGIC = new Uint8Array([0x53, 0x4c, 0x56, 0x31]); // "SLV1"
+const PBKDF2_ITERATIONS = 200_000;
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+async function deriveAesKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(passphrase),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey'],
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+export async function encryptJsonPayload(data: unknown, passphrase: string): Promise<Uint8Array<ArrayBuffer>> {
+  if (!passphrase || passphrase.length < 4) {
+    throw new Error('请先输入至少 4 位端到端加密同步口令');
+  }
+  const salt = new Uint8Array(new ArrayBuffer(16));
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  crypto.getRandomValues(salt);
+  crypto.getRandomValues(iv);
+
+  const key = await deriveAesKey(passphrase, salt);
+  const plainBytes = enc.encode(JSON.stringify(data));
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes);
+  const cipherBytes = new Uint8Array(cipherBuf);
+
+  const out = new Uint8Array(new ArrayBuffer(4 + 16 + 12 + cipherBytes.length));
+  out.set(MAGIC, 0);
+  out.set(salt, 4);
+  out.set(iv, 20);
+  out.set(cipherBytes, 32);
+  return out;
+}
+
+export async function decryptJsonPayload<T>(
+  buffer: ArrayBuffer | Uint8Array,
+  passphrase: string,
+): Promise<T> {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (bytes.length < 48) {
+    throw new Error('远端加密数据格式损坏');
+  }
+  for (let i = 0; i < 4; i++) {
+    if (bytes[i] !== MAGIC[i]) {
+      throw new Error('远端文件不是有效的 StoplessVault 密文');
+    }
+  }
+  const salt = new Uint8Array(new ArrayBuffer(16));
+  salt.set(bytes.subarray(4, 20));
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  iv.set(bytes.subarray(20, 32));
+  const ciphertext = new Uint8Array(new ArrayBuffer(bytes.length - 32));
+  ciphertext.set(bytes.subarray(32));
+
+  const key = await deriveAesKey(passphrase, salt);
+  try {
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+    return JSON.parse(dec.decode(plainBuf)) as T;
+  } catch {
+    throw new Error('解密失败：同步加密口令不正确（或密文已损坏）');
+  }
+}
+
+export async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}

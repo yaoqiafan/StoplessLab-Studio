@@ -1,0 +1,308 @@
+import { createCosClient, type CosSessionCreds } from './cosClient';
+import { decryptJsonPayload, encryptJsonPayload, sha256Hex } from './crypto';
+import type {
+  RemoteManifest,
+  SyncBaseRecord,
+  SyncReport,
+  VaultNote,
+  VaultProject,
+  VaultState,
+  VaultTombstone,
+} from './types';
+
+function noteFingerprintSource(note: VaultNote): string {
+  return JSON.stringify({
+    projectId: note.projectId,
+    title: note.title,
+    date: note.date,
+    tags: note.tags,
+    pinned: Boolean(note.pinned),
+    content: note.content,
+  });
+}
+
+function mergeProjects(
+  localProjects: VaultProject[],
+  remoteProjects: VaultProject[],
+  localTombstones: VaultTombstone[],
+  remoteTombstones: VaultTombstone[],
+): { projects: VaultProject[]; projectTombstones: VaultTombstone[] } {
+  const tombMap = new Map<string, VaultTombstone>();
+  for (const t of [...localTombstones, ...remoteTombstones]) {
+    if (t.kind !== 'project') continue;
+    const prev = tombMap.get(t.id);
+    if (!prev || t.deletedAt > prev.deletedAt) tombMap.set(t.id, t);
+  }
+
+  const projMap = new Map<string, VaultProject>();
+  for (const p of [...localProjects, ...remoteProjects]) {
+    const tomb = tombMap.get(p.id);
+    if (tomb && tomb.deletedAt >= p.updatedAt) continue;
+    const prev = projMap.get(p.id);
+    if (!prev || p.updatedAt >= prev.updatedAt) {
+      projMap.set(p.id, p);
+    }
+  }
+
+  return {
+    projects: Array.from(projMap.values()).sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt),
+    ),
+    projectTombstones: Array.from(tombMap.values()),
+  };
+}
+
+/**
+ * 增量三向端到端加密同步引擎（Local-First <-> 腾讯云 COS 密文存储）
+ * - 本地先做 AES-256-GCM 加密，COS 仅存储 manifest.enc 与 items/<id>.enc
+ * - 双方离线同时修改同一篇笔记时自动生成「冲突副本」，绝不丢失任何字句
+ */
+export async function runEncryptedCosSync(opts: {
+  creds: CosSessionCreds;
+  passphrase: string;
+  localState: VaultState;
+}): Promise<{ nextState: VaultState; report: SyncReport }> {
+  const { creds, passphrase, localState } = opts;
+  const cos = createCosClient(creds);
+
+  // 1. 拉取并解密远端索引 manifest.enc（首次同步若 404 则初始化空索引）
+  let remote: RemoteManifest | null = null;
+  const manifestBuf = await cos.getObject('manifest.enc');
+  if (manifestBuf) {
+    remote = await decryptJsonPayload<RemoteManifest>(manifestBuf, passphrase);
+    if (remote?.verifyToken !== 'STOPLESS_VAULT_OK') {
+      throw new Error('远端索引校验失败：加密口令不匹配');
+    }
+  } else {
+    remote = {
+      version: 1,
+      verifyToken: 'STOPLESS_VAULT_OK',
+      updatedAt: new Date(0).toISOString(),
+      projects: [],
+      projectTombstones: [],
+      notes: {},
+    };
+  }
+
+  // 2. 合并项目分类
+  const { projects, projectTombstones } = mergeProjects(
+    localState.projects,
+    remote.projects ?? [],
+    localState.tombstones,
+    remote.projectTombstones ?? [],
+  );
+
+  // 3. 计算所有本地笔记当前内容哈希
+  const localNoteMap = new Map<string, VaultNote>();
+  const localHashMap = new Map<string, string>();
+  for (const n of localState.notes) {
+    localNoteMap.set(n.id, n);
+    localHashMap.set(n.id, await sha256Hex(noteFingerprintSource(n)));
+  }
+
+  const localNoteTombMap = new Map<string, VaultTombstone>();
+  for (const t of localState.tombstones) {
+    if (t.kind === 'note') localNoteTombMap.set(t.id, t);
+  }
+
+  const baseMap = localState.lastSyncBase ?? {};
+  const remoteNotes = remote.notes ?? {};
+  const allNoteIds = new Set<string>([
+    ...localNoteMap.keys(),
+    ...Object.keys(remoteNotes),
+    ...localNoteTombMap.keys(),
+  ]);
+
+  const nextNotesMap = new Map<string, VaultNote>();
+  const nextRemoteNotes: Record<string, RemoteManifest['notes'][string]> = {};
+  const nextSyncBase: Record<string, SyncBaseRecord> = {};
+  const nextNoteTombstones: VaultTombstone[] = [];
+
+  const report: SyncReport = {
+    uploaded: 0,
+    downloaded: 0,
+    deletedLocal: 0,
+    deletedRemote: 0,
+    conflicts: 0,
+    syncedAt: new Date().toISOString(),
+  };
+
+  for (const id of allNoteIds) {
+    const localNote = localNoteMap.get(id);
+    const localHash = localHashMap.get(id);
+    const localTomb = localNoteTombMap.get(id);
+    const remoteMeta = remoteNotes[id];
+    const base = baseMap[id];
+
+    const localDeleted = !localNote && Boolean(localTomb);
+    const remoteDeleted = Boolean(remoteMeta?.deletedAt);
+    const remoteActive = Boolean(remoteMeta && !remoteMeta.deletedAt);
+
+    const localChanged = localNote ? !base || base.hash !== localHash : localDeleted;
+    const remoteChanged = remoteActive
+      ? !base || base.hash !== remoteMeta.hash
+      : remoteDeleted && Boolean(base);
+
+    // Case A: 双方都已删除
+    if (localDeleted && (remoteDeleted || !remoteMeta)) {
+      const delAt =
+        remoteMeta?.deletedAt && localTomb && remoteMeta.deletedAt > localTomb.deletedAt
+          ? remoteMeta.deletedAt
+          : localTomb?.deletedAt || report.syncedAt;
+      nextRemoteNotes[id] = {
+        id,
+        projectId: remoteMeta?.projectId || '',
+        hash: '',
+        updatedAt: delAt,
+        deletedAt: delAt,
+      };
+      nextNoteTombstones.push({ id, kind: 'note', deletedAt: delAt });
+      continue;
+    }
+
+    // Case B: 本地删除且远端未改 -> 删除远端密文并写入软删除墓碑
+    if (localDeleted && remoteActive && !remoteChanged) {
+      await cos.deleteObject(`items/${id}.enc`);
+      const delAt = localTomb!.deletedAt;
+      nextRemoteNotes[id] = {
+        id,
+        projectId: remoteMeta.projectId,
+        hash: '',
+        updatedAt: delAt,
+        deletedAt: delAt,
+      };
+      nextNoteTombstones.push({ id, kind: 'note', deletedAt: delAt });
+      report.deletedRemote += 1;
+      continue;
+    }
+
+    // Case C: 远端删除且本地未改 -> 本地移除
+    if (remoteDeleted && localNote && !localChanged) {
+      nextRemoteNotes[id] = remoteMeta;
+      nextNoteTombstones.push({ id, kind: 'note', deletedAt: remoteMeta.deletedAt! });
+      report.deletedLocal += 1;
+      continue;
+    }
+
+    // Case D: 仅本地新增或修改（且远端未改，或内容哈希完全一致）
+    if (localNote && (!remoteActive || !remoteChanged || localHash === remoteMeta.hash)) {
+      if (!remoteActive || localHash !== remoteMeta.hash) {
+        const encBytes = await encryptJsonPayload(localNote, passphrase);
+        await cos.putObject(`items/${id}.enc`, encBytes);
+        report.uploaded += 1;
+      }
+      nextNotesMap.set(id, localNote);
+      nextRemoteNotes[id] = {
+        id,
+        projectId: localNote.projectId,
+        hash: localHash!,
+        updatedAt: localNote.updatedAt,
+      };
+      nextSyncBase[id] = { hash: localHash!, updatedAt: localNote.updatedAt };
+      continue;
+    }
+
+    // Case E: 仅远端新增或修改（本地不存在或本地未改）
+    if (remoteActive && (!localNote || !localChanged)) {
+      const blob = await cos.getObject(`items/${id}.enc`);
+      if (blob) {
+        const decrypted = await decryptJsonPayload<VaultNote>(blob, passphrase);
+        const h = await sha256Hex(noteFingerprintSource(decrypted));
+        nextNotesMap.set(id, decrypted);
+        nextRemoteNotes[id] = {
+          id,
+          projectId: decrypted.projectId,
+          hash: h,
+          updatedAt: decrypted.updatedAt,
+        };
+        nextSyncBase[id] = { hash: h, updatedAt: decrypted.updatedAt };
+        report.downloaded += 1;
+      }
+      continue;
+    }
+
+    // Case F: 双方都修改了同一篇笔记且内容不同 -> 冲突保护！保留远端版本 + 本地副本另存新笔记
+    if (localNote && remoteActive && localChanged && remoteChanged && localHash !== remoteMeta.hash) {
+      const blob = await cos.getObject(`items/${id}.enc`);
+      if (blob) {
+        const remoteNote = await decryptJsonPayload<VaultNote>(blob, passphrase);
+        const remoteHash = await sha256Hex(noteFingerprintSource(remoteNote));
+        nextNotesMap.set(id, remoteNote);
+        nextRemoteNotes[id] = {
+          id,
+          projectId: remoteNote.projectId,
+          hash: remoteHash,
+          updatedAt: remoteNote.updatedAt,
+        };
+        nextSyncBase[id] = { hash: remoteHash, updatedAt: remoteNote.updatedAt };
+        report.downloaded += 1;
+
+        // 本地版本另存为独立冲突副本并同步上云，确保零丢失
+        const stamp = new Date().toISOString().slice(5, 16).replace('T', ' ');
+        const conflictId = `${id}-conflict-${Date.now().toString(36)}`;
+        const conflictCopy: VaultNote = {
+          ...localNote,
+          id: conflictId,
+          title: `${localNote.title} (冲突副本 ${stamp})`,
+          fileName: undefined,
+          updatedAt: report.syncedAt,
+        };
+        const copyHash = await sha256Hex(noteFingerprintSource(conflictCopy));
+        const encCopy = await encryptJsonPayload(conflictCopy, passphrase);
+        await cos.putObject(`items/${conflictId}.enc`, encCopy);
+        nextNotesMap.set(conflictId, conflictCopy);
+        nextRemoteNotes[conflictId] = {
+          id: conflictId,
+          projectId: conflictCopy.projectId,
+          hash: copyHash,
+          updatedAt: conflictCopy.updatedAt,
+        };
+        nextSyncBase[conflictId] = { hash: copyHash, updatedAt: conflictCopy.updatedAt };
+        report.conflicts += 1;
+        report.uploaded += 1;
+      }
+    }
+  }
+
+  // 确保所有笔记归属的项目都存在（防止孤儿笔记）
+  const projIdSet = new Set(projects.map((p) => p.id));
+  for (const n of nextNotesMap.values()) {
+    if (!projIdSet.has(n.projectId)) {
+      const ts = report.syncedAt;
+      projects.push({
+        id: n.projectId,
+        name: '同步恢复项目',
+        folderName: '同步恢复项目',
+        color: '#38BDF8',
+        status: 'active',
+        createdAt: ts,
+        updatedAt: ts,
+      });
+      projIdSet.add(n.projectId);
+    }
+  }
+
+  // 4. 加密并上传最新 manifest.enc
+  const nextManifest: RemoteManifest = {
+    version: 1,
+    verifyToken: 'STOPLESS_VAULT_OK',
+    updatedAt: report.syncedAt,
+    projects,
+    projectTombstones,
+    notes: nextRemoteNotes,
+  };
+  const manifestEnc = await encryptJsonPayload(nextManifest, passphrase);
+  await cos.putObject('manifest.enc', manifestEnc);
+
+  const nextState: VaultState = {
+    projects,
+    notes: Array.from(nextNotesMap.values()).sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt),
+    ),
+    tombstones: [...projectTombstones, ...nextNoteTombstones],
+    lastSyncBase: nextSyncBase,
+    lastSyncedAt: report.syncedAt,
+  };
+
+  return { nextState, report };
+}

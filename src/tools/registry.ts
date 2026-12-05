@@ -18,6 +18,18 @@ export const TOOL_CATEGORIES: Array<{ id: 'all' | ToolCategory; label: string; l
  */
 export const TOOL_REGISTRY: ToolDefinition[] = [
   {
+    id: 'vault',
+    category: 'focus',
+    icon: 'book',
+    badge: 'Local .md · E2EE COS',
+    name: '本地项目笔记本 & 汇总台',
+    nameEn: 'Local Project Vault & Rollup',
+    shortDesc: '直连硬盘真实项目目录 + 日/周报多维汇总 + 跨项目待办回写 + 腾讯云 COS 端到端加密同步',
+    shortDescEn: 'Local disk .md project folders, period/task rollups & AES-256-GCM Tencent COS sync',
+    keywords: ['vault', 'note', 'notebook', 'project', 'summary', 'cos', 'sync', '笔记本', '项目', '汇总', '周报', '同步'],
+    component: lazy(() => import('./panels/ProjectVaultTool')),
+  },
+  {
     id: 'modbus',
     category: 'industrial',
     icon: 'cpu',

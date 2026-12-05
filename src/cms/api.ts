@@ -1,6 +1,7 @@
 import type { ProjectItem, TimelineItem } from '../data/site';
 import type { LabNoteItem } from '../data/notes';
 import type {
+  AdminCosConfigView,
   AdminOverview,
   AdminUser,
   AuthStatus,
@@ -10,6 +11,8 @@ import type {
   MediaItem,
   SiteProfile,
   UserStatus,
+  VaultStsCredentials,
+  VaultStsInfo,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -188,5 +191,29 @@ export const cmsApi = {
   deleteUser: (id: number) =>
     requestJson<{ ok: boolean; users: ManagedUser[] }>(`/api/admin/users/${id}`, {
       method: 'DELETE',
+    }),
+
+  // ---- 本地笔记本腾讯云 COS STS 同步凭证 & 管理员配置 ----
+  getVaultStsInfo: () => requestJson<VaultStsInfo>('/api/vault/sts-info'),
+
+  issueVaultSts: () =>
+    requestJson<VaultStsCredentials>('/api/vault/sts', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  getAdminCosConfig: () => requestJson<AdminCosConfigView>('/api/admin/cos-config'),
+
+  saveAdminCosConfig: (payload: {
+    bucket?: string;
+    region?: string;
+    basePrefix?: string;
+    secretId?: string;
+    secretKey?: string;
+    clear?: boolean;
+  }) =>
+    requestJson<{ ok: boolean } & AdminCosConfigView>('/api/admin/cos-config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     }),
 };

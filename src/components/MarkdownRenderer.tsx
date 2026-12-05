@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Copy } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Square, SquareCheck } from 'lucide-react';
 import type { LabNoteItem } from '../data/notes';
 import { useLocale } from '../i18n/LocaleContext';
 
@@ -249,15 +249,36 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown, on
       const key = `ul-${blockKey++}`;
       blocks.push(
         <ul key={key} className="space-y-2 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
-          {items.map((item, idx) => (
-            <li
-              key={`${key}-${idx}`}
-              className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-200"
-            >
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-              <span>{renderInline(item, `${key}-${idx}`)}</span>
-            </li>
-          ))}
+          {items.map((item, idx) => {
+            const taskMatch = item.match(/^\[([ xX])\]\s+(.+)$/);
+            if (taskMatch) {
+              const isDone = taskMatch[1].toLowerCase() === 'x';
+              return (
+                <li
+                  key={`${key}-${idx}`}
+                  className="flex items-start gap-2.5 text-xs sm:text-sm"
+                >
+                  {isDone ? (
+                    <SquareCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  ) : (
+                    <Square className="mt-0.5 h-4 w-4 shrink-0 text-sky-300/80" />
+                  )}
+                  <span className={isDone ? 'line-through text-slate-500' : 'text-slate-100'}>
+                    {renderInline(taskMatch[2], `${key}-${idx}`)}
+                  </span>
+                </li>
+              );
+            }
+            return (
+              <li
+                key={`${key}-${idx}`}
+                className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-200"
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <span>{renderInline(item, `${key}-${idx}`)}</span>
+              </li>
+            );
+          })}
         </ul>,
       );
       continue;

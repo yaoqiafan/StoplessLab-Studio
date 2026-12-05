@@ -15,6 +15,12 @@ import {
   verifyPassword,
   verifySessionToken,
 } from './auth.mjs';
+import {
+  decryptServerSecret,
+  encryptServerSecret,
+  issueTencentCosSts,
+  maskSecret,
+} from './cos-sts.mjs';
 import { createStorage } from './storage.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -178,6 +184,30 @@ function requireAdmin(req, res) {
 
 function isValidUsername(username) {
   return /^[a-zA-Z0-9._-]{2,32}$/.test(username);
+}
+
+/** 读取腾讯云 COS STS 配置（环境变量优先，其次读取 SQLite 中加密保存的后台配置） */
+function resolveCosStsConfig() {
+  const saved = store.getKv('cos_sts_config') || {};
+  const bucket = (process.env.COS_BUCKET || saved.bucket || '').trim();
+  const region = (process.env.COS_REGION || saved.region || '').trim();
+  const basePrefix = (process.env.COS_PREFIX || saved.basePrefix || 'stopless-vault')
+    .trim()
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '');
+  const secretId = (process.env.COS_SECRET_ID || saved.secretId || '').trim();
+  const secretKey = (
+    process.env.COS_SECRET_KEY ||
+    decryptServerSecret(saved.secretKeyEnc || '', secret)
+  ).trim();
+  const fromEnv = Boolean(
+    process.env.COS_BUCKET &&
+      process.env.COS_REGION &&
+      process.env.COS_SECRET_ID &&
+      process.env.COS_SECRET_KEY,
+  );
+  const configured = Boolean(bucket && region && secretId && secretKey);
+  return { configured, fromEnv, bucket, region, basePrefix, secretId, secretKey };
 }
 
 function serveFileSafe(res, baseDir, relPath, cacheControl) {
@@ -434,6 +464,43 @@ const server = http.createServer(async (req, res) => {
       );
     }
 
+    // ---- 3.5 本地笔记本腾讯云 COS STS 临时凭证签发（任意已登录账号，按 user.id 严格目录隔离） ----
+    if (method === 'GET' && pathname === '/api/vault/sts-info') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const cfg = resolveCosStsConfig();
+      const userPrefix = `${cfg.basePrefix || 'stopless-vault'}/u/${user.id}`;
+      return sendJson(res, 200, {
+        configured: cfg.configured,
+        bucket: cfg.configured ? cfg.bucket : '',
+        region: cfg.configured ? cfg.region : '',
+        userPrefix,
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/vault/sts') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const cfg = resolveCosStsConfig();
+      if (!cfg.configured) {
+        return sendJson(res, 400, {
+          error:
+            '管理员尚未配置腾讯云 COS STS 服务，请先在后台「档案与设置」填写或改用自定义直连模式',
+        });
+      }
+      const userPrefix = `${cfg.basePrefix || 'stopless-vault'}/u/${user.id}`;
+      const creds = await issueTencentCosSts({
+        secretId: cfg.secretId,
+        secretKey: cfg.secretKey,
+        bucket: cfg.bucket,
+        region: cfg.region,
+        userPrefix,
+        userId: user.id,
+        durationSeconds: 900,
+      });
+      return sendJson(res, 200, { ok: true, ...creds });
+    }
+
     // ---- 4. 管理员 CRUD API (/api/admin/* — 严格校验 admin 角色) ----
     if (pathname.startsWith('/api/admin/')) {
       const user = requireAdmin(req, res);
@@ -559,6 +626,67 @@ const server = http.createServer(async (req, res) => {
         const body = await readJsonBody(req);
         const saved = store.saveProfile(body);
         return sendJson(res, 200, { ok: true, profile: saved });
+      }
+
+      // 腾讯云 COS STS 服务配置（密钥经 AES-256-GCM 静态加密存库，绝不向前端回传明文）
+      if (method === 'GET' && pathname === '/api/admin/cos-config') {
+        const cfg = resolveCosStsConfig();
+        return sendJson(res, 200, {
+          configured: cfg.configured,
+          fromEnv: cfg.fromEnv,
+          bucket: cfg.bucket,
+          region: cfg.region,
+          basePrefix: cfg.basePrefix,
+          secretIdMasked: maskSecret(cfg.secretId),
+          hasSecretKey: Boolean(cfg.secretKey),
+        });
+      }
+
+      if (method === 'PUT' && pathname === '/api/admin/cos-config') {
+        const body = await readJsonBody(req);
+        const prev = store.getKv('cos_sts_config') || {};
+        if (body.clear === true) {
+          store.setKv('cos_sts_config', {});
+          const cfg = resolveCosStsConfig();
+          return sendJson(res, 200, {
+            ok: true,
+            configured: cfg.configured,
+            fromEnv: cfg.fromEnv,
+            bucket: cfg.bucket,
+            region: cfg.region,
+            basePrefix: cfg.basePrefix,
+            secretIdMasked: maskSecret(cfg.secretId),
+            hasSecretKey: Boolean(cfg.secretKey),
+          });
+        }
+        const bucket = String(body.bucket ?? prev.bucket ?? '').trim();
+        const region = String(body.region ?? prev.region ?? '').trim();
+        const basePrefix = String(body.basePrefix ?? prev.basePrefix ?? 'stopless-vault')
+          .trim()
+          .replace(/^\/+/, '')
+          .replace(/\/+$/, '');
+        const secretId = body.secretId ? String(body.secretId).trim() : prev.secretId || '';
+        const secretKeyEnc = body.secretKey
+          ? encryptServerSecret(String(body.secretKey).trim(), secret)
+          : prev.secretKeyEnc || '';
+        store.setKv('cos_sts_config', {
+          bucket,
+          region,
+          basePrefix: basePrefix || 'stopless-vault',
+          secretId,
+          secretKeyEnc,
+        });
+        const cfg = resolveCosStsConfig();
+        return sendJson(res, 200, {
+          ok: true,
+          configured: cfg.configured,
+          fromEnv: cfg.fromEnv,
+          bucket: cfg.bucket,
+          region: cfg.region,
+          basePrefix: cfg.basePrefix,
+          secretIdMasked: maskSecret(cfg.secretId),
+          hasSecretKey: Boolean(cfg.secretKey),
+        });
       }
 
       // 实验室轨迹时间线

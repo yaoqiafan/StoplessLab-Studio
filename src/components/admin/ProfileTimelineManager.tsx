@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, Download, KeyRound, Plus, Save, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Cloud, Download, KeyRound, Plus, Save, Trash2 } from 'lucide-react';
 import type { TimelineItem } from '../../data/site';
 import { cmsApi } from '../../cms/api';
-import type { AdminUser, SiteProfile } from '../../cms/types';
+import type { AdminCosConfigView, AdminUser, SiteProfile } from '../../cms/types';
 import { useLocale } from '../../i18n/LocaleContext';
 
 interface ProfileTimelineManagerProps {
@@ -34,6 +34,70 @@ export const ProfileTimelineManager: React.FC<ProfileTimelineManagerProps> = ({
   const [newUser, setNewUser] = useState(user.username);
   const [newPwd, setNewPwd] = useState('');
   const [savingAuth, setSavingAuth] = useState(false);
+
+  // 腾讯云 COS STS 服务配置（供模式 A 临时凭证签发）
+  const [cosStatus, setCosStatus] = useState<AdminCosConfigView | null>(null);
+  const [cosBucket, setCosBucket] = useState('');
+  const [cosRegion, setCosRegion] = useState('ap-shanghai');
+  const [cosPrefix, setCosPrefix] = useState('stopless-vault');
+  const [cosSecretId, setCosSecretId] = useState('');
+  const [cosSecretKey, setCosSecretKey] = useState('');
+  const [savingCos, setSavingCos] = useState(false);
+
+  useEffect(() => {
+    cmsApi
+      .getAdminCosConfig()
+      .then((cfg) => {
+        setCosStatus(cfg);
+        if (cfg.bucket) setCosBucket(cfg.bucket);
+        if (cfg.region) setCosRegion(cfg.region);
+        if (cfg.basePrefix) setCosPrefix(cfg.basePrefix);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveCos = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCos(true);
+    try {
+      const res = await cmsApi.saveAdminCosConfig({
+        bucket: cosBucket.trim(),
+        region: cosRegion.trim(),
+        basePrefix: cosPrefix.trim() || 'stopless-vault',
+        secretId: cosSecretId.trim() || undefined,
+        secretKey: cosSecretKey.trim() || undefined,
+      });
+      setCosStatus(res);
+      setCosSecretId('');
+      setCosSecretKey('');
+      onNotify(
+        pick(
+          '腾讯云 COS STS 配置已加密保存！已登录成员现可使用模式 A 安全同步',
+          'Tencent Cloud COS STS config encrypted & saved!',
+        ),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingCos(false);
+    }
+  };
+
+  const handleClearCos = async () => {
+    setSavingCos(true);
+    try {
+      const res = await cmsApi.saveAdminCosConfig({ clear: true });
+      setCosStatus(res);
+      setCosBucket(res.bucket || '');
+      setCosSecretId('');
+      setCosSecretKey('');
+      onNotify(pick('已清除数据库中的 COS 配置', 'Cleared saved COS STS config'));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingCos(false);
+    }
+  };
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -337,7 +401,128 @@ export const ProfileTimelineManager: React.FC<ProfileTimelineManagerProps> = ({
         </div>
       </div>
 
-      {/* 3. 安全密码修改 & 一键全站数据备份 */}
+      {/* 3. 腾讯云 COS STS 多端同步签发配置（模式 A 专用，SecretKey 静态 AES-256-GCM 加密存库） */}
+      <form
+        onSubmit={handleSaveCos}
+        className="rounded-2xl border border-sky-400/20 bg-sky-500/[0.045] p-4 sm:p-5 space-y-3.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="inline-flex items-center gap-2 text-sm font-bold text-white">
+              <Cloud className="h-4 w-4 text-sky-300" />
+              {pick('腾讯云 COS STS 同步服务配置（本地笔记本模式 A）', 'Tencent Cloud COS STS Sync Config')}
+            </h4>
+            <p className="mt-0.5 text-xs text-slate-400">
+              {pick(
+                '配置一次子账号密钥后，所有登录用户可在「本地项目笔记本」免填密钥获取 15 分钟隔离目录临时凭证（SecretKey 经 AES-256-GCM 加密存储）。',
+                'Issues 15-min per-user isolated STS tokens (stopless-vault/u/<id>/*) for Mode A encrypted notebook sync.',
+              )}
+            </p>
+          </div>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+              cosStatus?.configured
+                ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                : 'border-white/15 bg-white/8 text-slate-400'
+            }`}
+          >
+            {cosStatus?.configured
+              ? cosStatus.fromEnv
+                ? pick('已启用 (环境变量)', 'Active (Env)')
+                : pick('已启用 (加密存库)', 'Active (Encrypted DB)')
+              : pick('未配置', 'Not Configured')}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="block text-[11px] text-slate-400">Bucket（含 AppId）</label>
+            <input
+              value={cosBucket}
+              onChange={(e) => setCosBucket(e.target.value)}
+              placeholder="stopless-vault-1250000000"
+              className="font-mono-tabular mt-1 w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400">Region（地域）</label>
+            <input
+              value={cosRegion}
+              onChange={(e) => setCosRegion(e.target.value)}
+              placeholder="ap-shanghai"
+              className="font-mono-tabular mt-1 w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400">{pick('基础目录前缀', 'Base Prefix')}</label>
+            <input
+              value={cosPrefix}
+              onChange={(e) => setCosPrefix(e.target.value)}
+              placeholder="stopless-vault"
+              className="font-mono-tabular mt-1 w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-[11px] text-slate-400">
+              {pick('CAM 子账号 SecretId', 'Sub-Account SecretId')}
+              {cosStatus?.secretIdMasked ? `（当前: ${cosStatus.secretIdMasked}）` : ''}
+            </label>
+            <input
+              value={cosSecretId}
+              onChange={(e) => setCosSecretId(e.target.value)}
+              placeholder={
+                cosStatus?.secretIdMasked
+                  ? pick('留空保持原 SecretId 不变', 'Leave blank to keep existing')
+                  : 'AKID...'
+              }
+              className="font-mono-tabular mt-1 w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400">
+              {pick('CAM 子账号 SecretKey', 'Sub-Account SecretKey')}
+              {cosStatus?.hasSecretKey ? pick('（已加密保存）', ' (Saved)') : ''}
+            </label>
+            <input
+              type="password"
+              value={cosSecretKey}
+              onChange={(e) => setCosSecretKey(e.target.value)}
+              placeholder={
+                cosStatus?.hasSecretKey
+                  ? pick('留空保持原 SecretKey 不变', 'Leave blank to keep existing')
+                  : '••••••••'
+              }
+              className="font-mono-tabular mt-1 w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            disabled={savingCos}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-200 via-white to-indigo-200 px-4 py-1.5 text-xs font-semibold text-[#05060B] cursor-pointer"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{savingCos ? pick('保存中...', 'Saving...') : pick('加密保存 COS 配置', 'Save COS Config')}</span>
+          </button>
+          {cosStatus?.configured && !cosStatus.fromEnv && (
+            <button
+              type="button"
+              disabled={savingCos}
+              onClick={() => void handleClearCos()}
+              className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+            >
+              {pick('清除配置', 'Clear')}
+            </button>
+          )}
+        </div>
+      </form>
+
+      {/* 4. 安全密码修改 & 一键全站数据备份 */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <form
           onSubmit={handleChangePwd}

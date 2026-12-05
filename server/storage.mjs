@@ -467,6 +467,18 @@ function createSqliteStorage(DatabaseSync, dbPath) {
       return items;
     },
 
+    getKv(key) {
+      const row = db.prepare('SELECT value_json FROM kv_store WHERE key = ?').get(key);
+      return row ? JSON.parse(row.value_json) : null;
+    },
+
+    setKv(key, val) {
+      db.prepare(
+        'INSERT INTO kv_store (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at',
+      ).run(key, JSON.stringify(val), nowIso());
+      return val;
+    },
+
     listProjects() {
       const rows = db
         .prepare('SELECT payload_json FROM projects ORDER BY sort_order ASC, updated_at DESC')
@@ -760,6 +772,15 @@ function createJsonFallbackStorage(filePath) {
       state.timeline = items;
       persist();
       return items;
+    },
+    getKv(key) {
+      return state.kv?.[key] ?? null;
+    },
+    setKv(key, val) {
+      if (!state.kv) state.kv = {};
+      state.kv[key] = val;
+      persist();
+      return val;
     },
     listProjects: () => [...state.projects],
     upsertProject(project) {

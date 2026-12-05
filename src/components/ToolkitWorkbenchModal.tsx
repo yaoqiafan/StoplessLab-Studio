@@ -1,6 +1,6 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Link2, Search, ShieldCheck, X } from 'lucide-react';
+import { Link2, Maximize2, Minimize2, Search, ShieldCheck, X } from 'lucide-react';
 import { TOOL_REGISTRY } from '../tools/registry';
 import { getCategoryAccent, ToolIcon } from '../tools/ToolIcon';
 import { useLocale } from '../i18n/LocaleContext';
@@ -13,6 +13,7 @@ interface ToolkitWorkbenchModalProps {
 }
 
 const MOBILE_CHIP_LABELS: Record<string, { zh: string; en: string }> = {
+  vault: { zh: '项目笔记', en: 'Vault' },
   modbus: { zh: '工控报文', en: 'Modbus' },
   json: { zh: 'JSON 代码', en: 'JSON' },
   image: { zh: '图片压缩', en: 'Image' },
@@ -29,6 +30,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
 }) => {
   const { locale, pick } = useLocale();
   const [sidebarQuery, setSidebarQuery] = useState('');
+  const [expanded, setExpanded] = useState(false);
 
   const activeTool = useMemo(
     () => (activeToolId ? TOOL_REGISTRY.find((t) => t.id === activeToolId) ?? null : null),
@@ -92,7 +94,9 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={locale === 'zh' ? activeTool.name : activeTool.nameEn}
-            className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#090c17]/96 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)]"
+            className={`flex flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#090c17]/96 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)] transition-all ${
+              expanded ? 'h-[96vh] w-[98vw] max-w-none' : 'h-[90vh] w-full max-w-6xl'
+            }`}
           >
             {/* 顶部工作台标题栏 */}
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-white/[0.02] px-4 py-3.5 sm:px-6">
@@ -128,6 +132,15 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                 >
                   <Link2 className="h-3.5 w-3.5 text-sky-300" />
                   <span className="hidden sm:inline">{pick('复制直达链接', 'Copy Link')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpanded((v) => !v)}
+                  aria-label={expanded ? pick('退出宽屏', 'Restore size') : pick('宽屏展开', 'Expand workspace')}
+                  title={expanded ? pick('退出宽屏', 'Restore size') : pick('宽屏展开', 'Expand workspace')}
+                  className="hidden sm:flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                >
+                  {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                 </button>
                 <button
                   type="button"

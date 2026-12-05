@@ -1,5 +1,5 @@
 import React from 'react';
-import { Braces, Clock, Cpu, Image as ImageIcon, Palette, Timer } from 'lucide-react';
+import { BookMarked, Braces, Clock, Cpu, Image as ImageIcon, Palette, Timer } from 'lucide-react';
 import type { ToolCategory, ToolIconId } from './types';
 
 export const ToolIcon: React.FC<{ icon: ToolIconId; className?: string }> = ({
@@ -19,6 +19,8 @@ export const ToolIcon: React.FC<{ icon: ToolIconId; className?: string }> = ({
       return <Clock className={className} />;
     case 'timer':
       return <Timer className={className} />;
+    case 'book':
+      return <BookMarked className={className} />;
   }
 };
 
