@@ -13,6 +13,7 @@ import {
   Columns2,
   Eye,
   FilePlus2,
+  FileText,
   FolderOpen,
   FolderPlus,
   HardDrive,
@@ -85,12 +86,30 @@ import type {
   VaultTemplate,
 } from '../vault/types';
 import { VaultQuickSearchModal } from '../vault/VaultQuickSearchModal';
+import { RichDocEditor, type InsertedLocalImage } from '../vault/RichDocEditor';
 import { VaultSnapshotsModal } from '../vault/VaultSnapshotsModal';
 import { VaultSummaryView } from '../vault/VaultSummaryView';
 import { VaultSyncView } from '../vault/VaultSyncView';
 import { VaultTrashAssetsModal } from '../vault/VaultTrashAssetsModal';
 
 type MainTab = 'notes' | 'summary' | 'sync';
+type EditorMode = 'doc' | 'write' | 'split' | 'preview';
+
+const EDITOR_MODE_KEY = 'stopless_vault_editor_mode_v1';
+
+function loadInitialEditorMode(): EditorMode {
+  if (typeof window === 'undefined') return 'doc';
+  try {
+    const saved = window.localStorage.getItem(EDITOR_MODE_KEY);
+    if (saved === 'doc' || saved === 'write' || saved === 'split' || saved === 'preview') {
+      if (saved === 'split' && window.innerWidth < 768) return 'doc';
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  return 'doc';
+}
 
 interface WikiSuggestState {
   query: string;
@@ -120,9 +139,16 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<'list' | 'editor'>('list');
   const [searchQuery, setSearchQuery] = useState('');
-  const [editorView, setEditorView] = useState<'write' | 'split' | 'preview'>(() =>
-    typeof window !== 'undefined' && window.innerWidth < 768 ? 'write' : 'split',
-  );
+  const [editorView, setEditorView] = useState<EditorMode>(loadInitialEditorMode);
+
+  const handleChangeEditorView = (next: EditorMode) => {
+    setEditorView(next);
+    try {
+      window.localStorage.setItem(EDITOR_MODE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
 
   // 弹窗与面板状态
   const [showNewProj, setShowNewProj] = useState(false);
@@ -796,15 +822,17 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     }
   };
 
-  /** 本地图片压缩转 WebP -> 存 IndexedDB + 硬盘 _assets/ -> 插入标准相对路径 ![alt](../_assets/xxx.webp) */
-  const handleInsertLocalImages = async (files: FileList | File[]) => {
-    if (!activeNote) return;
+  /** 纯本地图片压缩转 WebP -> 存 IndexedDB + 硬盘 _assets/（供文档模式与 Markdown 模式共同复用） */
+  const uploadLocalImageFiles = async (
+    files: FileList | File[],
+  ): Promise<InsertedLocalImage[]> => {
+    if (!activeNote) return [];
     const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
-    if (list.length === 0) return;
+    if (list.length === 0) return [];
 
     setInsertingImg(true);
     try {
-      const snippets: string[] = [];
+      const results: InsertedLocalImage[] = [];
       let totalBytes = 0;
 
       for (const file of list) {
@@ -822,26 +850,41 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         if (diskHandle) {
           await writeAssetToDisk(diskHandle, record);
         }
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType || 'image/webp' }));
+        setAssetUrls((prev) => {
+          const next = { ...prev, [fileName]: blobUrl };
+          assetUrlsRef.current = next;
+          return next;
+        });
         totalBytes += bytes.byteLength;
         const alt = file.name.replace(/\.[^.]+$/, '').replace(/[\[\]()]/g, '') || 'image';
-        snippets.push(`![${alt}](../_assets/${fileName})`);
+        results.push({ alt, vaultSrc: `../_assets/${fileName}`, blobUrl });
       }
 
       await refreshAssetsFromIdb();
-      insertSnippet(`\n${snippets.join('\n\n')}\n`);
       const kb = (totalBytes / 1024).toFixed(1);
       onNotify(
         pick(
-          `已压缩并插入 ${snippets.length} 张本地图片（${kb} KB，0 上云）`,
-          `Inserted ${snippets.length} local image(s) (${kb} KB)`,
+          `已压缩并插入 ${results.length} 张本地图片（${kb} KB，0 上云）`,
+          `Inserted ${results.length} local image(s) (${kb} KB)`,
         ),
       );
+      return results;
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err));
+      return [];
     } finally {
       setInsertingImg(false);
       if (imageInputRef.current) imageInputRef.current.value = '';
     }
+  };
+
+  /** Markdown 模式下插入图片文本 */
+  const handleInsertLocalImages = async (files: FileList | File[]) => {
+    const results = await uploadLocalImageFiles(files);
+    if (results.length === 0) return;
+    const snippets = results.map((r) => `![${r.alt}](${r.vaultSrc})`);
+    insertSnippet(`\n${snippets.join('\n\n')}\n`);
   };
 
   const handleEditorPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1518,113 +1561,126 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                   </div>
                 </div>
 
-                {/* Markdown 编辑器 + 实时分屏预览 */}
+                {/* 双模式编辑器：所见即所得「文档模式」（无需懂 Markdown） <-> 「分屏 / 源码 / 预览」一键切换 */}
                 <div className="overflow-hidden rounded-2xl border border-white/12 bg-black/40">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.025] px-3 py-2">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => insertSnippet('\n## 章节标题\n')}
-                        className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-                        title="H2"
-                      >
-                        <Heading2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertSnippet('**重点内容**')}
-                        className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-                        title={pick('加粗', 'Bold')}
-                      >
-                        <Bold className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertSnippet('\n- [ ] 待办事项\n')}
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
-                        title={pick('插入待办（自动进入汇总看板）', 'Insert task checkbox')}
-                      >
-                        <CheckSquare className="h-3 w-3" />
-                        <span>{pick('待办', 'Task')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertSnippet('\n```csharp\n// code\n```\n')}
-                        className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-                        title={pick('插入代码块', 'Code block')}
-                      >
-                        <Code className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          insertSnippet(
-                            '\n| 项目 / 参数 | 数值 / 状态 | 备注 |\n| --- | --- | --- |\n| 项 1 | 正常 | — |\n| 项 2 | 待核对 | — |\n',
-                          )
-                        }
-                        className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-                        title={pick('快捷插入 Markdown 表格', 'Insert Markdown table')}
-                      >
-                        <Table2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          insertSnippet(
-                            '\n```mermaid\nflowchart LR\n  A[上电自检] --> B{心跳正常?}\n  B -->|是| C[运行工位]\n  B -->|否| D[报警停机]\n```\n',
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/25 bg-indigo-500/10 px-2 py-1 text-[11px] text-indigo-200 hover:bg-indigo-500/20 cursor-pointer"
-                        title={pick('插入 Mermaid 流程图 / 时序图', 'Insert Mermaid diagram')}
-                      >
-                        <Workflow className="h-3 w-3" />
-                        <span>{pick('流程图', 'Flow')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertSnippet('[[', true)}
-                        className="rounded-lg p-1.5 text-indigo-200 hover:bg-white/10 hover:text-white cursor-pointer"
-                        title={pick('插入双向链接 [[笔记名]]', 'Insert [[WikiLink]]')}
-                      >
-                        <Link2 className="h-3.5 w-3.5" />
-                      </button>
-                      <input
-                        ref={imageInputRef}
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        onChange={(e) => {
-                          if (e.target.files?.length) void handleInsertLocalImages(e.target.files);
-                        }}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        disabled={insertingImg}
-                        onClick={() => imageInputRef.current?.click()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-sky-400/25 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-500/20 disabled:opacity-50 cursor-pointer"
-                        title={pick('插入本地图片（亦支持 Ctrl+V 粘贴截图或拖入）', 'Insert local image (or Ctrl+V paste)')}
-                      >
-                        <ImagePlus className="h-3 w-3" />
-                        <span>{insertingImg ? pick('处理中...', 'Adding...') : pick('插图', 'Image')}</span>
-                      </button>
-                    </div>
+                    {editorView === 'doc' ? (
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-0.5 font-medium text-emerald-200">
+                          <FileText className="h-3 w-3" />
+                          <span>{pick('所见即所得文档模式', 'Visual Doc Mode')}</span>
+                        </span>
+                        <span className="hidden sm:inline text-slate-400">
+                          {pick('无需懂 Markdown 语法，自动存为 .md', 'No Markdown syntax needed')}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => insertSnippet('\n## 章节标题\n')}
+                          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                          title="H2"
+                        >
+                          <Heading2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertSnippet('**重点内容**')}
+                          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                          title={pick('加粗', 'Bold')}
+                        >
+                          <Bold className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertSnippet('\n- [ ] 待办事项\n')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
+                          title={pick('插入待办（自动进入汇总看板）', 'Insert task checkbox')}
+                        >
+                          <CheckSquare className="h-3 w-3" />
+                          <span>{pick('待办', 'Task')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertSnippet('\n```csharp\n// code\n```\n')}
+                          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                          title={pick('插入代码块', 'Code block')}
+                        >
+                          <Code className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            insertSnippet(
+                              '\n| 项目 / 参数 | 数值 / 状态 | 备注 |\n| --- | --- | --- |\n| 项 1 | 正常 | — |\n| 项 2 | 待核对 | — |\n',
+                            )
+                          }
+                          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                          title={pick('快捷插入 Markdown 表格', 'Insert Markdown table')}
+                        >
+                          <Table2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            insertSnippet(
+                              '\n```mermaid\nflowchart LR\n  A[上电自检] --> B{心跳正常?}\n  B -->|是| C[运行工位]\n  B -->|否| D[报警停机]\n```\n',
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/25 bg-indigo-500/10 px-2 py-1 text-[11px] text-indigo-200 hover:bg-indigo-500/20 cursor-pointer"
+                          title={pick('插入 Mermaid 流程图 / 时序图', 'Insert Mermaid diagram')}
+                        >
+                          <Workflow className="h-3 w-3" />
+                          <span>{pick('流程图', 'Flow')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertSnippet('[[', true)}
+                          className="rounded-lg p-1.5 text-indigo-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                          title={pick('插入双向链接 [[笔记名]]', 'Insert [[WikiLink]]')}
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                        </button>
+                        <input
+                          ref={imageInputRef}
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          onChange={(e) => {
+                            if (e.target.files?.length) void handleInsertLocalImages(e.target.files);
+                          }}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          disabled={insertingImg}
+                          onClick={() => imageInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/25 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-500/20 disabled:opacity-50 cursor-pointer"
+                          title={pick('插入本地图片（亦支持 Ctrl+V 粘贴截图或拖入）', 'Insert local image (or Ctrl+V paste)')}
+                        >
+                          <ImagePlus className="h-3 w-3" />
+                          <span>{insertingImg ? pick('处理中...', 'Adding...') : pick('插图', 'Image')}</span>
+                        </button>
+                      </div>
+                    )}
 
-                    <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/40 p-0.5 text-[11px]">
+                    <div className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/40 p-0.5 text-[11px]">
                       {(
                         [
-                          ['write', PenLine, pick('编辑', 'Write'), false],
-                          ['split', Columns2, pick('分屏', 'Split'), true],
+                          ['doc', FileText, pick('文档', 'Doc'), false],
+                          ['split', Columns2, pick('分屏 MD', 'Split'), true],
+                          ['write', PenLine, pick('源码', 'MD'), false],
                           ['preview', Eye, pick('预览', 'Preview'), false],
                         ] as const
                       ).map(([mode, Icon, label, hideOnMobile]) => (
                         <button
                           key={mode}
                           type="button"
-                          onClick={() => setEditorView(mode)}
-                          className={`${hideOnMobile ? 'hidden md:inline-flex' : 'inline-flex'} items-center gap-1 rounded-md px-2 py-1 cursor-pointer ${
+                          onClick={() => handleChangeEditorView(mode)}
+                          className={`${hideOnMobile ? 'hidden md:inline-flex' : 'inline-flex'} items-center gap-1 rounded-md px-2 py-1 whitespace-nowrap cursor-pointer transition-colors ${
                             editorView === mode
-                              ? 'bg-indigo-300 text-[#05060B] font-semibold'
+                              ? 'bg-gradient-to-r from-indigo-200 to-sky-200 text-[#05060B] font-semibold'
                               : 'text-slate-400 hover:text-white'
                           }`}
                         >
@@ -1635,138 +1691,159 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                     </div>
                   </div>
 
-                  {/* [[ 双向链接实时联想浮条 */}
-                  {wikiSuggest && editorView !== 'preview' && (
-                    <div className="flex flex-wrap items-center gap-1.5 border-b border-indigo-400/25 bg-indigo-500/10 px-3 py-2 text-xs">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-200">
-                        <Link2 className="h-3 w-3" />
-                        <span>{pick('双链联想：', 'Link note:')}</span>
-                      </span>
-                      {wikiCandidates.length === 0 ? (
-                        <span className="text-[11px] text-slate-400">
-                          {pick(
-                            `继续输入并用 ]] 闭合，预览点击将自动创建「${wikiSuggest.query || '新笔记'}」`,
-                            'Close with ]] to link or create a new note on click',
+                  {editorView === 'doc' ? (
+                    <RichDocEditor
+                      noteId={activeNote.id}
+                      markdown={activeNote.content}
+                      assetUrls={assetUrls}
+                      resolveImageSrc={resolveVaultImageSrc}
+                      allNotes={state.notes}
+                      projects={state.projects}
+                      insertingImg={insertingImg}
+                      onChangeMarkdown={(nextMd) => updateActiveNote({ content: nextMd })}
+                      onUploadLocalImages={uploadLocalImageFiles}
+                    />
+                  ) : (
+                    <>
+                      {/* [[ 双向链接实时联想浮条 */}
+                      {wikiSuggest && editorView !== 'preview' && (
+                        <div className="flex flex-wrap items-center gap-1.5 border-b border-indigo-400/25 bg-indigo-500/10 px-3 py-2 text-xs">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-200">
+                            <Link2 className="h-3 w-3" />
+                            <span>{pick('双链联想：', 'Link note:')}</span>
+                          </span>
+                          {wikiCandidates.length === 0 ? (
+                            <span className="text-[11px] text-slate-400">
+                              {pick(
+                                `继续输入并用 ]] 闭合，预览点击将自动创建「${wikiSuggest.query || '新笔记'}」`,
+                                'Close with ]] to link or create a new note on click',
+                              )}
+                            </span>
+                          ) : (
+                            wikiCandidates.map((cand, idx) => {
+                              const p = projMap.get(cand.projectId);
+                              const active = idx === wikiSuggest.activeIdx;
+                              return (
+                                <button
+                                  key={cand.id}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    applyWikiSuggestion(cand);
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] cursor-pointer transition-colors ${
+                                    active
+                                      ? 'border-sky-300/70 bg-sky-500/25 text-white font-semibold'
+                                      : 'border-white/10 bg-black/40 text-slate-200 hover:border-white/25'
+                                  }`}
+                                >
+                                  <span
+                                    className="h-2 w-2 rounded-full"
+                                    style={{ backgroundColor: p?.color ?? '#818CF8' }}
+                                  />
+                                  <span className="max-w-[160px] truncate">{cand.title}</span>
+                                </button>
+                              );
+                            })
                           )}
-                        </span>
-                      ) : (
-                        wikiCandidates.map((cand, idx) => {
-                          const p = projMap.get(cand.projectId);
-                          const active = idx === wikiSuggest.activeIdx;
-                          return (
-                            <button
-                              key={cand.id}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                applyWikiSuggestion(cand);
-                              }}
-                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] cursor-pointer transition-colors ${
-                                active
-                                  ? 'border-sky-300/70 bg-sky-500/25 text-white font-semibold'
-                                  : 'border-white/10 bg-black/40 text-slate-200 hover:border-white/25'
-                              }`}
-                            >
-                              <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: p?.color ?? '#818CF8' }}
-                              />
-                              <span className="max-w-[160px] truncate">{cand.title}</span>
-                            </button>
-                          );
-                        })
+                          <button
+                            type="button"
+                            onClick={() => setWikiSuggest(null)}
+                            className="ml-auto text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Esc
+                          </button>
+                        </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => setWikiSuggest(null)}
-                        className="ml-auto text-[10px] text-slate-400 hover:text-white cursor-pointer"
-                      >
-                        Esc
-                      </button>
-                    </div>
-                  )}
 
-                  <div
-                    className={`grid min-h-[340px] ${
-                      editorView === 'split'
-                        ? 'grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-white/10'
-                        : 'grid-cols-1'
-                    }`}
-                  >
-                    {editorView !== 'preview' && (
-                      <textarea
-                        ref={textareaRef}
-                        value={activeNote.content}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          updateActiveNote({ content: val });
-                          detectWikiTrigger(val, e.target.selectionStart ?? val.length);
-                        }}
-                        onClick={(e) => {
-                          const el = e.currentTarget;
-                          detectWikiTrigger(el.value, el.selectionStart ?? el.value.length);
-                        }}
-                        onKeyUp={(e) => {
-                          if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
-                            return;
-                          }
-                          const el = e.currentTarget;
-                          detectWikiTrigger(el.value, el.selectionStart ?? el.value.length);
-                        }}
-                        onKeyDown={(e) => {
-                          if (!wikiSuggest) return;
-                          if (e.key === 'Escape') {
-                            e.preventDefault();
-                            setWikiSuggest(null);
-                          } else if (e.key === 'ArrowDown' && wikiCandidates.length > 0) {
-                            e.preventDefault();
-                            setWikiSuggest((prev) =>
-                              prev
-                                ? { ...prev, activeIdx: (prev.activeIdx + 1) % wikiCandidates.length }
-                                : null,
-                            );
-                          } else if (e.key === 'ArrowUp' && wikiCandidates.length > 0) {
-                            e.preventDefault();
-                            setWikiSuggest((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    activeIdx:
-                                      (prev.activeIdx - 1 + wikiCandidates.length) %
-                                      wikiCandidates.length,
-                                  }
-                                : null,
-                            );
-                          } else if (
-                            (e.key === 'Enter' || e.key === 'Tab') &&
-                            wikiCandidates[wikiSuggest.activeIdx]
-                          ) {
-                            e.preventDefault();
-                            applyWikiSuggestion(wikiCandidates[wikiSuggest.activeIdx]);
-                          }
-                        }}
-                        onPaste={handleEditorPaste}
-                        onDrop={handleEditorDrop}
-                        onDragOver={(e) => {
-                          if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
-                        }}
-                        placeholder={pick(
-                          '支持 Markdown、表格、```mermaid 流程图、[[双链]]、Ctrl+V 贴图；写 "- [ ] 待办" 自动进入汇总看板...',
-                          'Markdown, tables, ```mermaid diagrams, [[WikiLinks]], Ctrl+V images & "- [ ] tasks"...',
+                      <div
+                        className={`grid min-h-[340px] ${
+                          editorView === 'split'
+                            ? 'grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-white/10'
+                            : 'grid-cols-1'
+                        }`}
+                      >
+                        {editorView !== 'preview' && (
+                          <textarea
+                            ref={textareaRef}
+                            value={activeNote.content}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              updateActiveNote({ content: val });
+                              detectWikiTrigger(val, e.target.selectionStart ?? val.length);
+                            }}
+                            onClick={(e) => {
+                              const el = e.currentTarget;
+                              detectWikiTrigger(el.value, el.selectionStart ?? el.value.length);
+                            }}
+                            onKeyUp={(e) => {
+                              if (
+                                ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)
+                              ) {
+                                return;
+                              }
+                              const el = e.currentTarget;
+                              detectWikiTrigger(el.value, el.selectionStart ?? el.value.length);
+                            }}
+                            onKeyDown={(e) => {
+                              if (!wikiSuggest) return;
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setWikiSuggest(null);
+                              } else if (e.key === 'ArrowDown' && wikiCandidates.length > 0) {
+                                e.preventDefault();
+                                setWikiSuggest((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        activeIdx: (prev.activeIdx + 1) % wikiCandidates.length,
+                                      }
+                                    : null,
+                                );
+                              } else if (e.key === 'ArrowUp' && wikiCandidates.length > 0) {
+                                e.preventDefault();
+                                setWikiSuggest((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        activeIdx:
+                                          (prev.activeIdx - 1 + wikiCandidates.length) %
+                                          wikiCandidates.length,
+                                      }
+                                    : null,
+                                );
+                              } else if (
+                                (e.key === 'Enter' || e.key === 'Tab') &&
+                                wikiCandidates[wikiSuggest.activeIdx]
+                              ) {
+                                e.preventDefault();
+                                applyWikiSuggestion(wikiCandidates[wikiSuggest.activeIdx]);
+                              }
+                            }}
+                            onPaste={handleEditorPaste}
+                            onDrop={handleEditorDrop}
+                            onDragOver={(e) => {
+                              if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+                            }}
+                            placeholder={pick(
+                              '支持 Markdown、表格、```mermaid 流程图、[[双链]]、Ctrl+V 贴图；写 "- [ ] 待办" 自动进入汇总看板...',
+                              'Markdown, tables, ```mermaid diagrams, [[WikiLinks]], Ctrl+V images & "- [ ] tasks"...',
+                            )}
+                            className="font-mono-tabular min-h-[340px] w-full resize-y bg-transparent p-4 text-xs sm:text-sm leading-relaxed text-slate-100 placeholder-slate-600 outline-none"
+                          />
                         )}
-                        className="font-mono-tabular min-h-[340px] w-full resize-y bg-transparent p-4 text-xs sm:text-sm leading-relaxed text-slate-100 placeholder-slate-600 outline-none"
-                      />
-                    )}
-                    {editorView !== 'write' && (
-                      <div className="max-h-[440px] overflow-y-auto bg-[#070a14]/75 p-4">
-                        <MarkdownRenderer
-                          markdown={activeNote.content}
-                          resolveImageSrc={resolveVaultImageSrc}
-                          onWikiLinkClick={handleWikiLinkClick}
-                        />
+                        {editorView !== 'write' && (
+                          <div className="max-h-[440px] overflow-y-auto bg-[#070a14]/75 p-4">
+                            <MarkdownRenderer
+                              markdown={activeNote.content}
+                              resolveImageSrc={resolveVaultImageSrc}
+                              onWikiLinkClick={handleWikiLinkClick}
+                            />
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    </>
+                  )}
                 </div>
 
                 {/* 双向链接与反向引用面板 */}

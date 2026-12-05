@@ -179,3 +179,205 @@
     scroll-behavior: auto;
   }
 }
+
+/* Vault 所见即所得文档模式（Tiptap / ProseMirror）深空玻璃排版 */
+.vault-rich-doc .ProseMirror {
+  outline: none;
+  min-height: 360px;
+  color: #e2e8f0;
+  font-size: 0.9rem;
+  line-height: 1.75;
+}
+
+.vault-rich-doc .ProseMirror > * + * {
+  margin-top: 0.7rem;
+}
+
+.vault-rich-doc .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: #64748b;
+}
+
+.vault-rich-doc .ProseMirror h1 {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin-top: 1.1rem;
+  line-height: 1.3;
+}
+
+.vault-rich-doc .ProseMirror h2 {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin-top: 1rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  line-height: 1.35;
+}
+
+.vault-rich-doc .ProseMirror h3,
+.vault-rich-doc .ProseMirror h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #e0e7ff;
+  margin-top: 0.85rem;
+}
+
+.vault-rich-doc .ProseMirror strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.vault-rich-doc .ProseMirror em {
+  color: #c7d2fe;
+}
+
+.vault-rich-doc .ProseMirror code {
+  font-family: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+  font-size: 0.8rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.375rem;
+  padding: 0.1rem 0.35rem;
+  color: #bae6fd;
+}
+
+.vault-rich-doc .ProseMirror pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  color: #e0f2fe;
+}
+
+.vault-rich-doc .ProseMirror blockquote {
+  border-left: 3px solid rgba(129, 140, 248, 0.75);
+  background: rgba(99, 102, 241, 0.08);
+  padding: 0.6rem 0.9rem;
+  border-radius: 0 0.75rem 0.75rem 0;
+  color: #e0e7ff;
+}
+
+.vault-rich-doc .ProseMirror ul:not([data-type='taskList']) {
+  list-style: disc;
+  padding-left: 1.35rem;
+}
+
+.vault-rich-doc .ProseMirror ol {
+  list-style: decimal;
+  padding-left: 1.45rem;
+}
+
+.vault-rich-doc .ProseMirror ul[data-type='taskList'] {
+  list-style: none;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.vault-rich-doc .ProseMirror ul[data-type='taskList'] li[data-type='taskItem'] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+}
+
+.vault-rich-doc .ProseMirror ul[data-type='taskList'] li[data-type='taskItem']:first-child {
+  margin-top: 0;
+}
+
+.vault-rich-doc .ProseMirror ul[data-type='taskList'] li[data-type='taskItem'] > label {
+  flex: 0 0 auto;
+  margin-top: 0.25rem;
+  user-select: none;
+  cursor: pointer;
+}
+
+.vault-rich-doc .ProseMirror ul[data-type='taskList'] li[data-type='taskItem'] > label input[type='checkbox'] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: #34d399;
+  cursor: pointer;
+}
+
+.vault-rich-doc .ProseMirror ul[data-type='taskList'] li[data-type='taskItem'] > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vault-rich-doc .ProseMirror ul[data-type='taskList'] li[data-checked='true'] > div {
+  text-decoration: line-through;
+  color: #64748b;
+}
+
+.vault-rich-doc .ProseMirror hr {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  margin: 1rem 0;
+}
+
+.vault-rich-doc .ProseMirror img {
+  max-height: 420px;
+  max-width: 100%;
+  height: auto;
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.35);
+  object-fit: contain;
+  margin: 0.65rem 0;
+  cursor: zoom-in;
+}
+
+.vault-rich-doc .ProseMirror img.ProseMirror-selectednode {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.vault-rich-doc .ProseMirror .tableWrapper {
+  overflow-x: auto;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.vault-rich-doc .ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.vault-rich-doc .ProseMirror th,
+.vault-rich-doc .ProseMirror td {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 0.45rem 0.65rem;
+  vertical-align: top;
+  min-width: 78px;
+  position: relative;
+}
+
+.vault-rich-doc .ProseMirror th {
+  background: rgba(255, 255, 255, 0.06);
+  font-weight: 600;
+  color: #f8fafc;
+  text-align: left;
+}
+
+.vault-rich-doc .ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(56, 189, 248, 0.18);
+  pointer-events: none;
+}
+
+.vault-rich-doc .ProseMirror a {
+  color: #7dd3fc;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
