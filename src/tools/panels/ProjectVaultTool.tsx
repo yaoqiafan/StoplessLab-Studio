@@ -1,37 +1,58 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
+  ArrowUpRight,
   BarChart3,
   Bold,
+  BookmarkPlus,
   BookOpen,
   CheckSquare,
   Cloud,
   Code,
   Columns2,
-  Download,
   Eye,
   FilePlus2,
   FolderOpen,
   FolderPlus,
   HardDrive,
   Heading2,
+  History,
   ImagePlus,
+  LayoutTemplate,
+  Link2,
   PenLine,
   Pin,
+  Printer,
   Search,
+  Table2,
   Trash2,
   Unlink,
+  Workflow,
 } from 'lucide-react';
 import { optimizeImageForUpload } from '../../cms/imageOptimize';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
 import { useLocale } from '../../i18n/LocaleContext';
 import type { ToolPanelProps } from '../types';
 import {
+  extractWikiLinks,
+  findBacklinksForNote,
+  findNoteByWikiTarget,
+} from '../vault/backlinks';
+import {
+  exportFullVaultZip,
+  exportMarkdownToPrintPdf,
+  exportSingleNoteZip,
+} from '../vault/exportUtils';
+import {
   buildNoteFileName,
   clearSavedDiskHandle,
   createStarterVaultState,
   dataUrlToAssetBytes,
+  deleteAssetFromDisk,
+  deleteAssetFromIdb,
   ensureDiskPermission,
+  extractAssetFileNamesFromMarkdown,
   getSavedDiskHandle,
   isDiskAccessSupported,
   listAssetsFromIdb,
@@ -53,22 +74,37 @@ import {
   toggleTaskInMarkdown,
   type ExtractedTask,
 } from '../vault/summaryEngine';
+import { BUILTIN_VAULT_TEMPLATES, instantiateTemplate } from '../vault/templates';
 import type {
   SyncReport,
   VaultAssetRecord,
   VaultNote,
+  VaultNoteSnapshot,
   VaultProject,
   VaultState,
+  VaultTemplate,
 } from '../vault/types';
+import { VaultQuickSearchModal } from '../vault/VaultQuickSearchModal';
+import { VaultSnapshotsModal } from '../vault/VaultSnapshotsModal';
 import { VaultSummaryView } from '../vault/VaultSummaryView';
 import { VaultSyncView } from '../vault/VaultSyncView';
+import { VaultTrashAssetsModal } from '../vault/VaultTrashAssetsModal';
 
 type MainTab = 'notes' | 'summary' | 'sync';
 
+interface WikiSuggestState {
+  query: string;
+  startIdx: number;
+  endIdx: number;
+  activeIdx: number;
+}
+
 const PROJECT_COLORS = ['#818CF8', '#38BDF8', '#34D399', '#FBBF24', '#F472B6', '#A78BFA'];
+const MAX_SNAPSHOTS_PER_NOTE = 15;
+const AUTO_SNAPSHOT_COOLDOWN_MS = 2 * 60 * 1000;
 
 const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
-  const { pick } = useLocale();
+  const { locale, pick } = useLocale();
   const [mainTab, setMainTab] = useState<MainTab>('notes');
   const [state, setState] = useState<VaultState>(() => createStarterVaultState());
   const [ready, setReady] = useState(false);
@@ -88,12 +124,18 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'write' : 'split',
   );
 
-  // 新建项目内联表单
+  // 弹窗与面板状态
   const [showNewProj, setShowNewProj] = useState(false);
   const [newProjName, setNewProjName] = useState('');
   const [newProjColor, setNewProjColor] = useState(PROJECT_COLORS[1]);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
+  const [showTrashAssets, setShowTrashAssets] = useState(false);
+  const [showSnapshots, setShowSnapshots] = useState(false);
+  const [wikiSuggest, setWikiSuggest] = useState<WikiSuggestState | null>(null);
 
-  // 本地图片 ObjectURL 缓存（将 ../_assets/xxx.webp 映射为浏览器本地 blob URL）
+  // 本地图片资产库与 ObjectURL 缓存
+  const [allAssets, setAllAssets] = useState<VaultAssetRecord[]>([]);
   const [assetUrls, setAssetUrls] = useState<Record<string, string>>({});
   const assetUrlsRef = useRef<Record<string, string>>({});
   const [insertingImg, setInsertingImg] = useState(false);
@@ -116,16 +158,23 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     });
   }, []);
 
+  const refreshAssetsFromIdb = useCallback(async () => {
+    const list = await listAssetsFromIdb();
+    setAllAssets(list);
+    hydrateAssetUrls(list);
+    return list;
+  }, [hydrateAssetUrls]);
+
   const resolveVaultImageSrc = useCallback(
     (rawSrc: string): string | null => {
-      const m = rawSrc.match(/^(?:\.\.\/)?_assets\/([a-zA-Z0-9._-]+)$/);
+      const m = rawSrc.match(/^(?:\.\.\/|\.\/)?_assets\/([a-zA-Z0-9._-]+)$/);
       if (!m) return null;
       return assetUrls[m[1]] ?? null;
     },
     [assetUrls],
   );
 
-  // 初始加载：先读取本地 IndexedDB（含本地图片库），并检查是否曾绑定桌面硬盘文件夹
+  // 初始加载：读取 IndexedDB（笔记 + 图片库），并检测曾绑定的桌面硬盘文件夹
   useEffect(() => {
     let active = true;
     (async () => {
@@ -133,6 +182,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
       if (!active) return;
       setState(idbState);
       setActiveNoteId(idbState.notes[0]?.id ?? null);
+      setAllAssets(idbAssets);
       hydrateAssetUrls(idbAssets);
 
       if (diskSupported) {
@@ -146,7 +196,13 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
               readVaultFromDisk(savedHandle),
               syncAssetsFromDiskToIdb(savedHandle),
             ]);
-            if (active && diskAssets.length > 0) hydrateAssetUrls(diskAssets);
+            if (active && diskAssets.length > 0) {
+              const latest = await listAssetsFromIdb();
+              if (active) {
+                setAllAssets(latest);
+                hydrateAssetUrls(latest);
+              }
+            }
             if (diskData && active) {
               setState(diskData);
               setActiveNoteId(diskData.notes[0]?.id ?? null);
@@ -165,6 +221,19 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
       Object.values(assetUrlsRef.current).forEach((u) => URL.revokeObjectURL(u));
     };
   }, [diskSupported, hydrateAssetUrls]);
+
+  // 全局快捷键 Ctrl+K / Cmd+K 唤起跨项目快搜（捕获阶段拦截，避免与站内全局命令面板冲突）
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setShowQuickSearch((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   // 统一本地持久化（IndexedDB 实时落库 + 若已绑定硬盘目录则防抖写入真实 .md 文件）
   const persistState = useCallback(
@@ -186,6 +255,65 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     [diskHandle, onNotify, pick],
   );
 
+  // 为指定笔记保存历史版本快照（手动/自动/回滚前保护）
+  const appendSnapshot = useCallback(
+    (
+      baseState: VaultState,
+      note: VaultNote,
+      reason: VaultNoteSnapshot['reason'] = 'auto',
+    ): VaultState => {
+      const existing = baseState.snapshots?.[note.id] ?? [];
+      const latest = existing[0];
+      if (reason === 'auto') {
+        if (latest && latest.content === note.content && latest.title === note.title) {
+          return baseState;
+        }
+        if (latest) {
+          const elapsed = Date.now() - Date.parse(latest.savedAt);
+          if (!Number.isNaN(elapsed) && elapsed < AUTO_SNAPSHOT_COOLDOWN_MS) {
+            return baseState;
+          }
+        }
+      }
+      const snap: VaultNoteSnapshot = {
+        id: `snap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        noteId: note.id,
+        title: note.title,
+        content: note.content,
+        savedAt: new Date().toISOString(),
+        reason,
+      };
+      const nextList = [snap, ...existing].slice(0, MAX_SNAPSHOTS_PER_NOTE);
+      return {
+        ...baseState,
+        snapshots: {
+          ...(baseState.snapshots ?? {}),
+          [note.id]: nextList,
+        },
+      };
+    },
+    [],
+  );
+
+  const activeNote = useMemo(
+    () => state.notes.find((n) => n.id === activeNoteId) ?? null,
+    [activeNoteId, state.notes],
+  );
+
+  const selectNoteWithAutoSnapshot = useCallback(
+    (nextNoteId: string) => {
+      if (activeNote && activeNote.id !== nextNoteId) {
+        const withSnap = appendSnapshot(state, activeNote, 'auto');
+        if (withSnap !== state) persistState(withSnap);
+      }
+      setActiveNoteId(nextNoteId);
+      setWikiSuggest(null);
+      setMobilePane('editor');
+      setMainTab('notes');
+    },
+    [activeNote, appendSnapshot, persistState, state],
+  );
+
   // 绑定新的本地硬盘文件夹
   const handleBindDiskFolder = async () => {
     try {
@@ -196,8 +324,8 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
       const existing = await readVaultFromDisk(handle);
       if (existing) {
-        const diskAssets = await syncAssetsFromDiskToIdb(handle);
-        if (diskAssets.length > 0) hydrateAssetUrls(diskAssets);
+        await syncAssetsFromDiskToIdb(handle);
+        await refreshAssetsFromIdb();
         setState(existing);
         setActiveNoteId(existing.notes[0]?.id ?? null);
         await saveVaultToIdb(existing);
@@ -209,8 +337,8 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         );
       } else {
         await writeVaultToDisk(handle, state);
-        const allAssets = await listAssetsFromIdb();
-        await writeAllAssetsToDisk(handle, allAssets);
+        const assets = await listAssetsFromIdb();
+        await writeAllAssetsToDisk(handle, assets);
         onNotify(
           pick(
             `已绑定目录「${handle.name}」，现有笔记与图片已自动落盘为真实 .md / _assets`,
@@ -239,8 +367,8 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     setDiskHandle(saved);
     setDiskNeedReconnect(false);
     const existing = await readVaultFromDisk(saved);
-    const diskAssets = await syncAssetsFromDiskToIdb(saved);
-    if (diskAssets.length > 0) hydrateAssetUrls(diskAssets);
+    await syncAssetsFromDiskToIdb(saved);
+    await refreshAssetsFromIdb();
     if (existing) {
       setState(existing);
       setActiveNoteId(existing.notes[0]?.id ?? null);
@@ -295,6 +423,10 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
       ...state,
       projects: state.projects.filter((p) => p.id !== proj.id),
       notes: state.notes.filter((n) => n.projectId !== proj.id),
+      trash: [
+        ...removedNotes.map((note) => ({ note, deletedAt: now })),
+        ...(state.trash ?? []),
+      ],
       tombstones: [
         ...state.tombstones,
         { id: proj.id, kind: 'project', deletedAt: now },
@@ -306,45 +438,92 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     if (removedNotes.some((n) => n.id === activeNoteId)) {
       setActiveNoteId(next.notes[0]?.id ?? null);
     }
-    onNotify(pick(`已删除项目「${proj.name}」`, `Deleted project "${proj.name}"`));
+    onNotify(
+      pick(
+        `已删除项目「${proj.name}」（其下 ${removedNotes.length} 篇笔记已移入回收站）`,
+        `Deleted project "${proj.name}" (${removedNotes.length} note(s) moved to Trash)`,
+      ),
+    );
   };
 
-  // 新建笔记
-  const handleCreateNote = () => {
-    const targetProjId =
-      activeProjId !== 'all' ? activeProjId : state.projects[0]?.id;
+  // 新建笔记（支持从内置或自定义模板实例化）
+  const handleCreateNote = (template?: VaultTemplate, customTitle?: string) => {
+    const targetProjId = activeProjId !== 'all' ? activeProjId : state.projects[0]?.id;
     if (!targetProjId) {
       onNotify(pick('请先创建一个项目分类', 'Create a project first'));
       return;
     }
+    const baseState = activeNote ? appendSnapshot(state, activeNote, 'auto') : state;
     const now = new Date().toISOString();
     const today = now.slice(0, 10);
     const id = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+
+    const tplData = template
+      ? instantiateTemplate(template, today, locale)
+      : {
+          title: customTitle || pick(`${today} 项目记录`, `${today} Project Note`),
+          tags: [],
+          content: '## 今日进展\n\n- [ ] 待办事项 1\n',
+        };
+
     const note: VaultNote = {
       id,
       projectId: targetProjId,
-      title: pick(`${today} 项目记录`, `${today} Project Note`),
+      title: customTitle || tplData.title,
       date: today,
-      tags: [],
-      content: '## 今日进展\n\n- [ ] 待办事项 1\n',
+      tags: tplData.tags,
+      content: tplData.content,
       createdAt: now,
       updatedAt: now,
     };
     note.fileName = buildNoteFileName(note);
     const next: VaultState = {
-      ...state,
-      notes: [note, ...state.notes],
+      ...baseState,
+      notes: [note, ...baseState.notes],
     };
     persistState(next, true);
     setActiveNoteId(id);
+    setShowTemplates(false);
     setMobilePane('editor');
     setMainTab('notes');
+    if (template) {
+      onNotify(
+        pick(`已套用模板「${template.name}」新建笔记`, `Created note from "${template.nameEn || template.name}"`),
+      );
+    }
   };
 
-  const activeNote = useMemo(
-    () => state.notes.find((n) => n.id === activeNoteId) ?? null,
-    [activeNoteId, state.notes],
-  );
+  const handleSaveCurrentAsTemplate = () => {
+    if (!activeNote) return;
+    const tplName = activeNote.title.trim().slice(0, 28) || pick('自定义模板', 'Custom Template');
+    const customTpl: VaultTemplate = {
+      id: `tpl-custom-${Date.now().toString(36)}`,
+      name: tplName,
+      description: pick(
+        `自定义模板 · ${activeNote.tags.slice(0, 2).join(', ') || '通用结构'}`,
+        'Saved custom template',
+      ),
+      defaultTitle: `{{date}} ${tplName}`,
+      tags: [...activeNote.tags],
+      content: activeNote.content,
+      custom: true,
+    };
+    const next: VaultState = {
+      ...state,
+      templates: [customTpl, ...(state.templates ?? [])],
+    };
+    persistState(next, true);
+    onNotify(pick(`已存为自定义模板「${tplName}」`, `Saved template "${tplName}"`));
+  };
+
+  const handleDeleteCustomTemplate = (tplId: string) => {
+    const next: VaultState = {
+      ...state,
+      templates: (state.templates ?? []).filter((t) => t.id !== tplId),
+    };
+    persistState(next, true);
+    onNotify(pick('已删除自定义模板', 'Custom template deleted'));
+  };
 
   const updateActiveNote = (patch: Partial<VaultNote>) => {
     if (!activeNote) return;
@@ -355,6 +534,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     persistState({ ...state, notes: nextNotes });
   };
 
+  // 软删除 -> 移入本地回收站（30 天可一键恢复）
   const handleDeleteActiveNote = () => {
     if (!activeNote) return;
     const now = new Date().toISOString();
@@ -362,6 +542,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     const next: VaultState = {
       ...state,
       notes: remaining,
+      trash: [{ note: activeNote, deletedAt: now }, ...(state.trash ?? [])],
       tombstones: [
         ...state.tombstones,
         { id: activeNote.id, kind: 'note', deletedAt: now },
@@ -370,10 +551,194 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     persistState(next, true);
     setActiveNoteId(remaining[0]?.id ?? null);
     setMobilePane('list');
-    onNotify(pick('已删除该笔记', 'Note deleted'));
+    onNotify(
+      pick('已移入本地回收站（30 天内可随时恢复）', 'Moved to local Trash (restorable for 30 days)'),
+    );
   };
 
-  const insertSnippet = (snippet: string) => {
+  const handleRestoreTrashedNote = (noteId: string) => {
+    const trashList = state.trash ?? [];
+    const target = trashList.find((t) => t.note.id === noteId);
+    if (!target) return;
+    const projExists = state.projects.some((p) => p.id === target.note.projectId);
+    const restoredNote: VaultNote = {
+      ...target.note,
+      projectId: projExists ? target.note.projectId : (state.projects[0]?.id ?? target.note.projectId),
+      updatedAt: new Date().toISOString(),
+    };
+    const next: VaultState = {
+      ...state,
+      notes: [restoredNote, ...state.notes],
+      trash: trashList.filter((t) => t.note.id !== noteId),
+      tombstones: state.tombstones.filter((t) => !(t.kind === 'note' && t.id === noteId)),
+    };
+    persistState(next, true);
+    setActiveNoteId(restoredNote.id);
+    setShowTrashAssets(false);
+    setMobilePane('editor');
+    setMainTab('notes');
+    onNotify(pick(`已恢复笔记「${restoredNote.title}」`, `Restored "${restoredNote.title}"`));
+  };
+
+  const handlePermanentDeleteTrash = (noteId: string) => {
+    const next: VaultState = {
+      ...state,
+      trash: (state.trash ?? []).filter((t) => t.note.id !== noteId),
+    };
+    persistState(next, true);
+    onNotify(pick('已彻底删除该回收站笔记', 'Permanently deleted note'));
+  };
+
+  const handleEmptyTrash = () => {
+    const next: VaultState = { ...state, trash: [] };
+    persistState(next, true);
+    onNotify(pick('已清空本地回收站', 'Emptied Trash'));
+  };
+
+  // 手动保存快照 / 回滚版本 / 删除快照
+  const handleManualSnapshot = () => {
+    if (!activeNote) return;
+    const next = appendSnapshot(state, activeNote, 'manual');
+    persistState(next, true);
+    onNotify(pick('已保存当前笔记的本地历史快照', 'Saved version snapshot'));
+  };
+
+  const handleRestoreSnapshot = (snap: VaultNoteSnapshot) => {
+    if (!activeNote) return;
+    // 先把回滚前的当前版本也存成一份快照，确保回滚本身 100% 可逆
+    const backed = appendSnapshot(state, activeNote, 'rollback');
+    const now = new Date().toISOString();
+    const next: VaultState = {
+      ...backed,
+      notes: backed.notes.map((n) =>
+        n.id === activeNote.id
+          ? { ...n, title: snap.title, content: snap.content, updatedAt: now }
+          : n,
+      ),
+    };
+    persistState(next, true);
+    setShowSnapshots(false);
+    onNotify(pick('已回滚到选定历史版本（原内容已自动备份快照）', 'Restored selected snapshot'));
+  };
+
+  const handleDeleteSnapshot = (snapId: string) => {
+    if (!activeNote) return;
+    const curr = state.snapshots?.[activeNote.id] ?? [];
+    const next: VaultState = {
+      ...state,
+      snapshots: {
+        ...(state.snapshots ?? {}),
+        [activeNote.id]: curr.filter((s) => s.id !== snapId),
+      },
+    };
+    persistState(next, true);
+  };
+
+  // 孤儿图片计算（扫描所有在用笔记 + 回收站笔记，避免误清回收站配图）
+  const orphanAssets = useMemo(() => {
+    const used = new Set<string>();
+    for (const n of state.notes) {
+      for (const f of extractAssetFileNamesFromMarkdown(n.content)) used.add(f);
+    }
+    for (const t of state.trash ?? []) {
+      for (const f of extractAssetFileNamesFromMarkdown(t.note.content)) used.add(f);
+    }
+    return allAssets.filter((a) => !used.has(a.fileName));
+  }, [allAssets, state.notes, state.trash]);
+
+  const handleCleanOrphanAssets = async () => {
+    if (orphanAssets.length === 0) return;
+    let freedBytes = 0;
+    const removedNames = new Set<string>();
+    for (const a of orphanAssets) {
+      await deleteAssetFromIdb(a.fileName);
+      if (diskHandle) {
+        await deleteAssetFromDisk(diskHandle, a.fileName);
+      }
+      freedBytes += a.sizeBytes;
+      removedNames.add(a.fileName);
+    }
+    setAssetUrls((prev) => {
+      const next = { ...prev };
+      for (const name of removedNames) {
+        if (next[name]) {
+          URL.revokeObjectURL(next[name]);
+          delete next[name];
+        }
+      }
+      assetUrlsRef.current = next;
+      return next;
+    });
+    await refreshAssetsFromIdb();
+    const kb = (freedBytes / 1024).toFixed(1);
+    onNotify(
+      pick(
+        `已清理 ${removedNames.size} 张无用本地图片，释放 ${kb} KB`,
+        `Cleaned ${removedNames.size} unused image(s), freed ${kb} KB`,
+      ),
+    );
+  };
+
+  // 双向链接跳转（若目标笔记不存在则自动在当前项目创建）
+  const handleWikiLinkClick = useCallback(
+    (targetTitle: string) => {
+      const matched = findNoteByWikiTarget(targetTitle, state.notes);
+      if (matched) {
+        selectNoteWithAutoSnapshot(matched.id);
+        onNotify(pick(`已跳转到关联笔记「${matched.title}」`, `Jumped to "${matched.title}"`));
+        return;
+      }
+      handleCreateNote(undefined, targetTitle.trim());
+      onNotify(pick(`未找到同名笔记，已为你新建「${targetTitle.trim()}」`, `Created linked note "${targetTitle.trim()}"`));
+    },
+    [onNotify, pick, selectNoteWithAutoSnapshot, state.notes],
+  );
+
+  // 检测编辑器光标前是否正在输入 [[双链
+  const detectWikiTrigger = (value: string, cursorPos: number) => {
+    const before = value.slice(0, cursorPos);
+    const match = before.match(/\[\[([^\[\]\n]{0,40})$/);
+    if (!match) {
+      setWikiSuggest(null);
+      return;
+    }
+    const startIdx = cursorPos - match[0].length;
+    setWikiSuggest((prev) => ({
+      query: match[1],
+      startIdx,
+      endIdx: cursorPos,
+      activeIdx: prev && prev.query === match[1] ? prev.activeIdx : 0,
+    }));
+  };
+
+  const wikiCandidates = useMemo(() => {
+    if (!wikiSuggest) return [];
+    const q = wikiSuggest.query.trim().toLowerCase();
+    return state.notes
+      .filter((n) => n.id !== activeNote?.id)
+      .filter((n) => !q || n.title.toLowerCase().includes(q) || n.tags.some((t) => t.toLowerCase().includes(q)))
+      .slice(0, 6);
+  }, [activeNote?.id, state.notes, wikiSuggest]);
+
+  const applyWikiSuggestion = (targetNote: VaultNote) => {
+    if (!activeNote || !wikiSuggest) return;
+    const curr = activeNote.content;
+    const inserted = `[[${targetNote.title}]]`;
+    const nextContent =
+      curr.slice(0, wikiSuggest.startIdx) + inserted + curr.slice(wikiSuggest.endIdx);
+    const nextPos = wikiSuggest.startIdx + inserted.length;
+    updateActiveNote({ content: nextContent });
+    setWikiSuggest(null);
+    window.setTimeout(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextPos, nextPos);
+      }
+    }, 10);
+  };
+
+  const insertSnippet = (snippet: string, triggerWikiAfter = false) => {
     if (!activeNote) return;
     const el = textareaRef.current;
     const curr = activeNote.content;
@@ -385,10 +750,13 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     const end = el.selectionEnd ?? curr.length;
     const nextContent = curr.slice(0, start) + snippet + curr.slice(end);
     updateActiveNote({ content: nextContent });
+    const pos = start + snippet.length;
     window.setTimeout(() => {
       el.focus();
-      const pos = start + snippet.length;
       el.setSelectionRange(pos, pos);
+      if (triggerWikiAfter) {
+        detectWikiTrigger(nextContent, pos);
+      }
     }, 10);
   };
 
@@ -418,11 +786,10 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const handleSyncComplete = async (nextState: VaultState, _report: SyncReport) => {
     setState(nextState);
     await saveVaultToIdb(nextState);
-    const allAssets = await listAssetsFromIdb();
-    hydrateAssetUrls(allAssets);
+    const assets = await refreshAssetsFromIdb();
     if (diskHandle) {
       await writeVaultToDisk(diskHandle, nextState);
-      await writeAllAssetsToDisk(diskHandle, allAssets);
+      await writeAllAssetsToDisk(diskHandle, assets);
     }
     if (!nextState.notes.some((n) => n.id === activeNoteId)) {
       setActiveNoteId(nextState.notes[0]?.id ?? null);
@@ -455,12 +822,12 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         if (diskHandle) {
           await writeAssetToDisk(diskHandle, record);
         }
-        hydrateAssetUrls([record]);
         totalBytes += bytes.byteLength;
         const alt = file.name.replace(/\.[^.]+$/, '').replace(/[\[\]()]/g, '') || 'image';
         snippets.push(`![${alt}](../_assets/${fileName})`);
       }
 
+      await refreshAssetsFromIdb();
       insertSnippet(`\n${snippets.join('\n\n')}\n`);
       const kb = (totalBytes / 1024).toFixed(1);
       onNotify(
@@ -503,17 +870,48 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     }
   };
 
-  const handleExportLocalJson = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], {
-      type: 'application/json;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `stopless-vault-local-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    onNotify(pick('已导出本地全库 JSON 备份', 'Exported local JSON backup'));
+  const handleExportFullZip = async () => {
+    try {
+      const res = await exportFullVaultZip(state);
+      onNotify(
+        pick(
+          `已打包整库离线 ZIP：${res.zipName}（${res.noteCount} 篇笔记 · ${res.assetCount} 张图）`,
+          `Exported ${res.zipName} (${res.noteCount} notes, ${res.assetCount} images)`,
+        ),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportActiveNoteZip = async () => {
+    if (!activeNote) return;
+    const projName = projMap.get(activeNote.projectId)?.name ?? '未分组';
+    try {
+      const res = await exportSingleNoteZip(activeNote, projName);
+      onNotify(
+        pick(
+          `已导出 ${res.fileName}（含 ${res.assetCount} 张配图）`,
+          `Exported ${res.fileName} (${res.assetCount} images)`,
+        ),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePrintActiveNotePdf = async () => {
+    if (!activeNote) return;
+    const projName = projMap.get(activeNote.projectId)?.name ?? '未分组';
+    try {
+      await exportMarkdownToPrintPdf({
+        title: activeNote.title,
+        subtitle: `${projName} · ${activeNote.date}${activeNote.tags.length ? ` · ${activeNote.tags.map((t) => `#${t}`).join(' ')}` : ''}`,
+        markdown: activeNote.content,
+      });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const filteredNotes = useMemo(() => {
@@ -541,6 +939,29 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
   const projMap = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
 
+  const activeBacklinks = useMemo(
+    () => (activeNote ? findBacklinksForNote(activeNote, state.notes) : []),
+    [activeNote, state.notes],
+  );
+
+  const activeOutlinks = useMemo(
+    () => (activeNote ? extractWikiLinks(activeNote.content) : []),
+    [activeNote],
+  );
+
+  const activeSnapshots = useMemo(
+    () => (activeNote ? state.snapshots?.[activeNote.id] ?? [] : []),
+    [activeNote, state.snapshots],
+  );
+
+  const allTemplates = useMemo(
+    () => [...(state.templates ?? []), ...BUILTIN_VAULT_TEMPLATES],
+    [state.templates],
+  );
+
+  const trashCount = state.trash?.length ?? 0;
+  const maintenanceCount = trashCount + orphanAssets.length;
+
   if (!ready) {
     return (
       <div className="flex h-64 items-center justify-center text-xs text-slate-400">
@@ -551,13 +972,23 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
   return (
     <div className="space-y-3.5 sm:space-y-4">
-      {/* 顶部模式切换（手机端单行 3 等分分段条） + 本地存储状态栏 */}
+      {/* 顶部模式切换 + 快捷工具（Ctrl+K 快搜 / 硬盘直连 / 回收站与图片清理 / 整库 ZIP） */}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between rounded-2xl border border-white/10 bg-white/[0.025] p-2 sm:p-2.5">
         <div className="grid grid-cols-3 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
           {(
             [
-              ['notes', BookOpen, pick(`笔记 (${state.notes.length})`, `Notes (${state.notes.length})`), pick(`项目笔记 (${state.notes.length})`, `Notes (${state.notes.length})`)],
-              ['summary', BarChart3, pick(`汇总 · ${openTaskCount}`, `Rollup · ${openTaskCount}`), pick(`汇总中心 · ${openTaskCount} 待办`, `Rollup · ${openTaskCount}`)],
+              [
+                'notes',
+                BookOpen,
+                pick(`笔记 (${state.notes.length})`, `Notes (${state.notes.length})`),
+                pick(`项目笔记 (${state.notes.length})`, `Notes (${state.notes.length})`),
+              ],
+              [
+                'summary',
+                BarChart3,
+                pick(`汇总 · ${openTaskCount}`, `Rollup · ${openTaskCount}`),
+                pick(`汇总中心 · ${openTaskCount} 待办`, `Rollup · ${openTaskCount}`),
+              ],
               ['sync', Cloud, pick('COS 同步', 'COS Sync'), pick('COS 加密同步', 'COS E2EE Sync')],
             ] as const
           ).map(([id, Icon, shortLabel, fullLabel]) => (
@@ -578,20 +1009,33 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           ))}
         </div>
 
-        {/* 本地存储引擎状态（硬盘直连 / 恢复授权 / 导出备份） */}
-        <div className="flex items-center justify-between sm:justify-end gap-1.5 text-xs">
+        {/* 右侧工具条 */}
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setShowQuickSearch(true)}
+            title={pick('全局快速搜索 (Ctrl+K)', 'Quick search (Ctrl+K)')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-sky-400/40 hover:bg-white/10 cursor-pointer"
+          >
+            <Search className="h-3.5 w-3.5 text-sky-300" />
+            <span>{pick('快搜', 'Search')}</span>
+            <kbd className="hidden sm:inline rounded border border-white/15 bg-black/40 px-1 py-0.5 font-mono-tabular text-[9px] text-slate-400">
+              Ctrl+K
+            </kbd>
+          </button>
+
           {diskHandle ? (
             <div className="inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] text-emerald-200">
               <HardDrive className="h-3.5 w-3.5 shrink-0" />
-              <span className="max-w-[160px] truncate">
-                {pick('硬盘直连：', 'Disk: ')}
+              <span className="max-w-[130px] truncate">
+                {pick('硬盘：', 'Disk: ')}
                 {diskHandle.name}
               </span>
               <button
                 type="button"
                 onClick={() => void handleDisconnectDisk()}
                 title={pick('断开硬盘直连', 'Disconnect disk')}
-                className="ml-1 text-emerald-300/70 hover:text-white cursor-pointer"
+                className="ml-0.5 text-emerald-300/70 hover:text-white cursor-pointer"
               >
                 <Unlink className="h-3 w-3" />
               </button>
@@ -600,36 +1044,56 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             <button
               type="button"
               onClick={() => void handleReconnectDisk()}
-              className="inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+              className="inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
             >
               <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">
-                {pick(`恢复目录「${savedDiskName}」`, `Reconnect "${savedDiskName}"`)}
+              <span className="max-w-[120px] truncate">
+                {pick(`恢复「${savedDiskName}」`, `Reconnect "${savedDiskName}"`)}
               </span>
             </button>
           ) : diskSupported ? (
             <button
               type="button"
               onClick={() => void handleBindDiskFolder()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-2.5 sm:px-3 py-1.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/22 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/22 cursor-pointer"
             >
               <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-              <span>{pick('绑定本地硬盘文件夹', 'Bind Local Folder')}</span>
+              <span className="sm:hidden">{pick('绑定硬盘', 'Folder')}</span>
+              <span className="hidden sm:inline">{pick('绑定本地硬盘文件夹', 'Bind Local Folder')}</span>
             </button>
           ) : (
             <span className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-slate-400">
-              {pick('本机私有存储 (0 上云)', 'Local Private Vault')}
+              {pick('纯本地 (0 上云)', 'Local Vault')}
             </span>
           )}
 
           <button
             type="button"
-            onClick={handleExportLocalJson}
-            title={pick('导出本地 JSON 备份', 'Export local JSON backup')}
+            onClick={() => setShowTrashAssets(true)}
+            title={pick('回收站与无用本地图片清理', 'Trash & unused image cleanup')}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] cursor-pointer ${
+              maintenanceCount > 0
+                ? 'border-amber-400/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/12 hover:text-white'
+            }`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>{pick('回收站', 'Trash')}</span>
+            {maintenanceCount > 0 && (
+              <span className="rounded-full bg-amber-300 px-1.5 py-0.2 font-mono-tabular text-[10px] font-bold text-[#05060B]">
+                {maintenanceCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportFullZip()}
+            title={pick('打包导出整库 .md 与 _assets 图片为离线 ZIP', 'Export full vault as offline ZIP')}
             className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-white/12 hover:text-white cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5" />
-            <span>{pick('备份', 'Backup')}</span>
+            <Archive className="h-3.5 w-3.5" />
+            <span>{pick('整库 ZIP', 'ZIP')}</span>
           </button>
         </div>
       </div>
@@ -640,13 +1104,10 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           state={state}
           diskConnected={Boolean(diskHandle)}
           resolveImageSrc={resolveVaultImageSrc}
+          onWikiLinkClick={handleWikiLinkClick}
           onToggleTask={handleToggleTask}
           onSaveSummaryToDisk={handleSaveSummaryToDisk}
-          onJumpToNote={(noteId) => {
-            setActiveNoteId(noteId);
-            setMobilePane('editor');
-            setMainTab('notes');
-          }}
+          onJumpToNote={(noteId) => selectNoteWithAutoSnapshot(noteId)}
           onNotify={onNotify}
         />
       ) : mainTab === 'sync' ? (
@@ -658,13 +1119,13 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
       ) : (
         /* 项目笔记主工作区（桌面左右分栏，手机主从切换免长滚动） */
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* 左侧：项目分类树 + 笔记列表（手机处于编辑态时隐藏） */}
+          {/* 左侧：项目分类树 + 模板库 + 笔记列表 */}
           <div
             className={`lg:col-span-4 space-y-3 ${
               mobilePane === 'editor' ? 'hidden lg:block' : 'block'
             }`}
           >
-            {/* 项目分类卡片（手机端横向单行滑动不占屏） */}
+            {/* 项目分类卡片 */}
             <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -767,21 +1228,34 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
               </div>
             </div>
 
-            {/* 笔记搜索与清单 */}
+            {/* 笔记搜索、模板新建与清单 */}
             <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2.5">
-              <div className="flex items-center gap-2">
-                <div className="flex flex-1 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 sm:py-1.5">
+              <div className="flex items-center gap-1.5">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 sm:py-1.5">
                   <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={pick('搜索笔记/标签...', 'Search notes...')}
+                    placeholder={pick('筛选笔记/标签...', 'Filter notes...')}
                     className="w-full bg-transparent text-xs text-white placeholder-slate-500 outline-none"
                   />
                 </div>
                 <button
                   type="button"
-                  onClick={handleCreateNote}
+                  onClick={() => setShowTemplates((v) => !v)}
+                  title={pick('从场景模板新建笔记', 'Create note from template')}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 sm:py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                    showTemplates
+                      ? 'border-indigo-300/60 bg-indigo-500/20 text-indigo-100'
+                      : 'border-white/12 bg-white/5 text-indigo-200 hover:bg-white/12'
+                  }`}
+                >
+                  <LayoutTemplate className="h-3.5 w-3.5" />
+                  <span>{pick('模板', 'Tpl')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCreateNote()}
                   className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-3 py-2 sm:py-1.5 text-xs font-semibold text-[#05060B] cursor-pointer"
                 >
                   <FilePlus2 className="h-3.5 w-3.5" />
@@ -789,10 +1263,66 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 </button>
               </div>
 
+              {/* 场景模板面板（内置 6 套工程模板 + 用户自定义模板） */}
+              {showTemplates && (
+                <div className="rounded-xl border border-indigo-400/25 bg-indigo-500/[0.07] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-indigo-200">
+                      {pick('选择场景模板一键新建', 'New Note From Template')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowTemplates(false)}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      {pick('收起', 'Hide')}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {allTemplates.map((tpl) => (
+                      <div
+                        key={tpl.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/40 px-2.5 py-2 hover:border-sky-400/40 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleCreateNote(tpl)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-white">
+                              {locale === 'en' && tpl.nameEn ? tpl.nameEn : tpl.name}
+                            </span>
+                            {tpl.custom && (
+                              <span className="rounded bg-indigo-400/25 px-1 py-0.2 text-[9px] text-indigo-200">
+                                {pick('自定义', 'Custom')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                            {locale === 'en' && tpl.descriptionEn ? tpl.descriptionEn : tpl.description}
+                          </p>
+                        </button>
+                        {tpl.custom && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomTemplate(tpl.id)}
+                            title={pick('删除自定义模板', 'Delete template')}
+                            className="shrink-0 text-slate-500 hover:text-rose-300 cursor-pointer px-1"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1.5 lg:max-h-[44vh] lg:overflow-y-auto pr-0.5">
                 {filteredNotes.length === 0 ? (
                   <div className="py-8 text-center text-xs text-slate-500">
-                    {pick('暂无匹配笔记，点击右上角「写笔记」开始记录', 'No matching notes')}
+                    {pick('暂无匹配笔记，点击右上角「写笔记」或「模板」开始记录', 'No matching notes')}
                   </div>
                 ) : (
                   filteredNotes.map((n) => {
@@ -802,10 +1332,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                       <button
                         key={n.id}
                         type="button"
-                        onClick={() => {
-                          setActiveNoteId(n.id);
-                          setMobilePane('editor');
-                        }}
+                        onClick={() => selectNoteWithAutoSnapshot(n.id)}
                         className={`w-full rounded-xl border p-3 sm:p-2.5 text-left transition-colors cursor-pointer ${
                           active
                             ? 'border-sky-300/45 bg-sky-500/12 text-white'
@@ -846,7 +1373,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             </div>
           </div>
 
-          {/* 右侧：Markdown 笔记编辑器与实时预览（手机处于列表态时隐藏） */}
+          {/* 右侧：Markdown 笔记编辑器、实时分屏预览与反向引用 */}
           <div
             className={`lg:col-span-8 ${
               mobilePane === 'list' ? 'hidden lg:block' : 'block'
@@ -866,48 +1393,95 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 {pick('实时自动本地保存', 'Auto-saved locally')}
               </span>
             </div>
+
             {!activeNote ? (
               <div className="flex h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-white/12 text-xs text-slate-500 gap-3">
-                <span>{pick('选择左侧笔记，或点击新建一篇项目笔记', 'Select or create a note')}</span>
-                <button
-                  type="button"
-                  onClick={handleCreateNote}
-                  className="rounded-xl bg-indigo-400/20 border border-indigo-400/35 px-4 py-2 text-xs font-semibold text-indigo-100 cursor-pointer"
-                >
-                  + {pick('新建项目笔记', 'Create Note')}
-                </button>
+                <span>{pick('选择左侧笔记，或新建一篇项目笔记', 'Select or create a note')}</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCreateNote()}
+                    className="rounded-xl bg-indigo-400/20 border border-indigo-400/35 px-4 py-2 text-xs font-semibold text-indigo-100 cursor-pointer"
+                  >
+                    + {pick('新建空白笔记', 'New Blank Note')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCreateNote(BUILTIN_VAULT_TEMPLATES[1])}
+                    className="rounded-xl bg-sky-400/15 border border-sky-400/35 px-4 py-2 text-xs font-semibold text-sky-100 cursor-pointer"
+                  >
+                    + {pick('现场联调模板', 'Commissioning Template')}
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="space-y-3">
-                {/* 标题与归属栏 */}
+                {/* 标题、元信息与单篇操作栏 */}
                 <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-3.5 space-y-2.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <input
                       value={activeNote.title}
                       onChange={(e) => updateActiveNote({ title: e.target.value })}
                       placeholder={pick('笔记标题...', 'Note title...')}
-                      className="min-w-0 flex-1 bg-transparent text-base sm:text-lg font-bold text-white outline-none"
+                      className="min-w-[160px] flex-1 bg-transparent text-base sm:text-lg font-bold text-white outline-none"
                     />
-                    <button
-                      type="button"
-                      onClick={() => updateActiveNote({ pinned: !activeNote.pinned })}
-                      title={pick('置顶笔记', 'Pin note')}
-                      className={`rounded-lg border p-1.5 cursor-pointer ${
-                        activeNote.pinned
-                          ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                          : 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      <Pin className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDeleteActiveNote}
-                      title={pick('删除笔记', 'Delete note')}
-                      className="rounded-lg border border-rose-400/25 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowSnapshots(true)}
+                        title={pick('历史版本快照与回滚', 'Version history & snapshots')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-indigo-200 hover:bg-white/12 cursor-pointer"
+                      >
+                        <History className="h-3.5 w-3.5" />
+                        {activeSnapshots.length > 0 && (
+                          <span className="font-mono-tabular text-[10px]">{activeSnapshots.length}</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveCurrentAsTemplate}
+                        title={pick('将当前笔记存为自定义模板', 'Save note as custom template')}
+                        className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:bg-white/12 hover:text-white cursor-pointer"
+                      >
+                        <BookmarkPlus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleExportActiveNoteZip()}
+                        title={pick('导出本篇笔记与配图（离线 ZIP）', 'Export note + images ZIP')}
+                        className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-sky-200 hover:bg-white/12 cursor-pointer"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handlePrintActiveNotePdf()}
+                        title={pick('打印 / 导出本篇清爽 PDF', 'Print / Export clean PDF')}
+                        className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-200 hover:bg-white/12 cursor-pointer"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateActiveNote({ pinned: !activeNote.pinned })}
+                        title={pick('置顶笔记', 'Pin note')}
+                        className={`rounded-lg border p-1.5 cursor-pointer ${
+                          activeNote.pinned
+                            ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                            : 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <Pin className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDeleteActiveNote}
+                        title={pick('移入回收站（30 天可恢复）', 'Move to Trash')}
+                        className="rounded-lg border border-rose-400/25 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -960,7 +1534,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                         type="button"
                         onClick={() => insertSnippet('**重点内容**')}
                         className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-                        title="Bold"
+                        title={pick('加粗', 'Bold')}
                       >
                         <Bold className="h-3.5 w-3.5" />
                       </button>
@@ -971,15 +1545,48 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                         title={pick('插入待办（自动进入汇总看板）', 'Insert task checkbox')}
                       >
                         <CheckSquare className="h-3 w-3" />
-                        <span>{pick('插入待办', 'Task')}</span>
+                        <span>{pick('待办', 'Task')}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => insertSnippet('\n```csharp\n// code\n```\n')}
                         className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-                        title="Code"
+                        title={pick('插入代码块', 'Code block')}
                       >
                         <Code className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          insertSnippet(
+                            '\n| 项目 / 参数 | 数值 / 状态 | 备注 |\n| --- | --- | --- |\n| 项 1 | 正常 | — |\n| 项 2 | 待核对 | — |\n',
+                          )
+                        }
+                        className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                        title={pick('快捷插入 Markdown 表格', 'Insert Markdown table')}
+                      >
+                        <Table2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          insertSnippet(
+                            '\n```mermaid\nflowchart LR\n  A[上电自检] --> B{心跳正常?}\n  B -->|是| C[运行工位]\n  B -->|否| D[报警停机]\n```\n',
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/25 bg-indigo-500/10 px-2 py-1 text-[11px] text-indigo-200 hover:bg-indigo-500/20 cursor-pointer"
+                        title={pick('插入 Mermaid 流程图 / 时序图', 'Insert Mermaid diagram')}
+                      >
+                        <Workflow className="h-3 w-3" />
+                        <span>{pick('流程图', 'Flow')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertSnippet('[[', true)}
+                        className="rounded-lg p-1.5 text-indigo-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                        title={pick('插入双向链接 [[笔记名]]', 'Insert [[WikiLink]]')}
+                      >
+                        <Link2 className="h-3.5 w-3.5" />
                       </button>
                       <input
                         ref={imageInputRef}
@@ -1028,6 +1635,57 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                     </div>
                   </div>
 
+                  {/* [[ 双向链接实时联想浮条 */}
+                  {wikiSuggest && editorView !== 'preview' && (
+                    <div className="flex flex-wrap items-center gap-1.5 border-b border-indigo-400/25 bg-indigo-500/10 px-3 py-2 text-xs">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-200">
+                        <Link2 className="h-3 w-3" />
+                        <span>{pick('双链联想：', 'Link note:')}</span>
+                      </span>
+                      {wikiCandidates.length === 0 ? (
+                        <span className="text-[11px] text-slate-400">
+                          {pick(
+                            `继续输入并用 ]] 闭合，预览点击将自动创建「${wikiSuggest.query || '新笔记'}」`,
+                            'Close with ]] to link or create a new note on click',
+                          )}
+                        </span>
+                      ) : (
+                        wikiCandidates.map((cand, idx) => {
+                          const p = projMap.get(cand.projectId);
+                          const active = idx === wikiSuggest.activeIdx;
+                          return (
+                            <button
+                              key={cand.id}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                applyWikiSuggestion(cand);
+                              }}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] cursor-pointer transition-colors ${
+                                active
+                                  ? 'border-sky-300/70 bg-sky-500/25 text-white font-semibold'
+                                  : 'border-white/10 bg-black/40 text-slate-200 hover:border-white/25'
+                              }`}
+                            >
+                              <span
+                                className="h-2 w-2 rounded-full"
+                                style={{ backgroundColor: p?.color ?? '#818CF8' }}
+                              />
+                              <span className="max-w-[160px] truncate">{cand.title}</span>
+                            </button>
+                          );
+                        })
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setWikiSuggest(null)}
+                        className="ml-auto text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        Esc
+                      </button>
+                    </div>
+                  )}
+
                   <div
                     className={`grid min-h-[340px] ${
                       editorView === 'split'
@@ -1039,15 +1697,62 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                       <textarea
                         ref={textareaRef}
                         value={activeNote.content}
-                        onChange={(e) => updateActiveNote({ content: e.target.value })}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateActiveNote({ content: val });
+                          detectWikiTrigger(val, e.target.selectionStart ?? val.length);
+                        }}
+                        onClick={(e) => {
+                          const el = e.currentTarget;
+                          detectWikiTrigger(el.value, el.selectionStart ?? el.value.length);
+                        }}
+                        onKeyUp={(e) => {
+                          if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+                            return;
+                          }
+                          const el = e.currentTarget;
+                          detectWikiTrigger(el.value, el.selectionStart ?? el.value.length);
+                        }}
+                        onKeyDown={(e) => {
+                          if (!wikiSuggest) return;
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setWikiSuggest(null);
+                          } else if (e.key === 'ArrowDown' && wikiCandidates.length > 0) {
+                            e.preventDefault();
+                            setWikiSuggest((prev) =>
+                              prev
+                                ? { ...prev, activeIdx: (prev.activeIdx + 1) % wikiCandidates.length }
+                                : null,
+                            );
+                          } else if (e.key === 'ArrowUp' && wikiCandidates.length > 0) {
+                            e.preventDefault();
+                            setWikiSuggest((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    activeIdx:
+                                      (prev.activeIdx - 1 + wikiCandidates.length) %
+                                      wikiCandidates.length,
+                                  }
+                                : null,
+                            );
+                          } else if (
+                            (e.key === 'Enter' || e.key === 'Tab') &&
+                            wikiCandidates[wikiSuggest.activeIdx]
+                          ) {
+                            e.preventDefault();
+                            applyWikiSuggestion(wikiCandidates[wikiSuggest.activeIdx]);
+                          }
+                        }}
                         onPaste={handleEditorPaste}
                         onDrop={handleEditorDrop}
                         onDragOver={(e) => {
                           if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
                         }}
                         placeholder={pick(
-                          '支持 Markdown、Ctrl+V 直接粘贴截图或拖入图片；写 "- [ ] 待办" 自动进入汇总看板...',
-                          'Write in Markdown, paste (Ctrl+V) or drop images; "- [ ] task" appears in Rollup.',
+                          '支持 Markdown、表格、```mermaid 流程图、[[双链]]、Ctrl+V 贴图；写 "- [ ] 待办" 自动进入汇总看板...',
+                          'Markdown, tables, ```mermaid diagrams, [[WikiLinks]], Ctrl+V images & "- [ ] tasks"...',
                         )}
                         className="font-mono-tabular min-h-[340px] w-full resize-y bg-transparent p-4 text-xs sm:text-sm leading-relaxed text-slate-100 placeholder-slate-600 outline-none"
                       />
@@ -1057,16 +1762,149 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                         <MarkdownRenderer
                           markdown={activeNote.content}
                           resolveImageSrc={resolveVaultImageSrc}
+                          onWikiLinkClick={handleWikiLinkClick}
                         />
                       </div>
                     )}
                   </div>
+                </div>
+
+                {/* 双向链接与反向引用面板 */}
+                <div className="rounded-2xl border border-white/10 bg-white/[0.02] px-3.5 py-2.5 space-y-2.5">
+                  {activeBacklinks.length === 0 && activeOutlinks.length === 0 ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Link2 className="h-3.5 w-3.5 text-indigo-300/70" />
+                        <span>
+                          {pick(
+                            '输入 [[ 可实时联想并双向关联其他笔记；点击预览图片可全屏放大',
+                            'Type [[ to link notes bidirectionally; click preview images to zoom',
+                          )}
+                        </span>
+                      </span>
+                      <span className="font-mono-tabular text-[10px] text-slate-500">
+                        Ctrl+K {pick('全局秒搜', 'Quick Search')}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      {activeOutlinks.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-slate-400">
+                            {pick('本篇引用：', 'Links:')}
+                          </span>
+                          {activeOutlinks.map((link) => {
+                            const exists = Boolean(findNoteByWikiTarget(link.target, state.notes));
+                            return (
+                              <button
+                                key={link.target}
+                                type="button"
+                                onClick={() => handleWikiLinkClick(link.target)}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] cursor-pointer transition-colors ${
+                                  exists
+                                    ? 'border-indigo-400/35 bg-indigo-500/15 text-indigo-100 hover:bg-indigo-500/25'
+                                    : 'border-dashed border-sky-400/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20'
+                                }`}
+                                title={
+                                  exists
+                                    ? pick('跳转到此笔记', 'Jump to note')
+                                    : pick('尚无此笔记，点击自动创建', 'Not created yet — click to create')
+                                }
+                              >
+                                <span>{link.alias}</span>
+                                <ArrowUpRight className="h-3 w-3 opacity-75" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {activeBacklinks.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-medium text-emerald-200/90">
+                            {pick(
+                              `反向引用 · 有 ${activeBacklinks.length} 篇笔记提到了当前笔记：`,
+                              `Backlinks (${activeBacklinks.length}):`,
+                            )}
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                            {activeBacklinks.map((bl) => {
+                              const p = projMap.get(bl.sourceNote.projectId);
+                              return (
+                                <button
+                                  key={bl.sourceNote.id}
+                                  type="button"
+                                  onClick={() => selectNoteWithAutoSnapshot(bl.sourceNote.id)}
+                                  className="rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-left hover:border-sky-400/40 transition-colors cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                                    <span
+                                      className="h-2 w-2 rounded-full shrink-0"
+                                      style={{ backgroundColor: p?.color ?? '#818CF8' }}
+                                    />
+                                    <span className="truncate font-semibold text-white">
+                                      {bl.sourceNote.title}
+                                    </span>
+                                    <span className="ml-auto font-mono-tabular shrink-0">
+                                      {bl.sourceNote.date}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 truncate font-mono-tabular text-[10px] text-slate-400">
+                                    {bl.snippet}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
             )}
           </div>
         </div>
       )}
+
+      {/* 全局快搜弹窗 (Ctrl+K) */}
+      <VaultQuickSearchModal
+        open={showQuickSearch}
+        state={state}
+        onClose={() => setShowQuickSearch(false)}
+        onSelectNote={(noteId) => selectNoteWithAutoSnapshot(noteId)}
+        onSelectProject={(projectId) => {
+          setActiveProjId(projectId);
+          setMainTab('notes');
+          setMobilePane('list');
+        }}
+      />
+
+      {/* 回收站 & 无用图片清理弹窗 */}
+      <VaultTrashAssetsModal
+        open={showTrashAssets}
+        trash={state.trash ?? []}
+        projects={state.projects}
+        allAssets={allAssets}
+        orphanAssets={orphanAssets}
+        assetUrls={assetUrls}
+        onClose={() => setShowTrashAssets(false)}
+        onRestoreNote={handleRestoreTrashedNote}
+        onPermanentDeleteNote={handlePermanentDeleteTrash}
+        onEmptyTrash={handleEmptyTrash}
+        onCleanOrphanAssets={handleCleanOrphanAssets}
+      />
+
+      {/* 笔记历史版本快照弹窗 */}
+      <VaultSnapshotsModal
+        open={showSnapshots}
+        note={activeNote}
+        snapshots={activeSnapshots}
+        onClose={() => setShowSnapshots(false)}
+        onSaveManualSnapshot={handleManualSnapshot}
+        onRestoreSnapshot={handleRestoreSnapshot}
+        onDeleteSnapshot={handleDeleteSnapshot}
+      />
     </div>
   );
 };

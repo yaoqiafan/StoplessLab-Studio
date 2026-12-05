@@ -95,6 +95,9 @@ export function createStarterVaultState(): VaultState {
       },
     ],
     tombstones: [],
+    trash: [],
+    snapshots: {},
+    templates: [],
     lastSyncBase: {},
     lastSyncedAt: null,
   };
@@ -151,6 +154,17 @@ async function idbDelete(key: string): Promise<void> {
   });
 }
 
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+function pruneExpiredTrash(trash: VaultState['trash']): NonNullable<VaultState['trash']> {
+  if (!Array.isArray(trash)) return [];
+  const cutoff = Date.now() - TRASH_RETENTION_MS;
+  return trash.filter((item) => {
+    const ts = Date.parse(item.deletedAt);
+    return Number.isNaN(ts) || ts >= cutoff;
+  });
+}
+
 export async function loadVaultFromIdb(): Promise<VaultState> {
   const saved = await idbGet<VaultState>(KEY_STATE);
   if (saved && Array.isArray(saved.projects) && Array.isArray(saved.notes)) {
@@ -158,6 +172,9 @@ export async function loadVaultFromIdb(): Promise<VaultState> {
       projects: saved.projects,
       notes: saved.notes,
       tombstones: Array.isArray(saved.tombstones) ? saved.tombstones : [],
+      trash: pruneExpiredTrash(saved.trash),
+      snapshots: saved.snapshots && typeof saved.snapshots === 'object' ? saved.snapshots : {},
+      templates: Array.isArray(saved.templates) ? saved.templates : [],
       lastSyncBase: saved.lastSyncBase ?? {},
       lastSyncedAt: saved.lastSyncedAt ?? null,
     };
@@ -215,7 +232,7 @@ export function sanitizeFsName(raw: string, fallback = 'untitled'): string {
   return clean || fallback;
 }
 
-function serializeNoteMarkdown(note: VaultNote): string {
+export function serializeNoteMarkdown(note: VaultNote): string {
   const meta = {
     id: note.id,
     title: note.title,
@@ -290,6 +307,9 @@ export async function writeVaultToDisk(
         version: 1,
         projects: state.projects,
         tombstones: state.tombstones,
+        trash: state.trash ?? [],
+        snapshots: state.snapshots ?? {},
+        templates: state.templates ?? [],
         lastSyncBase: state.lastSyncBase,
         lastSyncedAt: state.lastSyncedAt,
       },
@@ -343,6 +363,9 @@ export async function readVaultFromDisk(root: DiskDirectoryHandle): Promise<Vaul
   let metaRaw: {
     projects?: VaultProject[];
     tombstones?: VaultState['tombstones'];
+    trash?: VaultState['trash'];
+    snapshots?: VaultState['snapshots'];
+    templates?: VaultState['templates'];
     lastSyncBase?: VaultState['lastSyncBase'];
     lastSyncedAt?: string | null;
   } | null = null;
@@ -405,6 +428,9 @@ export async function readVaultFromDisk(root: DiskDirectoryHandle): Promise<Vaul
     projects,
     notes: notes.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     tombstones: Array.isArray(metaRaw?.tombstones) ? metaRaw.tombstones : [],
+    trash: pruneExpiredTrash(metaRaw?.trash),
+    snapshots: metaRaw?.snapshots && typeof metaRaw.snapshots === 'object' ? metaRaw.snapshots : {},
+    templates: Array.isArray(metaRaw?.templates) ? metaRaw.templates : [],
     lastSyncBase: metaRaw?.lastSyncBase ?? {},
     lastSyncedAt: metaRaw?.lastSyncedAt ?? null,
   };
@@ -480,6 +506,28 @@ export async function listAssetsFromIdb(): Promise<VaultAssetRecord[]> {
     });
   } catch {
     return [];
+  }
+}
+
+export async function deleteAssetFromIdb(fileName: string): Promise<void> {
+  const db = await openIdb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_ASSETS_STORE, 'readwrite');
+    tx.objectStore(IDB_ASSETS_STORE).delete(fileName);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteAssetFromDisk(
+  root: DiskDirectoryHandle,
+  fileName: string,
+): Promise<void> {
+  try {
+    const dir = await root.getDirectoryHandle('_assets');
+    await dir.removeEntry(fileName);
+  } catch {
+    // 若硬盘尚无此文件则忽略
   }
 }
 

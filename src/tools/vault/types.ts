@@ -35,10 +35,43 @@ export interface SyncBaseRecord {
   updatedAt: string;
 }
 
+export interface VaultTrashNote {
+  note: VaultNote;
+  deletedAt: string;
+}
+
+export interface VaultNoteSnapshot {
+  id: string;
+  noteId: string;
+  title: string;
+  content: string;
+  savedAt: string;
+  reason?: 'manual' | 'auto' | 'rollback';
+}
+
+export interface VaultTemplate {
+  id: string;
+  name: string;
+  nameEn?: string;
+  description: string;
+  descriptionEn?: string;
+  defaultTitle: string;
+  defaultTitleEn?: string;
+  tags: string[];
+  content: string;
+  custom?: boolean;
+}
+
 export interface VaultState {
   projects: VaultProject[];
   notes: VaultNote[];
   tombstones: VaultTombstone[];
+  /** 本地回收站（30 天内可一键恢复，不上传云端） */
+  trash?: VaultTrashNote[];
+  /** 本地历史版本快照（按 noteId 归档，每篇保留最近 15 版） */
+  snapshots?: Record<string, VaultNoteSnapshot[]>;
+  /** 用户自定义笔记模板 */
+  templates?: VaultTemplate[];
   /** 上次成功同步后的远端基线哈希表（用于精准三向增量比对） */
   lastSyncBase: Record<string, SyncBaseRecord>;
   lastSyncedAt: string | null;

@@ -335,6 +335,18 @@ export async function runEncryptedCosSync(opts: {
     }
   }
 
+  // 清理 COS 上不再被任何已同步笔记引用的孤儿加密图片，释放存储空间
+  for (const remoteFileName of Object.keys(nextRemoteAssets)) {
+    if (!referencedAssets.has(remoteFileName)) {
+      try {
+        await cos.deleteObject(`assets/${remoteFileName}.enc`);
+      } catch {
+        // ignore
+      }
+      delete nextRemoteAssets[remoteFileName];
+    }
+  }
+
   // 5. 加密并上传最新 manifest.enc
   const nextManifest: RemoteManifest = {
     version: 1,
@@ -354,6 +366,9 @@ export async function runEncryptedCosSync(opts: {
       b.updatedAt.localeCompare(a.updatedAt),
     ),
     tombstones: [...projectTombstones, ...nextNoteTombstones],
+    trash: localState.trash ?? [],
+    snapshots: localState.snapshots ?? {},
+    templates: localState.templates ?? [],
     lastSyncBase: nextSyncBase,
     lastSyncedAt: report.syncedAt,
   };

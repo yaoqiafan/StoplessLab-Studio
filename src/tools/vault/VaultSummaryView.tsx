@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
   CalendarRange,
   Check,
   CheckSquare,
@@ -8,9 +9,11 @@ import {
   FolderKanban,
   HardDriveDownload,
   Hash,
+  Printer,
 } from 'lucide-react';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
 import { useLocale } from '../../i18n/LocaleContext';
+import { exportMarkdownToPrintPdf, exportSummaryWithAssetsZip } from './exportUtils';
 import {
   collectAllTags,
   extractAllTasks,
@@ -27,6 +30,7 @@ interface VaultSummaryViewProps {
   state: VaultState;
   diskConnected: boolean;
   resolveImageSrc?: (rawSrc: string) => string | null;
+  onWikiLinkClick?: (targetTitle: string) => void;
   onToggleTask: (task: ExtractedTask) => void;
   onSaveSummaryToDisk: (fileName: string, markdown: string) => Promise<void>;
   onJumpToNote: (noteId: string) => void;
@@ -43,6 +47,7 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
   state,
   diskConnected,
   resolveImageSrc,
+  onWikiLinkClick,
   onToggleTask,
   onSaveSummaryToDisk,
   onJumpToNote,
@@ -142,6 +147,34 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
     onNotify(`${pick('已导出文件：', 'Downloaded ')}${summaryFileName}`);
   };
 
+  const handlePrintPdf = async () => {
+    if (!activeMarkdown) return;
+    try {
+      await exportMarkdownToPrintPdf({
+        title: summaryFileName.replace(/\.md$/i, ''),
+        subtitle: pick('本地项目笔记本 · 汇总报告（纯本地渲染）', 'Local Project Vault · Summary Report'),
+        markdown: activeMarkdown,
+      });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportZip = async () => {
+    if (!activeMarkdown) return;
+    try {
+      const res = await exportSummaryWithAssetsZip(summaryFileName, activeMarkdown);
+      onNotify(
+        pick(
+          `已打包导出 ${res.zipName}（含 ${res.assetCount} 张本地图片）`,
+          `Exported ${res.zipName} (${res.assetCount} local images)`,
+        ),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const toggleProjectChip = (id: string) => {
     setSelectedProjIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -194,6 +227,24 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
             >
               <Download className="h-3.5 w-3.5" />
               <span>{pick('下载 .md', 'Export')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportZip()}
+              title={pick('打包导出 Markdown 与配图（离线 ZIP）', 'Export Markdown + images as offline ZIP')}
+              className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl border border-indigo-400/25 bg-indigo-500/10 px-3 py-1.5 text-xs text-indigo-200 hover:bg-indigo-500/20 cursor-pointer"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              <span>{pick('带图 ZIP', 'ZIP')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePrintPdf()}
+              title={pick('打印或另存为清爽 PDF（内嵌图片与图表）', 'Print / Save clean PDF')}
+              className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/12 cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>PDF</span>
             </button>
             {diskConnected && (
               <button
@@ -446,7 +497,11 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
 
           {/* 生成的汇总报告预览卡片 */}
           <div className="rounded-2xl border border-white/12 bg-[#070a14]/90 p-5 sm:p-6 max-h-[55vh] overflow-y-auto">
-            <MarkdownRenderer markdown={activeMarkdown} resolveImageSrc={resolveImageSrc} />
+            <MarkdownRenderer
+              markdown={activeMarkdown}
+              resolveImageSrc={resolveImageSrc}
+              onWikiLinkClick={onWikiLinkClick}
+            />
           </div>
         </div>
       )}
