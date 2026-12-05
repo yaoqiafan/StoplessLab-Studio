@@ -18,6 +18,7 @@ import { AccountModal, type AccountModalMode } from './components/AccountModal';
 import { CommandPalette } from './components/CommandPalette';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import { BackToTop } from './components/BackToTop';
+import { ParallaxBackdrop } from './components/ParallaxBackdrop';
 import type { HeroModelId } from './data/heroModels';
 import { TOOL_REGISTRY } from './tools/registry';
 import { AuthProvider } from './cms/AuthContext';
@@ -262,6 +263,9 @@ function AppShell() {
 
   return (
     <div className="relative min-h-screen bg-[#05060B] text-white">
+      {/* 全站深空多层视差背景（GPU 合成，离开首屏后渐显） */}
+      <ParallaxBackdrop />
+
       {/* 极细胶片颗粒滤镜 */}
       <div className="noise-overlay" aria-hidden="true" />
 

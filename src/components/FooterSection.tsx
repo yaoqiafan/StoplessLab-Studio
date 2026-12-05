@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useRef } from 'react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import { ArrowUpRight, Check, Copy, Lock, Mail, Share2, ShieldCheck } from 'lucide-react';
 import { siteConfig } from '../data/site';
 import { useSiteContent } from '../cms/ContentContext';
@@ -19,14 +20,28 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
 }) => {
   const { pick } = useLocale();
   const { profile } = useSiteContent();
+  const footerRef = useRef<HTMLElement>(null);
+  const reduced = useReducedMotion();
+  const { scrollYProgress } = useScroll({
+    target: footerRef,
+    offset: ['start end', 'end end'],
+  });
+  const glowY = useTransform(scrollYProgress, [0, 1], reduced ? [0, 0] : [70, -18]);
+  const watermarkY = useTransform(scrollYProgress, [0, 1], reduced ? [0, 0] : [54, -8]);
+  const watermarkScale = useTransform(scrollYProgress, [0, 1], reduced ? [1, 1] : [0.92, 1.02]);
+  const watermarkOpacity = useTransform(scrollYProgress, [0, 1], reduced ? [1, 1] : [0.45, 1]);
 
   return (
     <footer
+      ref={footerRef}
       id="contact"
       className="relative z-20 mt-12 scroll-mt-20 overflow-hidden border-t border-white/8 bg-[#04050a]/90 pt-16 sm:pt-20 pb-10"
     >
-      {/* 底部柔光 */}
-      <div className="pointer-events-none absolute -bottom-24 left-1/2 h-72 w-[720px] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(99,102,241,0.22),transparent_70%)] blur-3xl" />
+      {/* 底部柔光（随滚动缓缓浮起） */}
+      <motion.div
+        style={{ y: glowY, willChange: 'transform' }}
+        className="pointer-events-none absolute -bottom-24 left-1/2 h-72 w-[720px] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(99,102,241,0.22),transparent_70%)] blur-3xl"
+      />
 
       <div className="relative mx-auto max-w-7xl px-4 sm:px-8">
         <div className="flex flex-col items-start justify-between gap-7 lg:flex-row lg:items-end">
@@ -107,11 +122,19 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
           </div>
         </div>
 
-        {/* 巨型仪式感水印 */}
+        {/* 巨型仪式感水印（视差上浮微放大） */}
         <div className="mt-8 sm:mt-10 select-none overflow-hidden text-center">
-          <p className="font-display text-[13vw] lg:text-[132px] font-extrabold leading-none tracking-[-0.06em] text-white/[0.045]">
+          <motion.p
+            style={{
+              y: watermarkY,
+              scale: watermarkScale,
+              opacity: watermarkOpacity,
+              willChange: 'transform',
+            }}
+            className="font-display text-[13vw] lg:text-[132px] font-extrabold leading-none tracking-[-0.06em] text-white/[0.048]"
+          >
             {profile.heroWordmark}
-          </p>
+          </motion.p>
         </div>
 
         {/* 版权信息 + 工信部合规 ICP 备案号（直链 beian.miit.gov.cn）+ 隐蔽后台入口 */}

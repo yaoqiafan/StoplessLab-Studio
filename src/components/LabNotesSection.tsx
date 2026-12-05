@@ -5,6 +5,7 @@ import type { LabNoteItem, NoteCategory } from '../data/notes';
 import { useSiteContent } from '../cms/ContentContext';
 import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
+import { ParallaxMediaFrame, SectionWatermark } from './ParallaxPrimitives';
 import type { CursorMode } from './CustomCursor';
 
 interface LabNotesSectionProps {
@@ -38,6 +39,7 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
       id="notes"
       className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-16 sm:pt-32 sm:pb-24"
     >
+      <SectionWatermark number="04" accent="emerald" align="right" />
       <div className="mb-8 sm:mb-10 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300/90">
@@ -98,12 +100,14 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
               <div>
                 {note.coverImage && (
                   <div className="mb-4 aspect-[16/9] w-full overflow-hidden rounded-2xl border border-white/10 bg-black/40">
-                    <img
-                      src={note.coverImage}
-                      alt={locale === 'zh' ? note.title : note.titleEn}
-                      loading="lazy"
-                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    />
+                    <ParallaxMediaFrame offset={14} scale={1.1}>
+                      <img
+                        src={note.coverImage}
+                        alt={locale === 'zh' ? note.title : note.titleEn}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
+                    </ParallaxMediaFrame>
                   </div>
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2">

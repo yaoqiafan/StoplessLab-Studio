@@ -7,6 +7,7 @@ import type { GitHubRepoStats } from '../hooks/useGitHubStats';
 import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
 import { ProjectVisual } from './ProjectVisual';
+import { ParallaxDepth, ParallaxMediaFrame, SectionWatermark } from './ParallaxPrimitives';
 import type { CursorMode } from './CustomCursor';
 
 interface WorksSectionProps {
@@ -105,13 +106,15 @@ const TiltProjectCard: React.FC<TiltProjectCardProps> = ({
         className="group flex h-full flex-col cursor-pointer shadow-[0_18px_45px_rgba(0,0,0,0.4)] hover:shadow-[0_28px_70px_rgba(79,70,229,0.22)]"
       >
         <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-white/8">
-          <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-105">
-            <ProjectVisual
-              preset={project.visualPreset}
-              coverImage={project.coverImage}
-              alt={project.title}
-            />
-          </div>
+          <ParallaxMediaFrame offset={16} scale={1.12}>
+            <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-105">
+              <ProjectVisual
+                preset={project.visualPreset}
+                coverImage={project.coverImage}
+                alt={project.title}
+              />
+            </div>
+          </ParallaxMediaFrame>
 
           {project.videoUrl && (
             <video
@@ -246,6 +249,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
       id="works"
       className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-16 sm:pt-32 sm:pb-24"
     >
+      <SectionWatermark number="02" accent="sky" align="right" />
       {/* 方案 A 灵魂：顶部标题 + 生态微标 + 丝滑弹簧筛选胶囊 */}
       <div className="mb-8 sm:mb-10 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
@@ -291,25 +295,28 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
       {activeCategory === 'All' && flagship ? (
         <div className="space-y-5 sm:space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
-            {/* 左侧 7 列：PF.AutoFramework 超大旗舰主卡 */}
-            <SpotlightCard
-              initial={{ opacity: 0, y: 24 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.15 }}
-              transition={{ duration: 0.55 }}
-              onClick={() => onSelectProject(flagship)}
-              onMouseEnter={() => onCursorModeChange('view')}
-              onMouseLeave={() => onCursorModeChange('default')}
-              className="group lg:col-span-7 flex flex-col justify-between cursor-pointer hover:-translate-y-1 shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
-            >
-              <div className="relative aspect-[16/10] sm:aspect-[16/8.8] w-full overflow-hidden border-b border-white/10">
-                <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-[1.03]">
-                  <ProjectVisual
-                    preset={flagship.visualPreset}
-                    coverImage={flagship.coverImage}
-                    alt={flagship.title}
-                  />
-                </div>
+            {/* 左侧 7 列：PF.AutoFramework 超大旗舰主卡（轻度纵深视差 + 窗口画幅视差） */}
+            <ParallaxDepth offset={16} desktopOnly className="lg:col-span-7 flex">
+              <SpotlightCard
+                initial={{ opacity: 0, y: 24 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.55 }}
+                onClick={() => onSelectProject(flagship)}
+                onMouseEnter={() => onCursorModeChange('view')}
+                onMouseLeave={() => onCursorModeChange('default')}
+                className="group flex w-full flex-col justify-between cursor-pointer hover:-translate-y-1 shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
+              >
+                <div className="relative aspect-[16/10] sm:aspect-[16/8.8] w-full overflow-hidden border-b border-white/10">
+                  <ParallaxMediaFrame offset={22} scale={1.14}>
+                    <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-[1.03]">
+                      <ProjectVisual
+                        preset={flagship.visualPreset}
+                        coverImage={flagship.coverImage}
+                        alt={flagship.title}
+                      />
+                    </div>
+                  </ParallaxMediaFrame>
                 <div className="absolute top-3 left-3 right-3 sm:top-4 sm:left-4 sm:right-4 flex flex-wrap items-center justify-between gap-2">
                   <span className="rounded-full border border-sky-300/40 bg-sky-500/20 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold tracking-wide text-sky-100 backdrop-blur-md">
                     {pick('FLAGSHIP · 旗舰开源框架', 'FLAGSHIP · OPEN SOURCE')}
@@ -377,11 +384,12 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                     {pick('查看架构详情与克隆命令 →', 'Inspect architecture & CLI →')}
                   </span>
                 </div>
-              </div>
-            </SpotlightCard>
+                </div>
+              </SpotlightCard>
+            </ParallaxDepth>
 
-            {/* 右侧 5 列：AI.Cockpit + PF.UI 叠放双星卡 */}
-            <div className="lg:col-span-5 flex flex-col gap-4 sm:gap-5">
+            {/* 右侧 5 列：AI.Cockpit + PF.UI 叠放双星卡（反向错位列视差） */}
+            <ParallaxDepth offset={-20} desktopOnly className="lg:col-span-5 flex flex-col gap-4 sm:gap-5">
               {secondaryRepos.map((repo, idx) => {
                 const stats = resolveRepoMetrics(repo, githubStats);
                 return (
@@ -397,13 +405,15 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                     className="group flex flex-1 flex-col justify-between cursor-pointer hover:-translate-y-1"
                   >
                     <div className="relative h-36 sm:h-40 w-full overflow-hidden border-b border-white/10">
-                      <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-105">
-                        <ProjectVisual
-                          preset={repo.visualPreset}
-                          coverImage={repo.coverImage}
-                          alt={repo.title}
-                        />
-                      </div>
+                      <ParallaxMediaFrame offset={16} scale={1.12}>
+                        <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-105">
+                          <ProjectVisual
+                            preset={repo.visualPreset}
+                            coverImage={repo.coverImage}
+                            alt={repo.title}
+                          />
+                        </div>
+                      </ParallaxMediaFrame>
                       <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
                         <span className="rounded-full border border-white/15 bg-black/65 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 backdrop-blur-md">
                           {repo.category}
@@ -453,7 +463,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                   </SpotlightCard>
                 );
               })}
-            </div>
+            </ParallaxDepth>
           </div>
 
           {otherWorks.length > 0 && (

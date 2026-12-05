@@ -21,6 +21,7 @@ import { useSiteContent } from '../cms/ContentContext';
 import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
 import { ProjectVisual } from './ProjectVisual';
+import { ParallaxMediaFrame, SectionWatermark } from './ParallaxPrimitives';
 import type { CursorMode } from './CustomCursor';
 
 interface BentoSectionProps {
@@ -90,6 +91,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
       id="bento"
       className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-16 sm:pt-32 sm:pb-24"
     >
+      <SectionWatermark number="01" accent="indigo" align="right" />
       {/* 区域标题 */}
       <div className="mb-8 sm:mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -386,13 +388,15 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
               className="group cursor-pointer p-3 flex flex-col justify-between"
             >
               <div className="relative h-32 w-full overflow-hidden rounded-2xl">
-                <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
-                  <ProjectVisual
-                    preset={project.visualPreset}
-                    coverImage={project.coverImage}
-                    alt={project.title}
-                  />
-                </div>
+                <ParallaxMediaFrame offset={15} scale={1.12}>
+                  <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
+                    <ProjectVisual
+                      preset={project.visualPreset}
+                      coverImage={project.coverImage}
+                      alt={project.title}
+                    />
+                  </div>
+                </ParallaxMediaFrame>
               </div>
               <div className="mt-3 flex items-center justify-between gap-2 px-1">
                 <div className="min-w-0">

@@ -6,6 +6,7 @@ import { getCategoryAccent, ToolIcon } from '../tools/ToolIcon';
 import type { ToolCategory } from '../tools/types';
 import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
+import { SectionWatermark } from './ParallaxPrimitives';
 import type { CursorMode } from './CustomCursor';
 
 interface ToolkitSectionProps {
@@ -30,6 +31,7 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
       id="tools"
       className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-16 sm:pt-32 sm:pb-24"
     >
+      <SectionWatermark number="03" accent="sky" align="left" />
       <div className="mb-8 sm:mb-10 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
