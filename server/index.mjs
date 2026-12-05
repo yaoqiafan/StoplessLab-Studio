@@ -56,6 +56,7 @@ fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 const secret = loadOrCreateSecret(DATA_DIR);
 const store = await createStorage(DATA_DIR);
 const loginLimiter = createRateLimiter({ maxAttempts: 8, windowMs: 15 * 60 * 1000 });
+const registerLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
 
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
@@ -146,18 +147,37 @@ function getAuthenticatedUser(req) {
   const token = cookies[SESSION_COOKIE_NAME];
   const payload = verifySessionToken(token, secret);
   if (!payload || typeof payload.sub !== 'number') return null;
-  const admin = store.getAdminById(payload.sub);
-  if (!admin) return null;
-  return { id: admin.id, username: admin.username };
+  const user = store.getUserById(payload.sub);
+  if (!user || user.status !== 'active') return null;
+  return {
+    id: Number(user.id),
+    username: user.username,
+    displayName: user.display_name || user.username,
+    role: user.role === 'admin' ? 'admin' : 'member',
+  };
 }
 
 function requireAuth(req, res) {
   const user = getAuthenticatedUser(req);
   if (!user) {
-    sendJson(res, 401, { error: 'Unauthorized: please sign in first' });
+    sendJson(res, 401, { error: '请先登录账号 / Unauthorized: please sign in first' });
     return null;
   }
   return user;
+}
+
+function requireAdmin(req, res) {
+  const user = requireAuth(req, res);
+  if (!user) return null;
+  if (user.role !== 'admin') {
+    sendJson(res, 403, { error: '仅限主理人访问后台管理 / Forbidden: admin privileges required' });
+    return null;
+  }
+  return user;
+}
+
+function isValidUsername(username) {
+  return /^[a-zA-Z0-9._-]{2,32}$/.test(username);
 }
 
 function serveFileSafe(res, baseDir, relPath, cacheControl) {
@@ -235,19 +255,86 @@ const server = http.createServer(async (req, res) => {
 
     if (method === 'POST' && pathname === '/api/auth/setup') {
       if (store.hasAdmin()) {
-        return sendJson(res, 409, { error: 'Admin account already initialized' });
+        return sendJson(res, 409, { error: '主理人账号已初始化 / Admin account already initialized' });
       }
       const body = await readJsonBody(req);
       const username = String(body.username || '').trim();
+      const displayName = String(body.displayName || username).trim().slice(0, 40);
       const password = String(body.password || '');
-      if (username.length < 2 || username.length > 32) {
-        return sendJson(res, 400, { error: 'Username must be 2–32 characters' });
+      if (!isValidUsername(username)) {
+        return sendJson(res, 400, {
+          error: '用户名需为 2–32 位字母/数字/下划线/点 / Username must be 2–32 valid characters',
+        });
       }
       if (password.length < 8) {
-        return sendJson(res, 400, { error: 'Password must be at least 8 characters' });
+        return sendJson(res, 400, { error: '密码至少需要 8 位 / Password must be at least 8 characters' });
       }
-      const user = store.createAdmin(username, hashPassword(password));
-      const token = signSessionToken({ sub: user.id, username: user.username }, secret);
+      const user = store.createUser({
+        username,
+        displayName,
+        passwordHash: hashPassword(password),
+        role: 'admin',
+      });
+      const token = signSessionToken(
+        { sub: user.id, username: user.username, role: user.role },
+        secret,
+      );
+      return sendJson(
+        res,
+        201,
+        { ok: true, user },
+        { 'Set-Cookie': buildSessionCookie(token, isRequestHttps(req)) },
+      );
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/register') {
+      if (!store.hasAdmin()) {
+        return sendJson(res, 400, {
+          error: '站点尚未初始化主理人账号 / Site admin has not been initialized yet',
+        });
+      }
+      const ip = getClientIp(req);
+      const rate = registerLimiter.check(ip);
+      if (!rate.allowed) {
+        return sendJson(res, 429, {
+          error: `尝试过于频繁，请 ${rate.retryAfterSec} 秒后再试 / Too many attempts`,
+        });
+      }
+      const body = await readJsonBody(req);
+      const username = String(body.username || '').trim();
+      const displayName = String(body.displayName || username).trim().slice(0, 40);
+      const password = String(body.password || '');
+      const inviteCode = String(body.inviteCode || '').trim();
+
+      if (!inviteCode) {
+        registerLimiter.recordFailure(ip);
+        return sendJson(res, 400, { error: '当前仅支持邀请码注册，请填写邀请码 / Invite code is required' });
+      }
+      if (!isValidUsername(username)) {
+        return sendJson(res, 400, {
+          error: '用户名需为 2–32 位字母、数字、下划线或短横线 / Invalid username format',
+        });
+      }
+      if (password.length < 8) {
+        return sendJson(res, 400, { error: '密码至少需要 8 位 / Password must be at least 8 characters' });
+      }
+
+      const result = store.registerWithInvite({
+        username,
+        displayName,
+        passwordHash: hashPassword(password),
+        inviteCode,
+      });
+      if (!result.ok) {
+        registerLimiter.recordFailure(ip);
+        return sendJson(res, result.status || 400, { error: result.error });
+      }
+      registerLimiter.reset(ip);
+      const user = result.user;
+      const token = signSessionToken(
+        { sub: user.id, username: user.username, role: user.role },
+        secret,
+      );
       return sendJson(
         res,
         201,
@@ -261,20 +348,32 @@ const server = http.createServer(async (req, res) => {
       const rate = loginLimiter.check(ip);
       if (!rate.allowed) {
         return sendJson(res, 429, {
-          error: `Too many failed attempts. Try again in ${rate.retryAfterSec}s.`,
+          error: `登录失败次数过多，请 ${rate.retryAfterSec} 秒后再试 / Too many failed attempts`,
         });
       }
       const body = await readJsonBody(req);
       const username = String(body.username || '').trim();
       const password = String(body.password || '');
-      const admin = store.getAdminByUsername(username);
-      if (!admin || !verifyPassword(password, admin.password_hash)) {
+      const account = store.getUserByUsername(username);
+      if (!account || !verifyPassword(password, account.password_hash)) {
         loginLimiter.recordFailure(ip);
-        return sendJson(res, 401, { error: 'Invalid username or password' });
+        return sendJson(res, 401, { error: '用户名或密码错误 / Invalid username or password' });
+      }
+      if (account.status !== 'active') {
+        return sendJson(res, 403, { error: '该账号已被停用，请联系主理人 / Account disabled' });
       }
       loginLimiter.reset(ip);
-      const user = { id: admin.id, username: admin.username };
-      const token = signSessionToken({ sub: user.id, username: user.username }, secret);
+      store.touchUserLogin(account.id);
+      const user = {
+        id: Number(account.id),
+        username: account.username,
+        displayName: account.display_name || account.username,
+        role: account.role === 'admin' ? 'admin' : 'member',
+      };
+      const token = signSessionToken(
+        { sub: user.id, username: user.username, role: user.role },
+        secret,
+      );
       return sendJson(
         res,
         200,
@@ -297,35 +396,50 @@ const server = http.createServer(async (req, res) => {
       if (!user) return;
       const body = await readJsonBody(req);
       const currentPassword = String(body.currentPassword || '');
-      const newUsername = String(body.username || user.username).trim();
+      const newUsername =
+        user.role === 'admin' && body.username ? String(body.username).trim() : user.username;
+      const newDisplayName = String(body.displayName || user.displayName || newUsername)
+        .trim()
+        .slice(0, 40);
       const newPassword = String(body.newPassword || '');
 
-      const admin = store.getAdminById(user.id);
-      if (!admin || !verifyPassword(currentPassword, admin.password_hash)) {
-        return sendJson(res, 400, { error: 'Current password is incorrect' });
+      const account = store.getUserById(user.id);
+      if (!account || !verifyPassword(currentPassword, account.password_hash)) {
+        return sendJson(res, 400, { error: '当前密码不正确 / Current password is incorrect' });
       }
-      if (newUsername.length < 2 || newUsername.length > 32) {
-        return sendJson(res, 400, { error: 'Username must be 2–32 characters' });
+      if (!isValidUsername(newUsername)) {
+        return sendJson(res, 400, { error: '用户名格式不合法 / Invalid username format' });
       }
       if (newPassword.length < 8) {
-        return sendJson(res, 400, { error: 'New password must be at least 8 characters' });
+        return sendJson(res, 400, { error: '新密码至少需要 8 位 / New password must be at least 8 characters' });
       }
-      store.updateAdminCredentials(user.id, newUsername, hashPassword(newPassword));
-      const token = signSessionToken({ sub: user.id, username: newUsername }, secret);
+      const conflict = store.getUserByUsername(newUsername);
+      if (conflict && Number(conflict.id) !== user.id) {
+        return sendJson(res, 409, { error: '用户名已被占用 / Username already taken' });
+      }
+      const updated = store.updateUserCredentials(user.id, {
+        username: newUsername,
+        displayName: newDisplayName,
+        passwordHash: hashPassword(newPassword),
+      });
+      const token = signSessionToken(
+        { sub: updated.id, username: updated.username, role: updated.role },
+        secret,
+      );
       return sendJson(
         res,
         200,
-        { ok: true, user: { id: user.id, username: newUsername } },
+        { ok: true, user: updated },
         { 'Set-Cookie': buildSessionCookie(token, isRequestHttps(req)) },
       );
     }
 
-    // ---- 4. 管理员 CRUD API (/api/admin/*) ----
+    // ---- 4. 管理员 CRUD API (/api/admin/* — 严格校验 admin 角色) ----
     if (pathname.startsWith('/api/admin/')) {
-      const user = requireAuth(req, res);
+      const user = requireAdmin(req, res);
       if (!user) return;
 
-      // 概览：一次性获取全部管理数据（含草稿与图库）
+      // 概览：一次性获取全部管理数据（含草稿、图库、用户与邀请码）
       if (method === 'GET' && pathname === '/api/admin/overview') {
         return sendJson(res, 200, {
           user,
@@ -335,7 +449,91 @@ const server = http.createServer(async (req, res) => {
           notes: store.listNotes(true),
           timeline: store.getTimeline(),
           media: store.listMedia(),
+          users: store.listUsers(),
+          invites: store.listInviteCodes(),
         });
+      }
+
+      // ---- 邀请码管理 ----
+      if (method === 'GET' && pathname === '/api/admin/invites') {
+        return sendJson(res, 200, { invites: store.listInviteCodes() });
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/invites') {
+        const body = await readJsonBody(req);
+        const count = Math.min(20, Math.max(1, Number(body.count || 1)));
+        const maxUses = Math.min(100, Math.max(1, Number(body.maxUses || 1)));
+        const note = String(body.note || '').trim().slice(0, 80);
+        const expiresInDays =
+          body.expiresInDays === null || body.expiresInDays === undefined || body.expiresInDays === ''
+            ? null
+            : Math.max(1, Number(body.expiresInDays));
+        const expiresAt = expiresInDays
+          ? new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000).toISOString()
+          : null;
+        const created = store.createInviteCodes({
+          count,
+          note,
+          maxUses,
+          expiresAt,
+          createdBy: user.id,
+        });
+        return sendJson(res, 201, {
+          ok: true,
+          created,
+          invites: store.listInviteCodes(),
+        });
+      }
+
+      if (method === 'POST' && /^\/api\/admin\/invites\/\d+\/revoke$/.test(pathname)) {
+        const id = Number(pathname.split('/')[4]);
+        const ok = store.revokeInviteCode(id);
+        return sendJson(res, ok ? 200 : 404, { ok, invites: store.listInviteCodes() });
+      }
+
+      if (method === 'DELETE' && /^\/api\/admin\/invites\/\d+$/.test(pathname)) {
+        const id = Number(pathname.split('/')[4]);
+        const ok = store.deleteInviteCode(id);
+        return sendJson(res, ok ? 200 : 404, { ok, invites: store.listInviteCodes() });
+      }
+
+      // ---- 成员账号管理 ----
+      if (method === 'GET' && pathname === '/api/admin/users') {
+        return sendJson(res, 200, { users: store.listUsers() });
+      }
+
+      if (method === 'PUT' && /^\/api\/admin\/users\/\d+$/.test(pathname)) {
+        const id = Number(pathname.split('/')[4]);
+        const target = store.getUserById(id);
+        if (!target) return sendJson(res, 404, { error: 'User not found' });
+        const body = await readJsonBody(req);
+        if (id === user.id && body.status === 'disabled') {
+          return sendJson(res, 400, { error: '不能停用当前主理人账号 / Cannot disable yourself' });
+        }
+        let passwordHash;
+        if (typeof body.newPassword === 'string' && body.newPassword.length > 0) {
+          if (body.newPassword.length < 8) {
+            return sendJson(res, 400, { error: '重置密码至少需要 8 位 / Password must be 8+ chars' });
+          }
+          passwordHash = hashPassword(body.newPassword);
+        }
+        store.updateUserByAdmin(id, {
+          status: body.status,
+          displayName: body.displayName,
+          passwordHash,
+        });
+        return sendJson(res, 200, { ok: true, users: store.listUsers() });
+      }
+
+      if (method === 'DELETE' && /^\/api\/admin\/users\/\d+$/.test(pathname)) {
+        const id = Number(pathname.split('/')[4]);
+        const target = store.getUserById(id);
+        if (!target) return sendJson(res, 404, { error: 'User not found' });
+        if (id === user.id || target.role === 'admin') {
+          return sendJson(res, 400, { error: '不能删除主理人账号 / Cannot delete admin account' });
+        }
+        store.deleteUser(id);
+        return sendJson(res, 200, { ok: true, users: store.listUsers() });
       }
 
       // 全量 JSON 备份导出

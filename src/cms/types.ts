@@ -41,9 +41,38 @@ export interface MediaItem {
   createdAt: string;
 }
 
+export type UserRole = 'admin' | 'member';
+export type UserStatus = 'active' | 'disabled';
+
 export interface AdminUser {
   id: number;
   username: string;
+  displayName: string;
+  role: UserRole;
+}
+
+export interface ManagedUser extends AdminUser {
+  status: UserStatus;
+  invitedBy: number | null;
+  inviteCodeUsed: string | null;
+  createdAt: string | null;
+  lastLoginAt: string | null;
+}
+
+export type InviteEffectiveStatus = 'active' | 'exhausted' | 'expired' | 'revoked';
+
+export interface InviteCodeItem {
+  id: number;
+  code: string;
+  note: string;
+  maxUses: number;
+  usedCount: number;
+  expiresAt: string | null;
+  revoked: boolean;
+  effectiveStatus: InviteEffectiveStatus;
+  createdBy: number;
+  createdByUsername: string;
+  createdAt: string;
 }
 
 export interface AuthStatus {
@@ -64,4 +93,6 @@ export interface AdminOverview extends CmsContentPayload {
   user: AdminUser;
   engine: string;
   media: MediaItem[];
+  users: ManagedUser[];
+  invites: InviteCodeItem[];
 }

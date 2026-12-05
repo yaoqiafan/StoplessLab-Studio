@@ -12,6 +12,7 @@ import {
   Search,
   Share2,
   Sparkles,
+  UserPlus,
   Volume2,
   Wrench,
   X,
@@ -36,6 +37,7 @@ interface CommandPaletteProps {
   onCopyEmail: () => void;
   onOpenShareCard: () => void;
   onOpenAdmin: () => void;
+  onOpenAccount: (mode: 'login' | 'register') => void;
   onOpenTool: (toolId: string) => void;
   onSelectProject: (project: ProjectItem) => void;
   onSelectNote: (note: LabNoteItem) => void;
@@ -63,6 +65,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onCopyEmail,
   onOpenShareCard,
   onOpenAdmin,
+  onOpenAccount,
   onOpenTool,
   onSelectProject,
   onSelectNote,
@@ -185,6 +188,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
       {
+        id: 'ctrl-account',
+        group: pick('交互控制', 'Controls'),
+        label: pick('账号登录 / 邀请码注册', 'Sign In / Invite-Only Register'),
+        hint: '#login',
+        keywords: 'login register signup account invite 登录 注册 邀请码 账号',
+        icon: <UserPlus className="h-4 w-4 text-sky-300" />,
+        run: () => {
+          onClose();
+          onOpenAccount('login');
+        },
+      },
+      {
         id: 'ctrl-admin',
         group: pick('交互控制', 'Controls'),
         label: pick('打开站点管理后台（发帖 / 作品 / 图库）', 'Open Admin CMS (Posts / Works / Media)'),
@@ -297,6 +312,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     notes,
     onClose,
     onCopyEmail,
+    onOpenAccount,
     onOpenAdmin,
     onOpenShareCard,
     onOpenTool,

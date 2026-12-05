@@ -1,6 +1,16 @@
 import type { ProjectItem, TimelineItem } from '../data/site';
 import type { LabNoteItem } from '../data/notes';
-import type { AdminOverview, AdminUser, AuthStatus, CmsContentPayload, MediaItem, SiteProfile } from './types';
+import type {
+  AdminOverview,
+  AdminUser,
+  AuthStatus,
+  CmsContentPayload,
+  InviteCodeItem,
+  ManagedUser,
+  MediaItem,
+  SiteProfile,
+  UserStatus,
+} from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -20,7 +30,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const errMsg =
-      data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
+      data &&
+      typeof data === 'object' &&
+      'error' in data &&
+      typeof (data as { error: unknown }).error === 'string'
         ? (data as { error: string }).error
         : `HTTP ${res.status}`;
     throw new Error(errMsg);
@@ -33,10 +46,21 @@ export const cmsApi = {
 
   getAuthStatus: () => requestJson<AuthStatus>('/api/auth/status'),
 
-  setupAdmin: (username: string, password: string) =>
+  setupAdmin: (username: string, password: string, displayName?: string) =>
     requestJson<{ ok: boolean; user: AdminUser }>('/api/auth/setup', {
       method: 'POST',
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, displayName }),
+    }),
+
+  registerWithInvite: (payload: {
+    username: string;
+    displayName?: string;
+    password: string;
+    inviteCode: string;
+  }) =>
+    requestJson<{ ok: boolean; user: AdminUser }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   login: (username: string, password: string) =>
@@ -51,10 +75,15 @@ export const cmsApi = {
       body: JSON.stringify({}),
     }),
 
-  changePassword: (currentPassword: string, username: string, newPassword: string) =>
+  changePassword: (
+    currentPassword: string,
+    username: string,
+    newPassword: string,
+    displayName?: string,
+  ) =>
     requestJson<{ ok: boolean; user: AdminUser }>('/api/auth/change-password', {
       method: 'POST',
-      body: JSON.stringify({ currentPassword, username, newPassword }),
+      body: JSON.stringify({ currentPassword, username, newPassword, displayName }),
     }),
 
   getOverview: () => requestJson<AdminOverview>('/api/admin/overview'),
@@ -120,4 +149,44 @@ export const cmsApi = {
       `/api/admin/uploads/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
     ),
+
+  // ---- 邀请码与成员管理（主理人专用） ----
+  createInvites: (payload: {
+    count?: number;
+    note?: string;
+    maxUses?: number;
+    expiresInDays?: number | null;
+  }) =>
+    requestJson<{ ok: boolean; created: InviteCodeItem[]; invites: InviteCodeItem[] }>(
+      '/api/admin/invites',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  revokeInvite: (id: number) =>
+    requestJson<{ ok: boolean; invites: InviteCodeItem[] }>(`/api/admin/invites/${id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  deleteInvite: (id: number) =>
+    requestJson<{ ok: boolean; invites: InviteCodeItem[] }>(`/api/admin/invites/${id}`, {
+      method: 'DELETE',
+    }),
+
+  updateUser: (
+    id: number,
+    payload: { status?: UserStatus; newPassword?: string; displayName?: string },
+  ) =>
+    requestJson<{ ok: boolean; users: ManagedUser[] }>(`/api/admin/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteUser: (id: number) =>
+    requestJson<{ ok: boolean; users: ManagedUser[] }>(`/api/admin/users/${id}`, {
+      method: 'DELETE',
+    }),
 };

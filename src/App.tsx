@@ -14,11 +14,13 @@ import { ProjectModal } from './components/ProjectModal';
 import { NoteModal } from './components/NoteModal';
 import { ShareCardModal } from './components/ShareCardModal';
 import { ToolkitWorkbenchModal } from './components/ToolkitWorkbenchModal';
+import { AccountModal, type AccountModalMode } from './components/AccountModal';
 import { CommandPalette } from './components/CommandPalette';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import { BackToTop } from './components/BackToTop';
 import type { HeroModelId } from './data/heroModels';
 import { TOOL_REGISTRY } from './tools/registry';
+import { AuthProvider } from './cms/AuthContext';
 import { ContentProvider, useSiteContent } from './cms/ContentContext';
 import { useAmbientAudio } from './hooks/useAmbientAudio';
 import { useGitHubStats, type GitHubRepoStats } from './hooks/useGitHubStats';
@@ -37,6 +39,19 @@ function isAdminHash(hash: string): boolean {
   return /^#admin(\/.*)?$/i.test(hash);
 }
 
+function parseAccountHash(hash: string): { mode: AccountModalMode; code?: string } | null {
+  if (/^#login(\?.*)?$/i.test(hash)) {
+    return { mode: 'login' };
+  }
+  const regMatch = hash.match(/^#register(?:\?(.*))?$/i);
+  if (regMatch) {
+    const params = new URLSearchParams(regMatch[1] || '');
+    const code = params.get('code')?.trim() || undefined;
+    return { mode: 'register', code };
+  }
+  return null;
+}
+
 function AppShell() {
   const { pick } = useLocale();
   const { profile, projects } = useSiteContent();
@@ -49,6 +64,15 @@ function AppShell() {
   const [adminOpen, setAdminOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isAdminHash(window.location.hash) : false,
   );
+  const [accountState, setAccountState] = useState<{
+    open: boolean;
+    mode: AccountModalMode;
+    code?: string;
+  }>(() => {
+    if (typeof window === 'undefined') return { open: false, mode: 'login' };
+    const parsed = parseAccountHash(window.location.hash);
+    return parsed ? { open: true, mode: parsed.mode, code: parsed.code } : { open: false, mode: 'login' };
+  });
   const [shareOpen, setShareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [heroModel, setHeroModel] = useState<HeroModelId>('mobius');
@@ -102,6 +126,7 @@ function AppShell() {
 
   const handleOpenTool = useCallback((toolId: string) => {
     setAdminOpen(false);
+    setAccountState((s) => ({ ...s, open: false }));
     setActiveToolId(toolId);
     const targetHash = `#tool/${toolId}`;
     if (window.location.hash !== targetHash) {
@@ -126,6 +151,7 @@ function AppShell() {
 
   const handleOpenAdmin = useCallback(() => {
     setActiveToolId(null);
+    setAccountState((s) => ({ ...s, open: false }));
     setAdminOpen(true);
     if (!isAdminHash(window.location.hash)) {
       window.history.replaceState(
@@ -147,17 +173,43 @@ function AppShell() {
     }
   }, []);
 
-  // 监听 #tool/<id> 与 #admin 书签直达
+  const handleOpenAccount = useCallback((mode: AccountModalMode = 'login', code?: string) => {
+    setActiveToolId(null);
+    setAdminOpen(false);
+    setAccountState({ open: true, mode, code });
+  }, []);
+
+  const handleCloseAccount = useCallback(() => {
+    setAccountState((s) => ({ ...s, open: false, code: undefined }));
+    if (parseAccountHash(window.location.hash)) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+    }
+  }, []);
+
+  // 监听 #tool/<id>、#admin、#login、#register?code= 书签与邀请直达
   useEffect(() => {
     const onHashChange = () => {
       if (isAdminHash(window.location.hash)) {
         setActiveToolId(null);
+        setAccountState((s) => ({ ...s, open: false }));
         setAdminOpen(true);
+        return;
+      }
+      const acc = parseAccountHash(window.location.hash);
+      if (acc) {
+        setActiveToolId(null);
+        setAdminOpen(false);
+        setAccountState({ open: true, mode: acc.mode, code: acc.code });
         return;
       }
       const id = parseToolIdFromHash(window.location.hash);
       if (id) {
         setAdminOpen(false);
+        setAccountState((s) => ({ ...s, open: false }));
         setActiveToolId(id);
       }
     };
@@ -230,10 +282,11 @@ function AppShell() {
       {/* 悬浮回到顶部按钮（桌面 & 手机端） */}
       <BackToTop />
 
-      {/* 悬浮毛玻璃导航（含中英切换） */}
+      {/* 悬浮毛玻璃导航（含中英切换与账号入口） */}
       <FloatingNav
         activeSection={activeSection}
         onOpenCommandPalette={() => setCommandOpen(true)}
+        onOpenAccount={() => handleOpenAccount('login')}
       />
 
       <main>
@@ -318,6 +371,16 @@ function AppShell() {
         onNotify={showToast}
       />
 
+      {/* 账号登录 / 邀请码注册弹窗 */}
+      <AccountModal
+        open={accountState.open}
+        initialMode={accountState.mode}
+        prefillInviteCode={accountState.code}
+        onClose={handleCloseAccount}
+        onOpenAdmin={handleOpenAdmin}
+        onNotify={showToast}
+      />
+
       {/* 按需懒加载暗黑旗舰管理后台（访客首屏 0 KB 负担） */}
       {adminOpen && (
         <Suspense fallback={null}>
@@ -338,6 +401,7 @@ function AppShell() {
         onCopyEmail={handleCopyEmail}
         onOpenShareCard={() => setShareOpen(true)}
         onOpenAdmin={handleOpenAdmin}
+        onOpenAccount={(m) => handleOpenAccount(m)}
         onOpenTool={handleOpenTool}
         onSelectProject={setSelectedProject}
         onSelectNote={setSelectedNote}
@@ -363,9 +427,11 @@ function AppShell() {
 export function App() {
   return (
     <LocaleProvider>
-      <ContentProvider>
-        <AppShell />
-      </ContentProvider>
+      <AuthProvider>
+        <ContentProvider>
+          <AppShell />
+        </ContentProvider>
+      </AuthProvider>
     </LocaleProvider>
   );
 }

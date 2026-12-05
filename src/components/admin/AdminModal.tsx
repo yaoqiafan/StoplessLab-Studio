@@ -6,11 +6,14 @@ import {
   FolderKanban,
   Images,
   LogOut,
+  ShieldAlert,
   ShieldCheck,
   UserCog,
+  Users,
   X,
 } from 'lucide-react';
 import { cmsApi } from '../../cms/api';
+import { useAuth } from '../../cms/AuthContext';
 import { useSiteContent } from '../../cms/ContentContext';
 import type { AdminOverview, AdminUser, AuthStatus } from '../../cms/types';
 import { useLocale } from '../../i18n/LocaleContext';
@@ -19,8 +22,9 @@ import { NotesManager } from './NotesManager';
 import { ProjectsManager } from './ProjectsManager';
 import { MediaManager } from './MediaManager';
 import { ProfileTimelineManager } from './ProfileTimelineManager';
+import { UsersInvitesManager } from './UsersInvitesManager';
 
-type AdminTab = 'notes' | 'projects' | 'media' | 'profile';
+type AdminTab = 'notes' | 'projects' | 'media' | 'users' | 'profile';
 
 interface AdminModalProps {
   open: boolean;
@@ -31,22 +35,32 @@ interface AdminModalProps {
 const AdminModal: React.FC<AdminModalProps> = ({ open, onClose, onNotify }) => {
   const { pick } = useLocale();
   const { refreshContent } = useSiteContent();
+  const { setAuthenticatedUser, logout: globalLogout } = useAuth();
 
   const [tab, setTab] = useState<AdminTab>('notes');
   const [loading, setLoading] = useState(true);
   const [backendOffline, setBackendOffline] = useState(false);
+  const [forbiddenMember, setForbiddenMember] = useState<AdminUser | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
 
   const loadState = useCallback(async () => {
     setLoading(true);
     setBackendOffline(false);
+    setForbiddenMember(null);
     try {
       const status = await cmsApi.getAuthStatus();
       setAuthStatus(status);
-      if (status.authenticated) {
-        const data = await cmsApi.getOverview();
-        setOverview(data);
+      setAuthenticatedUser(status.authenticated ? status.user : null);
+
+      if (status.authenticated && status.user) {
+        if (status.user.role !== 'admin') {
+          setForbiddenMember(status.user);
+          setOverview(null);
+        } else {
+          const data = await cmsApi.getOverview();
+          setOverview(data);
+        }
       } else {
         setOverview(null);
       }
@@ -57,7 +71,7 @@ const AdminModal: React.FC<AdminModalProps> = ({ open, onClose, onNotify }) => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setAuthenticatedUser]);
 
   useEffect(() => {
     if (open) {
@@ -80,20 +94,18 @@ const AdminModal: React.FC<AdminModalProps> = ({ open, onClose, onNotify }) => {
   }, [onClose, open]);
 
   const handleAuthenticated = async (user: AdminUser) => {
-    onNotify(`${pick('欢迎回来，', 'Welcome back, ')}${user.username}`);
+    setAuthenticatedUser(user);
+    onNotify(`${pick('欢迎回来，', 'Welcome back, ')}${user.displayName || user.username}`);
     await loadState();
     await refreshContent();
   };
 
   const handleLogout = async () => {
-    try {
-      await cmsApi.logout();
-    } catch {
-      // ignore
-    }
+    await globalLogout();
     setOverview(null);
+    setForbiddenMember(null);
     setAuthStatus((prev) => (prev ? { ...prev, authenticated: false, user: null } : null));
-    onNotify(pick('已安全退出管理后台', 'Signed out cleanly'));
+    onNotify(pick('已安全退出登录', 'Signed out cleanly'));
   };
 
   const syncPublicSite = () => {
@@ -118,6 +130,12 @@ const AdminModal: React.FC<AdminModalProps> = ({ open, onClose, onNotify }) => {
       label: pick('图库上传', 'Media'),
       count: overview?.media.length,
       icon: <Images className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'users',
+      label: pick('用户与邀请码', 'Users & Invites'),
+      count: overview?.users.length,
+      icon: <Users className="h-3.5 w-3.5" />,
     },
     {
       id: 'profile',
@@ -168,16 +186,16 @@ const AdminModal: React.FC<AdminModalProps> = ({ open, onClose, onNotify }) => {
                   <p className="hidden sm:block text-xs text-slate-400">
                     {overview
                       ? pick(
-                          `已登录为 ${overview.user.username} · 所有修改即时同步到全站访客`,
-                          `Signed in as ${overview.user.username} · Changes publish live immediately`,
+                          `已登录为主理人 ${overview.user.username} · 所有修改即时同步到全站访客`,
+                          `Signed in as admin ${overview.user.username} · Changes publish live immediately`,
                         )
-                      : pick('独立轻量 Node.js + SQLite 内容管理服务', 'Lightweight Node.js + SQLite CMS')}
+                      : pick('独立轻量 Node.js + SQLite 内容与账号管理服务', 'Lightweight Node.js + SQLite CMS')}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                {overview && (
+                {(overview || forbiddenMember) && (
                   <button
                     type="button"
                     onClick={() => void handleLogout()}
@@ -238,6 +256,28 @@ const AdminModal: React.FC<AdminModalProps> = ({ open, onClose, onNotify }) => {
                   <div className="h-7 w-7 animate-spin rounded-full border-2 border-white/15 border-t-indigo-300" />
                   <span className="text-xs">{pick('正在连接后台服务...', 'Connecting to CMS...')}</span>
                 </div>
+              ) : forbiddenMember ? (
+                <div className="mx-auto flex max-w-md flex-col items-center justify-center py-14 text-center">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/12 text-amber-300">
+                    <ShieldAlert className="h-6 w-6" />
+                  </div>
+                  <h3 className="mt-4 text-lg font-bold text-white">
+                    {pick('仅限主理人访问站点管理中心', 'Admin Privileges Required')}
+                  </h3>
+                  <p className="mt-2 text-xs sm:text-sm leading-relaxed text-slate-400">
+                    {pick(
+                      `你当前以受邀成员 @${forbiddenMember.username} 身份登录，无权修改站点内容或生成邀请码。如需切换主理人账号，请先退出当前会话。`,
+                      `Signed in as member @${forbiddenMember.username}. Only lab administrators can manage site content and invite codes.`,
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    className="mt-5 rounded-full border border-indigo-400/40 bg-indigo-500/18 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-500/30 cursor-pointer"
+                  >
+                    {pick('退出并切换为主理人登录', 'Sign Out & Switch Account')}
+                  </button>
+                </div>
               ) : !overview ? (
                 <AdminAuthView
                   authStatus={authStatus}
@@ -279,6 +319,19 @@ const AdminModal: React.FC<AdminModalProps> = ({ open, onClose, onNotify }) => {
                   }
                   onNotify={onNotify}
                 />
+              ) : tab === 'users' ? (
+                <UsersInvitesManager
+                  currentUser={overview.user}
+                  users={overview.users}
+                  invites={overview.invites}
+                  onUsersChange={(users) =>
+                    setOverview((prev) => (prev ? { ...prev, users } : prev))
+                  }
+                  onInvitesChange={(invites) =>
+                    setOverview((prev) => (prev ? { ...prev, invites } : prev))
+                  }
+                  onNotify={onNotify}
+                />
               ) : (
                 <ProfileTimelineManager
                   user={overview.user}
@@ -292,9 +345,10 @@ const AdminModal: React.FC<AdminModalProps> = ({ open, onClose, onNotify }) => {
                     setOverview((prev) => (prev ? { ...prev, timeline } : prev));
                     syncPublicSite();
                   }}
-                  onUserChange={(user) =>
-                    setOverview((prev) => (prev ? { ...prev, user } : prev))
-                  }
+                  onUserChange={(user) => {
+                    setAuthenticatedUser(user);
+                    setOverview((prev) => (prev ? { ...prev, user } : prev));
+                  }}
                   onNotify={onNotify}
                 />
               )}

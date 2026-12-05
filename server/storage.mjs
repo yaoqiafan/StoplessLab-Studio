@@ -1,10 +1,69 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hashPassword } from './auth.mjs';
 import { DEFAULT_NOTES, DEFAULT_PROFILE, DEFAULT_PROJECTS, DEFAULT_TIMELINE } from './seed.mjs';
 
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
 function nowIso() {
   return new Date().toISOString();
+}
+
+function randomInviteSegment(len = 4) {
+  const bytes = crypto.randomBytes(len);
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return out;
+}
+
+export function generateInviteCodeString() {
+  return `SLAB-${randomInviteSegment(4)}-${randomInviteSegment(4)}`;
+}
+
+function toPublicUser(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    username: row.username,
+    displayName: row.display_name || row.displayName || row.username,
+    role: row.role === 'admin' ? 'admin' : 'member',
+    status: row.status === 'disabled' ? 'disabled' : 'active',
+    invitedBy: row.invited_by ?? row.invitedBy ?? null,
+    inviteCodeUsed: row.invite_code_used ?? row.inviteCodeUsed ?? null,
+    createdAt: row.created_at || row.createdAt || null,
+    lastLoginAt: row.last_login_at || row.lastLoginAt || null,
+  };
+}
+
+function enrichInvite(row) {
+  const revoked = Boolean(row.revoked);
+  const usedCount = Number(row.used_count ?? row.usedCount ?? 0);
+  const maxUses = Number(row.max_uses ?? row.maxUses ?? 1);
+  const expiresAt = row.expires_at ?? row.expiresAt ?? null;
+  const expired = Boolean(expiresAt && Date.parse(expiresAt) <= Date.now());
+  const exhausted = usedCount >= maxUses;
+
+  let effectiveStatus = 'active';
+  if (revoked) effectiveStatus = 'revoked';
+  else if (expired) effectiveStatus = 'expired';
+  else if (exhausted) effectiveStatus = 'exhausted';
+
+  return {
+    id: Number(row.id),
+    code: row.code,
+    note: row.note || '',
+    maxUses,
+    usedCount,
+    expiresAt,
+    revoked,
+    effectiveStatus,
+    createdBy: Number(row.created_by ?? row.createdBy ?? 0),
+    createdByUsername: row.created_by_username ?? row.createdByUsername ?? 'admin',
+    createdAt: row.created_at || row.createdAt,
+  };
 }
 
 /**
@@ -35,7 +94,12 @@ function seedAdminFromEnv(store) {
   const envPass = process.env.ADMIN_PASSWORD?.trim();
   const envUser = (process.env.ADMIN_USERNAME || 'admin').trim();
   if (!store.hasAdmin() && envPass && envPass.length >= 6) {
-    store.createAdmin(envUser, hashPassword(envPass));
+    store.createUser({
+      username: envUser,
+      displayName: envUser,
+      passwordHash: hashPassword(envPass),
+      role: 'admin',
+    });
     console.log(`[StoplessCMS] Initialized admin account "${envUser}" from environment.`);
   }
 }
@@ -52,6 +116,32 @@ function createSqliteStorage(DatabaseSync, dbPath) {
       password_hash TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'member',
+      status TEXT NOT NULL DEFAULT 'active',
+      invited_by INTEGER,
+      invite_code_used TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      last_login_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS invite_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      note TEXT NOT NULL DEFAULT '',
+      max_uses INTEGER NOT NULL DEFAULT 1,
+      used_count INTEGER NOT NULL DEFAULT 0,
+      expires_at TEXT,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_by INTEGER NOT NULL,
+      created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS kv_store (
@@ -86,6 +176,28 @@ function createSqliteStorage(DatabaseSync, dbPath) {
       created_at TEXT NOT NULL
     );
   `);
+
+  // 平滑迁移旧版 admins 表到新版多角色 users 表（保持已有管理员登录零中断）
+  const userCount = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
+  if (userCount === 0) {
+    const legacyAdmins = db
+      .prepare('SELECT id, username, password_hash, created_at, updated_at FROM admins')
+      .all();
+    const migrateStmt = db.prepare(
+      `INSERT INTO users (id, username, display_name, password_hash, role, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'admin', 'active', ?, ?)`,
+    );
+    for (const adm of legacyAdmins) {
+      migrateStmt.run(
+        adm.id,
+        adm.username,
+        adm.username,
+        adm.password_hash,
+        adm.created_at,
+        adm.updated_at,
+      );
+    }
+  }
 
   // 首次启动自动导入站点默认内容（避免空页面）
   const kvCheck = db.prepare('SELECT key FROM kv_store WHERE key = ?');
@@ -129,42 +241,205 @@ function createSqliteStorage(DatabaseSync, dbPath) {
     dbPath,
 
     hasAdmin() {
-      return db.prepare('SELECT COUNT(*) AS cnt FROM admins').get().cnt > 0;
+      return (
+        db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND status = 'active'").get()
+          .cnt > 0
+      );
     },
 
-    getAdminByUsername(username) {
+    getUserByUsername(username) {
       return (
         db
-          .prepare('SELECT id, username, password_hash, created_at, updated_at FROM admins WHERE username = ?')
+          .prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?)')
           .get(username) || null
       );
     },
 
-    getAdminById(id) {
-      return (
-        db
-          .prepare('SELECT id, username, password_hash, created_at, updated_at FROM admins WHERE id = ?')
-          .get(id) || null
-      );
+    getUserById(id) {
+      return db.prepare('SELECT * FROM users WHERE id = ?').get(id) || null;
     },
 
-    createAdmin(username, passwordHash) {
+    createUser({
+      username,
+      displayName,
+      passwordHash,
+      role = 'member',
+      invitedBy = null,
+      inviteCodeUsed = null,
+    }) {
       const ts = nowIso();
       const info = db
         .prepare(
-          'INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)',
+          `INSERT INTO users (username, display_name, password_hash, role, status, invited_by, invite_code_used, created_at, updated_at, last_login_at)
+           VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
         )
-        .run(username, passwordHash, ts, ts);
-      return { id: Number(info.lastInsertRowid), username };
+        .run(
+          username,
+          displayName || username,
+          passwordHash,
+          role,
+          invitedBy,
+          inviteCodeUsed,
+          ts,
+          ts,
+          ts,
+        );
+      return toPublicUser(this.getUserById(Number(info.lastInsertRowid)));
     },
 
-    updateAdminCredentials(id, username, passwordHash) {
-      db.prepare('UPDATE admins SET username = ?, password_hash = ?, updated_at = ? WHERE id = ?').run(
-        username,
-        passwordHash,
+    touchUserLogin(id) {
+      db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), id);
+    },
+
+    updateUserCredentials(id, { username, displayName, passwordHash }) {
+      const existing = this.getUserById(id);
+      if (!existing) return null;
+      db.prepare(
+        'UPDATE users SET username = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?',
+      ).run(
+        username || existing.username,
+        displayName || existing.display_name,
+        passwordHash || existing.password_hash,
         nowIso(),
         id,
       );
+      return toPublicUser(this.getUserById(id));
+    },
+
+    listUsers() {
+      return db
+        .prepare(
+          "SELECT * FROM users ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, created_at DESC",
+        )
+        .all()
+        .map(toPublicUser);
+    },
+
+    updateUserByAdmin(id, { status, displayName, passwordHash }) {
+      const existing = this.getUserById(id);
+      if (!existing) return null;
+      db.prepare(
+        'UPDATE users SET status = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?',
+      ).run(
+        status === 'disabled' ? 'disabled' : status === 'active' ? 'active' : existing.status,
+        displayName ? String(displayName).trim() : existing.display_name,
+        passwordHash || existing.password_hash,
+        nowIso(),
+        id,
+      );
+      return toPublicUser(this.getUserById(id));
+    },
+
+    deleteUser(id) {
+      const res = db.prepare('DELETE FROM users WHERE id = ?').run(id);
+      return res.changes > 0;
+    },
+
+    createInviteCodes({ count = 1, note = '', maxUses = 1, expiresAt = null, createdBy }) {
+      const ts = nowIso();
+      const stmt = db.prepare(
+        `INSERT INTO invite_codes (code, note, max_uses, used_count, expires_at, revoked, created_by, created_at)
+         VALUES (?, ?, ?, 0, ?, 0, ?, ?)`,
+      );
+      const created = [];
+      for (let i = 0; i < count; i++) {
+        let code = generateInviteCodeString();
+        while (db.prepare('SELECT id FROM invite_codes WHERE code = ?').get(code)) {
+          code = generateInviteCodeString();
+        }
+        const info = stmt.run(code, note, maxUses, expiresAt, createdBy, ts);
+        const row = db
+          .prepare(
+            `SELECT ic.*, u.username AS created_by_username
+             FROM invite_codes ic LEFT JOIN users u ON ic.created_by = u.id
+             WHERE ic.id = ?`,
+          )
+          .get(Number(info.lastInsertRowid));
+        created.push(enrichInvite(row));
+      }
+      return created;
+    },
+
+    listInviteCodes() {
+      return db
+        .prepare(
+          `SELECT ic.*, u.username AS created_by_username
+           FROM invite_codes ic LEFT JOIN users u ON ic.created_by = u.id
+           ORDER BY ic.created_at DESC, ic.id DESC`,
+        )
+        .all()
+        .map(enrichInvite);
+    },
+
+    revokeInviteCode(id) {
+      const res = db.prepare('UPDATE invite_codes SET revoked = 1 WHERE id = ?').run(id);
+      return res.changes > 0;
+    },
+
+    deleteInviteCode(id) {
+      const res = db.prepare('DELETE FROM invite_codes WHERE id = ?').run(id);
+      return res.changes > 0;
+    },
+
+    registerWithInvite({ username, displayName, passwordHash, inviteCode }) {
+      const normalizedCode = String(inviteCode || '').trim().toUpperCase();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const invite = db
+          .prepare('SELECT * FROM invite_codes WHERE UPPER(code) = ?')
+          .get(normalizedCode);
+        if (!invite) {
+          db.exec('ROLLBACK');
+          return { ok: false, status: 400, error: '邀请码无效或不存在 / Invalid invite code' };
+        }
+        if (invite.revoked) {
+          db.exec('ROLLBACK');
+          return { ok: false, status: 400, error: '该邀请码已作废 / Invite code has been revoked' };
+        }
+        if (invite.expires_at && Date.parse(invite.expires_at) <= Date.now()) {
+          db.exec('ROLLBACK');
+          return { ok: false, status: 400, error: '该邀请码已过期 / Invite code has expired' };
+        }
+        if (Number(invite.used_count) >= Number(invite.max_uses)) {
+          db.exec('ROLLBACK');
+          return { ok: false, status: 400, error: '该邀请码已被使用完毕 / Invite code limit reached' };
+        }
+
+        const existing = db
+          .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)')
+          .get(username);
+        if (existing) {
+          db.exec('ROLLBACK');
+          return { ok: false, status: 409, error: '用户名已被占用 / Username already taken' };
+        }
+
+        const ts = nowIso();
+        db.prepare('UPDATE invite_codes SET used_count = used_count + 1 WHERE id = ?').run(invite.id);
+        const info = db
+          .prepare(
+            `INSERT INTO users (username, display_name, password_hash, role, status, invited_by, invite_code_used, created_at, updated_at, last_login_at)
+             VALUES (?, ?, ?, 'member', 'active', ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            username,
+            displayName || username,
+            passwordHash,
+            invite.created_by,
+            invite.code,
+            ts,
+            ts,
+            ts,
+          );
+        db.exec('COMMIT');
+        return { ok: true, user: toPublicUser(this.getUserById(Number(info.lastInsertRowid))) };
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
     },
 
     getProfile() {
@@ -298,7 +573,8 @@ function createSqliteStorage(DatabaseSync, dbPath) {
 
 function createJsonFallbackStorage(filePath) {
   let state = {
-    admins: [],
+    users: [],
+    inviteCodes: [],
     profile: { ...DEFAULT_PROFILE },
     timeline: [...DEFAULT_TIMELINE],
     projects: [...DEFAULT_PROJECTS],
@@ -308,7 +584,24 @@ function createJsonFallbackStorage(filePath) {
 
   if (fs.existsSync(filePath)) {
     try {
-      state = { ...state, ...JSON.parse(fs.readFileSync(filePath, 'utf8')) };
+      const loaded = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      state = { ...state, ...loaded };
+      // 迁移旧版 admins 数组
+      if (state.users.length === 0 && Array.isArray(loaded.admins) && loaded.admins.length > 0) {
+        state.users = loaded.admins.map((a) => ({
+          id: a.id,
+          username: a.username,
+          display_name: a.username,
+          password_hash: a.password_hash,
+          role: 'admin',
+          status: 'active',
+          invited_by: null,
+          invite_code_used: null,
+          created_at: a.created_at,
+          updated_at: a.updated_at,
+          last_login_at: a.updated_at,
+        }));
+      }
     } catch {
       // keep defaults if corrupted
     }
@@ -324,29 +617,137 @@ function createJsonFallbackStorage(filePath) {
   const store = {
     engine: 'json-fallback',
     dbPath: filePath,
-    hasAdmin: () => state.admins.length > 0,
-    getAdminByUsername: (u) => state.admins.find((a) => a.username === u) || null,
-    getAdminById: (id) => state.admins.find((a) => a.id === id) || null,
-    createAdmin(username, passwordHash) {
+    hasAdmin: () => state.users.some((u) => u.role === 'admin' && u.status === 'active'),
+    getUserByUsername: (u) =>
+      state.users.find((x) => x.username.toLowerCase() === String(u).toLowerCase()) || null,
+    getUserById: (id) => state.users.find((x) => x.id === Number(id)) || null,
+    createUser({
+      username,
+      displayName,
+      passwordHash,
+      role = 'member',
+      invitedBy = null,
+      inviteCodeUsed = null,
+    }) {
+      const ts = nowIso();
+      const id = state.users.reduce((m, u) => Math.max(m, u.id), 0) + 1;
       const rec = {
-        id: state.admins.length + 1,
+        id,
         username,
+        display_name: displayName || username,
         password_hash: passwordHash,
-        created_at: nowIso(),
-        updated_at: nowIso(),
+        role,
+        status: 'active',
+        invited_by: invitedBy,
+        invite_code_used: inviteCodeUsed,
+        created_at: ts,
+        updated_at: ts,
+        last_login_at: ts,
       };
-      state.admins.push(rec);
+      state.users.push(rec);
       persist();
-      return { id: rec.id, username };
+      return toPublicUser(rec);
     },
-    updateAdminCredentials(id, username, passwordHash) {
-      const rec = state.admins.find((a) => a.id === id);
+    touchUserLogin(id) {
+      const rec = state.users.find((x) => x.id === Number(id));
       if (rec) {
-        rec.username = username;
-        rec.password_hash = passwordHash;
-        rec.updated_at = nowIso();
+        rec.last_login_at = nowIso();
         persist();
       }
+    },
+    updateUserCredentials(id, { username, displayName, passwordHash }) {
+      const rec = state.users.find((x) => x.id === Number(id));
+      if (!rec) return null;
+      if (username) rec.username = username;
+      if (displayName) rec.display_name = displayName;
+      if (passwordHash) rec.password_hash = passwordHash;
+      rec.updated_at = nowIso();
+      persist();
+      return toPublicUser(rec);
+    },
+    listUsers: () => [...state.users].map(toPublicUser),
+    updateUserByAdmin(id, { status, displayName, passwordHash }) {
+      const rec = state.users.find((x) => x.id === Number(id));
+      if (!rec) return null;
+      if (status === 'active' || status === 'disabled') rec.status = status;
+      if (displayName) rec.display_name = String(displayName).trim();
+      if (passwordHash) rec.password_hash = passwordHash;
+      rec.updated_at = nowIso();
+      persist();
+      return toPublicUser(rec);
+    },
+    deleteUser(id) {
+      const prev = state.users.length;
+      state.users = state.users.filter((x) => x.id !== Number(id));
+      persist();
+      return state.users.length < prev;
+    },
+    createInviteCodes({ count = 1, note = '', maxUses = 1, expiresAt = null, createdBy }) {
+      const ts = nowIso();
+      const created = [];
+      const creator = state.users.find((u) => u.id === Number(createdBy));
+      for (let i = 0; i < count; i++) {
+        let code = generateInviteCodeString();
+        while (state.inviteCodes.some((c) => c.code === code)) {
+          code = generateInviteCodeString();
+        }
+        const id = state.inviteCodes.reduce((m, c) => Math.max(m, c.id), 0) + 1;
+        const rec = {
+          id,
+          code,
+          note,
+          max_uses: maxUses,
+          used_count: 0,
+          expires_at: expiresAt,
+          revoked: 0,
+          created_by: createdBy,
+          created_by_username: creator?.username || 'admin',
+          created_at: ts,
+        };
+        state.inviteCodes.unshift(rec);
+        created.push(enrichInvite(rec));
+      }
+      persist();
+      return created;
+    },
+    listInviteCodes: () => state.inviteCodes.map(enrichInvite),
+    revokeInviteCode(id) {
+      const rec = state.inviteCodes.find((c) => c.id === Number(id));
+      if (!rec) return false;
+      rec.revoked = 1;
+      persist();
+      return true;
+    },
+    deleteInviteCode(id) {
+      const prev = state.inviteCodes.length;
+      state.inviteCodes = state.inviteCodes.filter((c) => c.id !== Number(id));
+      persist();
+      return state.inviteCodes.length < prev;
+    },
+    registerWithInvite({ username, displayName, passwordHash, inviteCode }) {
+      const normalized = String(inviteCode || '').trim().toUpperCase();
+      const invite = state.inviteCodes.find((c) => c.code.toUpperCase() === normalized);
+      if (!invite) return { ok: false, status: 400, error: '邀请码无效或不存在 / Invalid invite code' };
+      if (invite.revoked) return { ok: false, status: 400, error: '该邀请码已作废 / Invite code revoked' };
+      if (invite.expires_at && Date.parse(invite.expires_at) <= Date.now()) {
+        return { ok: false, status: 400, error: '该邀请码已过期 / Invite code expired' };
+      }
+      if (invite.used_count >= invite.max_uses) {
+        return { ok: false, status: 400, error: '该邀请码已被使用完毕 / Invite code limit reached' };
+      }
+      if (state.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+        return { ok: false, status: 409, error: '用户名已被占用 / Username already taken' };
+      }
+      invite.used_count += 1;
+      const user = this.createUser({
+        username,
+        displayName,
+        passwordHash,
+        role: 'member',
+        invitedBy: invite.created_by,
+        inviteCodeUsed: invite.code,
+      });
+      return { ok: true, user };
     },
     getProfile: () => ({ ...DEFAULT_PROFILE, ...state.profile }),
     saveProfile(profile) {

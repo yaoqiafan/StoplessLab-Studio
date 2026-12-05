@@ -1,7 +1,8 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Command, Globe } from 'lucide-react';
+import { Command, Globe, User } from 'lucide-react';
 import { siteConfig } from '../data/site';
+import { useAuth } from '../cms/AuthContext';
 import { useLocale } from '../i18n/LocaleContext';
 
 export type NavSectionId = 'hero' | 'bento' | 'works' | 'tools' | 'notes' | 'timeline' | 'contact';
@@ -9,13 +10,16 @@ export type NavSectionId = 'hero' | 'bento' | 'works' | 'tools' | 'notes' | 'tim
 interface FloatingNavProps {
   activeSection: NavSectionId;
   onOpenCommandPalette: () => void;
+  onOpenAccount: () => void;
 }
 
 export const FloatingNav: React.FC<FloatingNavProps> = ({
   activeSection,
   onOpenCommandPalette,
+  onOpenAccount,
 }) => {
   const { locale, toggleLocale, pick } = useLocale();
+  const { authenticated, user } = useAuth();
 
   const navItems: Array<{
     id: NavSectionId;
@@ -90,10 +94,45 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
           onClick={toggleLocale}
           aria-label={pick('切换为英文', 'Switch to Chinese')}
           title={pick('切换为英文 (EN)', 'Switch to Chinese (中文)')}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 hover:border-indigo-300/50 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 hover:border-indigo-300/50 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
         >
-          <Globe className="h-3 w-3 text-sky-300 hidden xs:inline sm:inline" />
+          <Globe className="h-3 w-3 text-sky-300 hidden sm:inline" />
           <span>{locale === 'zh' ? 'EN' : '中文'}</span>
+        </button>
+
+        {/* 账号登录 / 邀请注册入口（手机端极简圆按钮，桌面端带状态胶囊） */}
+        <button
+          type="button"
+          onClick={onOpenAccount}
+          aria-label={
+            authenticated && user
+              ? `${user.displayName}`
+              : pick('登录或邀请码注册', 'Sign in or invite register')
+          }
+          title={
+            authenticated && user
+              ? `${user.displayName} (@${user.username})`
+              : pick('账号登录 / 邀请码注册', 'Sign In / Invite Register')
+          }
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+            authenticated && user
+              ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
+              : 'border-white/10 bg-white/[0.06] text-slate-200 hover:border-sky-300/45 hover:bg-white/12 hover:text-white'
+          }`}
+        >
+          {authenticated && user ? (
+            <>
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400/25 text-[10px] font-bold text-emerald-100 uppercase">
+                {(user.displayName || user.username).slice(0, 1)}
+              </span>
+              <span className="hidden md:inline max-w-[72px] truncate">{user.displayName}</span>
+            </>
+          ) : (
+            <>
+              <User className="h-3.5 w-3.5 text-sky-300" />
+              <span className="hidden sm:inline">{pick('登录', 'Sign In')}</span>
+            </>
+          )}
         </button>
 
         {/* Cmd+K shortcut（桌面端） */}
