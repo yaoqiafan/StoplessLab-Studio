@@ -148,9 +148,9 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* 汇总模式切换条 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/30 p-2">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* 汇总模式切换条（手机端单行横滑 + 底部紧凑操作按钮） */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between rounded-2xl border border-white/10 bg-black/30 p-2">
+        <div className="flex flex-nowrap overflow-x-auto items-center gap-1 sm:flex-wrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {(
             [
               ['period', CalendarRange, pick('日报 / 周报汇总', 'Period Rollup')],
@@ -163,7 +163,7 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
               key={id}
               type="button"
               onClick={() => setSubTab(id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
                 subTab === id
                   ? 'bg-gradient-to-r from-sky-200 via-white to-indigo-200 text-[#05060B] font-semibold'
                   : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
@@ -180,7 +180,7 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
             <button
               type="button"
               onClick={copyMarkdown}
-              className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/12 cursor-pointer"
+              className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/12 cursor-pointer"
             >
               <Copy className="h-3.5 w-3.5" />
               <span>{pick('复制汇总', 'Copy MD')}</span>
@@ -188,7 +188,7 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
             <button
               type="button"
               onClick={downloadMarkdown}
-              className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-white/5 px-3 py-1.5 text-xs text-sky-200 hover:bg-white/12 cursor-pointer"
+              className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/5 px-3 py-1.5 text-xs text-sky-200 hover:bg-white/12 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{pick('下载 .md', 'Export')}</span>
@@ -197,7 +197,7 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
               <button
                 type="button"
                 onClick={() => void onSaveSummaryToDisk(summaryFileName, activeMarkdown)}
-                className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                className="inline-flex w-full sm:w-auto items-center justify-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
               >
                 <HardDriveDownload className="h-3.5 w-3.5" />
                 <span>{pick('存入本地 _summaries', 'Save to Disk')}</span>
@@ -327,40 +327,42 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
         /* 2 / 3 / 4. 周期汇总 / 单项目全景 / 标签专题 筛选栏 + 实时渲染报告 */
         <div className="space-y-4">
           {subTab === 'period' && (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    [0, pick('今日日报', 'Today')],
-                    [6, pick('近 7 天周报', '7 Days')],
-                    [29, pick('近 30 天月报', '30 Days')],
-                  ] as const
-                ).map(([days, label]) => (
-                  <button
-                    key={days}
-                    type="button"
-                    onClick={() => {
-                      setStartDate(daysAgoStr(days));
-                      setEndDate(daysAgoStr(0));
-                    }}
-                    className="rounded-lg border border-white/12 bg-white/5 px-2.5 py-1 text-xs text-sky-200 hover:bg-white/12 cursor-pointer"
-                  >
-                    {label}
-                  </button>
-                ))}
-                <div className="flex items-center gap-1.5 ml-auto text-xs text-slate-400">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-3 sm:p-3.5 space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center sm:gap-2">
+                  {(
+                    [
+                      [0, pick('今日日报', 'Today')],
+                      [6, pick('近 7 天周报', '7 Days')],
+                      [29, pick('近 30 天月报', '30 Days')],
+                    ] as const
+                  ).map(([days, label]) => (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => {
+                        setStartDate(daysAgoStr(days));
+                        setEndDate(daysAgoStr(0));
+                      }}
+                      className="rounded-lg border border-white/12 bg-white/5 px-2 sm:px-2.5 py-1.5 sm:py-1 text-xs text-sky-200 hover:bg-white/12 cursor-pointer text-center"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:ml-auto sm:flex text-xs text-slate-400">
                   <input
                     type="date"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="font-mono-tabular rounded-lg border border-white/12 bg-black/45 px-2 py-1 text-xs text-white outline-none"
+                    className="font-mono-tabular w-full rounded-lg border border-white/12 bg-black/45 px-2 py-1.5 sm:py-1 text-xs text-white outline-none"
                   />
                   <span>→</span>
                   <input
                     type="date"
                     value={endDate}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="font-mono-tabular rounded-lg border border-white/12 bg-black/45 px-2 py-1 text-xs text-white outline-none"
+                    className="font-mono-tabular w-full rounded-lg border border-white/12 bg-black/45 px-2 py-1.5 sm:py-1 text-xs text-white outline-none"
                   />
                 </div>
               </div>

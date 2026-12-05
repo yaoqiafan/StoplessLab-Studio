@@ -143,29 +143,29 @@ const TimestampUuidTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   return (
     <div className="space-y-5">
       {/* 实时 Unix 时钟 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/20 bg-indigo-500/[0.08] px-4 py-3.5">
-        <div className="flex flex-wrap items-center gap-4">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-indigo-400/20 bg-indigo-500/[0.08] px-3.5 sm:px-4 py-3 sm:py-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 min-w-0">
           <div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[10px] sm:text-[11px] text-slate-400">
               {pick('当前 Unix 秒级时间戳', 'Live Unix (seconds)')}
             </div>
             <button
               type="button"
               onClick={() => copyText(String(Math.floor(nowMs / 1000)), 'Unix (s)')}
-              className="font-mono-tabular mt-0.5 text-lg font-bold text-white hover:text-sky-200 cursor-pointer"
+              className="font-mono-tabular mt-0.5 text-base sm:text-lg font-bold text-white hover:text-sky-200 cursor-pointer"
             >
               {Math.floor(nowMs / 1000)}
             </button>
           </div>
           <div className="h-8 w-px bg-white/10 hidden sm:block" />
           <div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[10px] sm:text-[11px] text-slate-400">
               {pick('毫秒级 (ms)', 'Milliseconds (ms)')}
             </div>
             <button
               type="button"
               onClick={() => copyText(String(nowMs), 'Unix (ms)')}
-              className="font-mono-tabular mt-0.5 text-sm font-semibold text-indigo-200 hover:text-white cursor-pointer"
+              className="font-mono-tabular mt-0.5 text-xs sm:text-sm font-semibold text-indigo-200 hover:text-white cursor-pointer"
             >
               {nowMs}
             </button>
@@ -175,7 +175,7 @@ const TimestampUuidTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         <button
           type="button"
           onClick={() => setTicking((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 py-1.5 text-xs text-white hover:bg-white/14 cursor-pointer"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 py-1.5 text-xs text-white hover:bg-white/14 cursor-pointer"
         >
           {ticking ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           <span>{ticking ? pick('暂停', 'Pause') : pick('继续', 'Resume')}</span>

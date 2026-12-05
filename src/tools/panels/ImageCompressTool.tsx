@@ -190,11 +190,11 @@ const ImageCompressTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
       {/* 压缩结果与下载 */}
       {sourceFile && outUrl && (
-        <div className="flex flex-col sm:flex-row items-center gap-4 rounded-2xl border border-white/12 bg-black/45 p-4">
+        <div className="flex flex-col sm:flex-row items-center gap-3.5 sm:gap-4 rounded-2xl border border-white/12 bg-black/45 p-4">
           <img
             src={outUrl}
             alt="compressed preview"
-            className="h-24 w-36 rounded-xl border border-white/10 object-cover bg-[#05060B]"
+            className="h-28 w-full max-w-[220px] sm:h-24 sm:w-36 rounded-xl border border-white/10 object-cover bg-[#05060B]"
           />
           <div className="flex-1 text-center sm:text-left space-y-1">
             <div className="text-sm font-bold text-white">
@@ -216,7 +216,7 @@ const ImageCompressTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             href={outUrl}
             download={`${sourceFile.name.replace(/\.[^.]+$/, '')}-compressed.${ext}`}
             onClick={() => onNotify(pick('已保存压缩后的图片', 'Downloaded compressed image'))}
-            className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-5 py-2.5 text-xs font-semibold text-[#05060B]"
+            className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-5 py-2.5 text-xs font-semibold text-[#05060B]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{pick('下载成品', 'Download')}</span>

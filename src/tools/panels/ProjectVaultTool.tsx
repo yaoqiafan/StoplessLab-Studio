@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BarChart3,
   Bold,
   BookOpen,
@@ -67,8 +68,11 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   // 当前选中的项目与笔记
   const [activeProjId, setActiveProjId] = useState<string>('all');
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [mobilePane, setMobilePane] = useState<'list' | 'editor'>('list');
   const [searchQuery, setSearchQuery] = useState('');
-  const [editorView, setEditorView] = useState<'write' | 'split' | 'preview'>('split');
+  const [editorView, setEditorView] = useState<'write' | 'split' | 'preview'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'write' : 'split',
+  );
 
   // 新建项目内联表单
   const [showNewProj, setShowNewProj] = useState(false);
@@ -278,6 +282,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     };
     persistState(next, true);
     setActiveNoteId(id);
+    setMobilePane('editor');
     setMainTab('notes');
   };
 
@@ -309,6 +314,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     };
     persistState(next, true);
     setActiveNoteId(remaining[0]?.id ?? null);
+    setMobilePane('list');
     onNotify(pick('已删除该笔记', 'Note deleted'));
   };
 
@@ -412,39 +418,40 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   }
 
   return (
-    <div className="space-y-4">
-      {/* 顶部模式切换 + 本地硬盘目录直连状态栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-white/10 bg-white/[0.025] p-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+    <div className="space-y-3.5 sm:space-y-4">
+      {/* 顶部模式切换（手机端单行 3 等分分段条） + 本地存储状态栏 */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between rounded-2xl border border-white/10 bg-white/[0.025] p-2 sm:p-2.5">
+        <div className="grid grid-cols-3 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
           {(
             [
-              ['notes', BookOpen, pick(`项目笔记 (${state.notes.length})`, `Notes (${state.notes.length})`)],
-              ['summary', BarChart3, pick(`汇总中心 · ${openTaskCount} 待办`, `Rollup · ${openTaskCount}`)],
-              ['sync', Cloud, pick('COS 加密同步', 'COS E2EE Sync')],
+              ['notes', BookOpen, pick(`笔记 (${state.notes.length})`, `Notes (${state.notes.length})`), pick(`项目笔记 (${state.notes.length})`, `Notes (${state.notes.length})`)],
+              ['summary', BarChart3, pick(`汇总 · ${openTaskCount}`, `Rollup · ${openTaskCount}`), pick(`汇总中心 · ${openTaskCount} 待办`, `Rollup · ${openTaskCount}`)],
+              ['sync', Cloud, pick('COS 同步', 'COS Sync'), pick('COS 加密同步', 'COS E2EE Sync')],
             ] as const
-          ).map(([id, Icon, label]) => (
+          ).map(([id, Icon, shortLabel, fullLabel]) => (
             <button
               key={id}
               type="button"
               onClick={() => setMainTab(id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                 mainTab === id
                   ? 'bg-gradient-to-r from-indigo-200 via-white to-sky-200 text-[#05060B] font-semibold'
                   : 'border border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="sm:hidden">{shortLabel}</span>
+              <span className="hidden sm:inline">{fullLabel}</span>
             </button>
           ))}
         </div>
 
         {/* 本地存储引擎状态（硬盘直连 / 恢复授权 / 导出备份） */}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div className="flex items-center justify-between sm:justify-end gap-1.5 text-xs">
           {diskHandle ? (
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] text-emerald-200">
+            <div className="inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] text-emerald-200">
               <HardDrive className="h-3.5 w-3.5 shrink-0" />
-              <span className="max-w-[140px] truncate">
+              <span className="max-w-[160px] truncate">
                 {pick('硬盘直连：', 'Disk: ')}
                 {diskHandle.name}
               </span>
@@ -461,23 +468,25 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             <button
               type="button"
               onClick={() => void handleReconnectDisk()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+              className="inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
             >
-              <FolderOpen className="h-3.5 w-3.5" />
-              <span>{pick(`恢复目录「${savedDiskName}」`, `Reconnect "${savedDiskName}"`)}</span>
+              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {pick(`恢复目录「${savedDiskName}」`, `Reconnect "${savedDiskName}"`)}
+              </span>
             </button>
           ) : diskSupported ? (
             <button
               type="button"
               onClick={() => void handleBindDiskFolder()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-3 py-1.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/22 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-2.5 sm:px-3 py-1.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/22 cursor-pointer"
             >
-              <FolderOpen className="h-3.5 w-3.5" />
+              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
               <span>{pick('绑定本地硬盘文件夹', 'Bind Local Folder')}</span>
             </button>
           ) : (
             <span className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-slate-400">
-              {pick('浏览器本地私有库 (0 上云)', 'Local IndexedDB (Offline)')}
+              {pick('本机私有存储 (0 上云)', 'Local Private Vault')}
             </span>
           )}
 
@@ -485,10 +494,10 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             type="button"
             onClick={handleExportLocalJson}
             title={pick('导出本地 JSON 备份', 'Export local JSON backup')}
-            className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-white/12 hover:text-white cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-white/12 hover:text-white cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{pick('备份', 'Backup')}</span>
+            <span>{pick('备份', 'Backup')}</span>
           </button>
         </div>
       </div>
@@ -502,6 +511,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           onSaveSummaryToDisk={handleSaveSummaryToDisk}
           onJumpToNote={(noteId) => {
             setActiveNoteId(noteId);
+            setMobilePane('editor');
             setMainTab('notes');
           }}
           onNotify={onNotify}
@@ -513,11 +523,15 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           onNotify={onNotify}
         />
       ) : (
-        /* 项目笔记主工作区 */
+        /* 项目笔记主工作区（桌面左右分栏，手机主从切换免长滚动） */
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* 左侧：项目分类树 + 笔记列表 */}
-          <div className="lg:col-span-4 space-y-3">
-            {/* 项目分类卡片 */}
+          {/* 左侧：项目分类树 + 笔记列表（手机处于编辑态时隐藏） */}
+          <div
+            className={`lg:col-span-4 space-y-3 ${
+              mobilePane === 'editor' ? 'hidden lg:block' : 'block'
+            }`}
+          >
+            {/* 项目分类卡片（手机端横向单行滑动不占屏） */}
             <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -542,7 +556,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                     value={newProjName}
                     onChange={(e) => setNewProjName(e.target.value)}
                     placeholder={pick('项目名称（如 PF.AutoFramework）', 'Project name...')}
-                    className="w-full rounded-lg border border-white/12 bg-black/50 px-2.5 py-1.5 text-xs text-white outline-none"
+                    className="w-full rounded-lg border border-white/12 bg-black/50 px-2.5 py-2 text-xs text-white outline-none"
                   />
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
@@ -568,11 +582,11 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 </form>
               )}
 
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-nowrap overflow-x-auto gap-1.5 pb-0.5 sm:flex-wrap sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <button
                   type="button"
                   onClick={() => setActiveProjId('all')}
-                  className={`rounded-lg px-2.5 py-1 text-xs cursor-pointer transition-colors ${
+                  className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs cursor-pointer transition-colors ${
                     activeProjId === 'all'
                       ? 'bg-indigo-300 text-[#05060B] font-semibold'
                       : 'border border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
@@ -586,7 +600,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                   return (
                     <div
                       key={p.id}
-                      className={`group inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                      className={`group inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
                         active
                           ? 'border-sky-300/60 bg-sky-500/18 text-white font-semibold'
                           : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/20'
@@ -623,7 +637,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             {/* 笔记搜索与清单 */}
             <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2.5">
               <div className="flex items-center gap-2">
-                <div className="flex flex-1 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
+                <div className="flex flex-1 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 sm:py-1.5">
                   <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                   <input
                     value={searchQuery}
@@ -635,14 +649,14 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 <button
                   type="button"
                   onClick={handleCreateNote}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-3 py-1.5 text-xs font-semibold text-[#05060B] cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-3 py-2 sm:py-1.5 text-xs font-semibold text-[#05060B] cursor-pointer"
                 >
                   <FilePlus2 className="h-3.5 w-3.5" />
                   <span>{pick('写笔记', 'New')}</span>
                 </button>
               </div>
 
-              <div className="space-y-1.5 max-h-[44vh] overflow-y-auto pr-0.5">
+              <div className="space-y-1.5 lg:max-h-[44vh] lg:overflow-y-auto pr-0.5">
                 {filteredNotes.length === 0 ? (
                   <div className="py-8 text-center text-xs text-slate-500">
                     {pick('暂无匹配笔记，点击右上角「写笔记」开始记录', 'No matching notes')}
@@ -655,8 +669,11 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                       <button
                         key={n.id}
                         type="button"
-                        onClick={() => setActiveNoteId(n.id)}
-                        className={`w-full rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                        onClick={() => {
+                          setActiveNoteId(n.id);
+                          setMobilePane('editor');
+                        }}
+                        className={`w-full rounded-xl border p-3 sm:p-2.5 text-left transition-colors cursor-pointer ${
                           active
                             ? 'border-sky-300/45 bg-sky-500/12 text-white'
                             : 'border-white/8 bg-white/[0.02] text-slate-300 hover:bg-white/[0.05]'
@@ -696,8 +713,26 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             </div>
           </div>
 
-          {/* 右侧：Markdown 笔记编辑器与实时预览 */}
-          <div className="lg:col-span-8">
+          {/* 右侧：Markdown 笔记编辑器与实时预览（手机处于列表态时隐藏） */}
+          <div
+            className={`lg:col-span-8 ${
+              mobilePane === 'list' ? 'hidden lg:block' : 'block'
+            }`}
+          >
+            {/* 手机端返回笔记列表条 */}
+            <div className="mb-2.5 flex items-center justify-between lg:hidden">
+              <button
+                type="button"
+                onClick={() => setMobilePane('list')}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-white/12 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{pick('返回笔记列表', 'Back to Notes')}</span>
+              </button>
+              <span className="text-[11px] text-slate-500">
+                {pick('实时自动本地保存', 'Auto-saved locally')}
+              </span>
+            </div>
             {!activeNote ? (
               <div className="flex h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-white/12 text-xs text-slate-500 gap-3">
                 <span>{pick('选择左侧笔记，或点击新建一篇项目笔记', 'Select or create a note')}</span>
@@ -818,23 +853,23 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                     <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/40 p-0.5 text-[11px]">
                       {(
                         [
-                          ['write', PenLine, pick('编辑', 'Write')],
-                          ['split', Columns2, pick('分屏', 'Split')],
-                          ['preview', Eye, pick('预览', 'Preview')],
+                          ['write', PenLine, pick('编辑', 'Write'), false],
+                          ['split', Columns2, pick('分屏', 'Split'), true],
+                          ['preview', Eye, pick('预览', 'Preview'), false],
                         ] as const
-                      ).map(([mode, Icon, label]) => (
+                      ).map(([mode, Icon, label, hideOnMobile]) => (
                         <button
                           key={mode}
                           type="button"
                           onClick={() => setEditorView(mode)}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 cursor-pointer ${
+                          className={`${hideOnMobile ? 'hidden md:inline-flex' : 'inline-flex'} items-center gap-1 rounded-md px-2 py-1 cursor-pointer ${
                             editorView === mode
                               ? 'bg-indigo-300 text-[#05060B] font-semibold'
                               : 'text-slate-400 hover:text-white'
                           }`}
                         >
                           <Icon className="h-3 w-3" />
-                          <span className="hidden sm:inline">{label}</span>
+                          <span>{label}</span>
                         </button>
                       ))}
                     </div>

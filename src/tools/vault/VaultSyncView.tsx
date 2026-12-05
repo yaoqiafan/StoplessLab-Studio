@@ -393,7 +393,7 @@ export const VaultSyncView: React.FC<VaultSyncViewProps> = ({
             type="button"
             disabled={syncing}
             onClick={() => void handleSyncNow()}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-sky-200 via-white to-indigo-200 px-6 py-2.5 text-sm font-semibold text-[#05060B] shadow-[0_0_24px_rgba(56,189,248,0.3)] hover:opacity-95 disabled:opacity-60 cursor-pointer"
+            className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-200 via-white to-indigo-200 px-6 py-2.5 text-sm font-semibold text-[#05060B] shadow-[0_0_24px_rgba(56,189,248,0.3)] hover:opacity-95 disabled:opacity-60 cursor-pointer"
           >
             <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
             <span>{syncing ? pick('加密同步中...', 'Syncing...') : pick('立即加密同步', 'Sync Now')}</span>

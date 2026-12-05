@@ -79,6 +79,7 @@ const JsonCodegenTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const { pick } = useLocale();
   const [raw, setRaw] = useState(SAMPLE_JSON);
   const [target, setTarget] = useState<TargetLang>('formatted');
+  const [mobilePane, setMobilePane] = useState<'input' | 'output'>('input');
 
   const parsed = useMemo(() => {
     try {
@@ -115,13 +116,13 @@ const JsonCodegenTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+    <div className="space-y-3.5 sm:space-y-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={handleFormatInput}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/12 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 sm:py-1.5 text-xs font-medium text-white hover:bg-white/12 cursor-pointer"
           >
             <Sparkles className="h-3.5 w-3.5 text-sky-300" />
             <span>{pick('美化输入', 'Prettify')}</span>
@@ -129,14 +130,14 @@ const JsonCodegenTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           <button
             type="button"
             onClick={handleMinify}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
           >
             <Minimize2 className="h-3.5 w-3.5" />
             <span>{pick('压缩一行', 'Minify')}</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/45 p-1">
+        <div className="grid grid-cols-3 gap-1 sm:flex sm:items-center rounded-xl border border-white/10 bg-black/45 p-1">
           {[
             { id: 'formatted' as const, label: 'JSON' },
             { id: 'csharp' as const, label: 'C# Record' },
@@ -145,8 +146,11 @@ const JsonCodegenTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setTarget(tab.id)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer transition-colors ${
+              onClick={() => {
+                setTarget(tab.id);
+                setMobilePane('output');
+              }}
+              className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-semibold cursor-pointer transition-colors ${
                 target === tab.id ? 'bg-indigo-300 text-[#05060B]' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -156,8 +160,42 @@ const JsonCodegenTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         </div>
       </div>
 
+      {/* 手机端输入/输出标签切换，避免双大框竖向长滚 */}
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/35 p-1 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobilePane('input')}
+          className={`rounded-lg py-1.5 text-xs font-semibold cursor-pointer ${
+            mobilePane === 'input'
+              ? 'bg-white/14 text-white'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          {pick('输入 JSON', 'Input JSON')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('output')}
+          className={`rounded-lg py-1.5 text-xs font-semibold cursor-pointer ${
+            mobilePane === 'output'
+              ? 'bg-sky-400/20 text-sky-200'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          {target === 'formatted'
+            ? pick('格式化结果', 'Formatted')
+            : target === 'csharp'
+              ? 'C# Record'
+              : 'TypeScript'}
+        </button>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        <div className="flex flex-col rounded-2xl border border-white/10 bg-black/50 overflow-hidden">
+        <div
+          className={`flex-col rounded-2xl border border-white/10 bg-black/50 overflow-hidden ${
+            mobilePane === 'output' ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
           <div className="flex items-center justify-between border-b border-white/8 px-3.5 py-2 text-[11px] text-slate-400">
             <span>{pick('输入 JSON', 'Input JSON')}</span>
             <span className={parsed.ok ? 'text-emerald-300' : 'text-rose-400'}>
@@ -168,12 +206,16 @@ const JsonCodegenTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             value={raw}
             onChange={(e) => setRaw(e.target.value)}
             spellCheck={false}
-            rows={14}
+            rows={13}
             className="font-mono-tabular w-full flex-1 resize-none bg-transparent p-3.5 text-xs leading-relaxed text-slate-100 outline-none"
           />
         </div>
 
-        <div className="flex flex-col rounded-2xl border border-white/10 bg-[#050814] overflow-hidden">
+        <div
+          className={`flex-col rounded-2xl border border-white/10 bg-[#050814] overflow-hidden ${
+            mobilePane === 'input' ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
           <div className="flex items-center justify-between border-b border-white/8 px-3.5 py-2 text-[11px] text-slate-400">
             <span>
               {target === 'formatted'
@@ -193,7 +235,7 @@ const JsonCodegenTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             </button>
           </div>
           {parsed.ok ? (
-            <pre className="font-mono-tabular flex-1 overflow-auto p-3.5 text-xs leading-relaxed text-sky-100 max-h-[340px]">
+            <pre className="font-mono-tabular flex-1 overflow-auto p-3.5 text-xs leading-relaxed text-sky-100 max-h-[52vh] lg:max-h-[340px]">
               <code>{output}</code>
             </pre>
           ) : (

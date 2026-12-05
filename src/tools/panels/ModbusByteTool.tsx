@@ -173,7 +173,7 @@ const ModbusByteTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">
                   {pick('完整 Modbus RTU 发送帧', 'Complete RTU Frame')} ({frameResult.bytes.length + 2} B)
                 </div>
-                <div className="font-mono-tabular truncate text-sm font-semibold text-emerald-200 mt-0.5">
+                <div className="font-mono-tabular break-all text-xs sm:text-sm font-semibold text-emerald-200 mt-0.5">
                   {frameResult.fullFrame}
                 </div>
               </div>
@@ -189,13 +189,13 @@ const ModbusByteTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           <h4 className="text-sm font-bold text-white">
             {pick('寄存器字节序解析（Float32 / Int32 / Int16 / ASCII）', 'Register Byte-Order Decoder')}
           </h4>
-          <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 p-1">
+          <div className="grid grid-cols-4 w-full sm:w-auto sm:flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 p-1">
             {(['ABCD', 'CDAB', 'DCBA', 'BADC'] as ByteOrder[]).map((o) => (
               <button
                 key={o}
                 type="button"
                 onClick={() => setOrder(o)}
-                className={`font-mono-tabular rounded-lg px-2 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                className={`font-mono-tabular rounded-lg px-2 py-1.5 sm:py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                   order === o ? 'bg-indigo-400 text-[#05060B]' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -257,20 +257,20 @@ const ModbusByteTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             className="sm:col-span-4 font-mono-tabular rounded-xl border border-white/12 bg-black/50 px-3.5 py-2 text-sm text-white outline-none focus:border-indigo-400/60"
           />
           {radixResult && (
-            <div className="sm:col-span-8 grid grid-cols-3 gap-2">
+            <div className="sm:col-span-8 grid grid-cols-2 sm:grid-cols-3 gap-2">
               {[
-                { label: 'DEC', val: radixResult.dec },
-                { label: 'HEX', val: radixResult.hex },
-                { label: 'BIN', val: radixResult.bin },
+                { label: 'DEC', val: radixResult.dec, span: '' },
+                { label: 'HEX', val: radixResult.hex, span: '' },
+                { label: 'BIN', val: radixResult.bin, span: 'col-span-2 sm:col-span-1' },
               ].map((item) => (
                 <button
                   key={item.label}
                   type="button"
                   onClick={() => copyText(item.val, item.label)}
-                  className="rounded-xl border border-white/10 bg-black/40 px-2.5 py-2 text-left hover:border-sky-400/40 cursor-pointer"
+                  className={`rounded-xl border border-white/10 bg-black/40 px-2.5 py-2 text-left hover:border-sky-400/40 cursor-pointer ${item.span}`}
                 >
                   <div className="text-[10px] text-slate-500">{item.label}</div>
-                  <div className="font-mono-tabular truncate text-xs font-semibold text-slate-100">
+                  <div className="font-mono-tabular break-all text-xs font-semibold text-slate-100">
                     {item.val}
                   </div>
                 </button>

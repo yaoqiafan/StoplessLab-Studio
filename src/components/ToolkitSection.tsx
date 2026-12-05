@@ -54,8 +54,8 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
           </p>
         </div>
 
-        {/* 分类筛选胶囊 */}
-        <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1.5 backdrop-blur-md">
+        {/* 分类筛选胶囊（手机端单行横向滑动，不折行） */}
+        <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.03] p-1.5 backdrop-blur-md sm:flex-wrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {TOOL_CATEGORIES.map((cat) => {
             const active = activeCategory === cat.id;
             return (
@@ -63,7 +63,7 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
                 key={cat.id}
                 type="button"
                 onClick={() => setActiveCategory(cat.id)}
-                className={`relative rounded-xl px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`relative shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   active ? 'text-[#05060B]' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -107,32 +107,32 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
                     onOpenTool(tool.id);
                   }
                 }}
-                className="group flex cursor-pointer flex-col justify-between p-5 sm:p-6 transition-transform hover:-translate-y-1"
+                className="group flex cursor-pointer flex-col justify-between p-4 sm:p-6 transition-transform hover:-translate-y-1"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start justify-between gap-2.5">
                     <div
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${accent.iconBox} shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]`}
+                      className={`flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl sm:rounded-2xl border ${accent.iconBox} shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]`}
                     >
-                      <ToolIcon icon={tool.icon} className="h-5 w-5" />
+                      <ToolIcon icon={tool.icon} className="h-4 w-4 sm:h-5 sm:w-5" />
                     </div>
                     <span
-                      className={`font-mono-tabular rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${accent.badge}`}
+                      className={`font-mono-tabular rounded-full border px-2 sm:px-2.5 py-0.5 text-[10px] font-medium ${accent.badge}`}
                     >
                       {tool.badge}
                     </span>
                   </div>
 
-                  <h3 className="mt-4 text-base sm:text-lg font-bold text-white group-hover:text-sky-100 transition-colors">
+                  <h3 className="mt-3 sm:mt-4 text-sm sm:text-lg font-bold text-white group-hover:text-sky-100 transition-colors">
                     {locale === 'zh' ? tool.name : tool.nameEn}
                   </h3>
 
-                  <p className="mt-2 text-xs sm:text-sm leading-relaxed text-slate-400">
+                  <p className="mt-1.5 sm:mt-2 line-clamp-2 sm:line-clamp-none text-xs sm:text-sm leading-relaxed text-slate-400">
                     {locale === 'zh' ? tool.shortDesc : tool.shortDescEn}
                   </p>
                 </div>
 
-                <div className="mt-5 flex items-center justify-between border-t border-white/8 pt-3.5 text-xs">
+                <div className="mt-3.5 sm:mt-5 flex items-center justify-between border-t border-white/8 pt-2.5 sm:pt-3.5 text-xs">
                   <span className="font-mono-tabular text-[11px] text-slate-500">
                     #tool/{tool.id}
                   </span>

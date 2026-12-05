@@ -241,10 +241,10 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
       {/* 左侧：深空番茄钟 + 零带宽环境白噪音 */}
-      <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5 lg:col-span-6 flex flex-col justify-between gap-5">
+      <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:p-5 lg:col-span-6 flex flex-col justify-between gap-4 sm:gap-5">
         <div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
               {PRESETS.map((p) => {
                 const active = presetMinutes === p.minutes;
                 return (
@@ -256,7 +256,7 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                       setPresetMinutes(p.minutes);
                       setSecondsLeft(p.minutes * 60);
                     }}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
+                    className={`rounded-lg px-1.5 sm:px-2.5 py-1.5 sm:py-1 text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                       active
                         ? 'bg-gradient-to-r from-indigo-200 to-sky-200 text-[#05060B] font-semibold'
                         : 'border border-white/10 bg-white/5 text-slate-300 hover:text-white'
@@ -267,14 +267,14 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 );
               })}
             </div>
-            <span className="font-mono-tabular rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-200">
+            <span className="self-start sm:self-auto font-mono-tabular rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-200">
               {pick(`今日 ${sessionsToday} 轮`, `${sessionsToday} today`)}
             </span>
           </div>
 
-          {/* 环形计时器 */}
-          <div className="my-6 flex flex-col items-center justify-center">
-            <div className="relative flex h-44 w-44 items-center justify-center">
+          {/* 环形计时器（手机端紧凑防滚屏） */}
+          <div className="my-3.5 sm:my-6 flex flex-col items-center justify-center">
+            <div className="relative flex h-36 w-36 sm:h-44 sm:w-44 items-center justify-center">
               <svg className="h-full w-full -rotate-90" viewBox="0 0 168 168">
                 <circle
                   cx="84"
@@ -304,7 +304,7 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 </defs>
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="font-mono-tabular text-4xl font-bold tracking-tight text-white">
+                <span className="font-mono-tabular text-3xl sm:text-4xl font-bold tracking-tight text-white">
                   {mm}:{ss}
                 </span>
                 <span className="mt-1 text-[11px] uppercase tracking-[0.2em] text-slate-400">

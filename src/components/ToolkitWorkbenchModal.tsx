@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link2, Maximize2, Minimize2, Search, ShieldCheck, X } from 'lucide-react';
 import { TOOL_REGISTRY } from '../tools/registry';
@@ -31,11 +31,23 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
   const { locale, pick } = useLocale();
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const mobileChipRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const activeTool = useMemo(
     () => (activeToolId ? TOOL_REGISTRY.find((t) => t.id === activeToolId) ?? null : null),
     [activeToolId],
   );
+
+  // 手机端切换或直达工具时，自动将当前工具标签居中滚入可视区域
+  useEffect(() => {
+    if (!activeToolId) return;
+    const chip = mobileChipRefs.current[activeToolId];
+    if (chip) {
+      window.setTimeout(() => {
+        chip.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }, 60);
+    }
+  }, [activeToolId]);
 
   const filteredTools = useMemo(() => {
     const q = sidebarQuery.trim().toLowerCase();
@@ -83,26 +95,28 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-2.5 sm:p-6 backdrop-blur-lg"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/82 p-0 sm:p-6 backdrop-blur-lg"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 14 }}
+            initial={{ opacity: 0, scale: 0.98, y: 18 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            exit={{ opacity: 0, scale: 0.98, y: 12 }}
             transition={{ duration: 0.2 }}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-label={locale === 'zh' ? activeTool.name : activeTool.nameEn}
-            className={`flex flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#090c17]/96 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)] transition-all ${
-              expanded ? 'h-[96vh] w-[98vw] max-w-none' : 'h-[90vh] w-full max-w-6xl'
+            className={`flex flex-col overflow-hidden bg-[#090c17]/98 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)] transition-all ${
+              expanded
+                ? 'h-[100dvh] w-full rounded-none border-0 sm:h-[96vh] sm:w-[98vw] sm:max-w-none sm:rounded-3xl sm:border sm:border-white/15'
+                : 'h-[100dvh] w-full rounded-none border-0 sm:h-[90vh] sm:w-full sm:max-w-6xl sm:rounded-3xl sm:border sm:border-white/15'
             }`}
           >
-            {/* 顶部工作台标题栏 */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-white/[0.02] px-4 py-3.5 sm:px-6">
-              <div className="flex min-w-0 items-center gap-3">
+            {/* 顶部工作台标题栏（手机端紧凑全屏原生质感） */}
+            <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-white/[0.025] px-3.5 py-2.5 sm:px-6 sm:py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                 <div
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${activeAccent.iconBox}`}
+                  className={`flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border ${activeAccent.iconBox}`}
                 >
                   <ToolIcon icon={activeTool.icon} className="h-4 w-4" />
                 </div>
@@ -123,11 +137,11 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={handleCopyDeepLink}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-300/40 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex h-8 sm:h-auto items-center justify-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-300/40 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
                   title={pick('复制此工具的直达书签链接', 'Copy direct bookmark link')}
                 >
                   <Link2 className="h-3.5 w-3.5 text-sky-300" />
@@ -153,19 +167,22 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
               </div>
             </div>
 
-            {/* 手机端横向工具快速切换条 */}
-            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/10 bg-black/25 px-3 py-2 md:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {/* 手机端横向工具快速切换条（选中项自动居中滚入视野） */}
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/10 bg-black/30 px-3 py-2 md:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {TOOL_REGISTRY.map((tool) => {
                 const isActive = tool.id === activeTool.id;
                 const chip = MOBILE_CHIP_LABELS[tool.id];
                 return (
                   <button
                     key={tool.id}
+                    ref={(el) => {
+                      mobileChipRefs.current[tool.id] = el;
+                    }}
                     type="button"
                     onClick={() => onSelectTool(tool.id)}
                     className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       isActive
-                        ? 'bg-gradient-to-r from-sky-200 via-white to-indigo-200 text-[#05060B] font-semibold'
+                        ? 'bg-gradient-to-r from-sky-200 via-white to-indigo-200 text-[#05060B] font-semibold shadow-[0_0_16px_rgba(56,189,248,0.3)]'
                         : 'border border-white/10 bg-white/[0.04] text-slate-300'
                     }`}
                   >
@@ -236,8 +253,8 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                 </div>
               </aside>
 
-              {/* 活跃工具渲染区 */}
-              <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6">
+              {/* 活跃工具渲染区（手机端防背景联动滚动 + 底部安全区留白） */}
+              <div className="flex-1 min-w-0 overflow-y-auto overscroll-contain p-3.5 pb-8 sm:p-6">
                 <Suspense
                   fallback={
                     <div className="flex h-64 flex-col items-center justify-center gap-3 text-slate-400">
