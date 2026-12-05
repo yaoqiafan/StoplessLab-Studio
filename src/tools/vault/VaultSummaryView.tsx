@@ -26,6 +26,7 @@ type SummaryTab = 'period' | 'tasks' | 'project' | 'tag';
 interface VaultSummaryViewProps {
   state: VaultState;
   diskConnected: boolean;
+  resolveImageSrc?: (rawSrc: string) => string | null;
   onToggleTask: (task: ExtractedTask) => void;
   onSaveSummaryToDisk: (fileName: string, markdown: string) => Promise<void>;
   onJumpToNote: (noteId: string) => void;
@@ -41,6 +42,7 @@ function daysAgoStr(days: number): string {
 export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
   state,
   diskConnected,
+  resolveImageSrc,
   onToggleTask,
   onSaveSummaryToDisk,
   onJumpToNote,
@@ -444,7 +446,7 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
 
           {/* 生成的汇总报告预览卡片 */}
           <div className="rounded-2xl border border-white/12 bg-[#070a14]/90 p-5 sm:p-6 max-h-[55vh] overflow-y-auto">
-            <MarkdownRenderer markdown={activeMarkdown} />
+            <MarkdownRenderer markdown={activeMarkdown} resolveImageSrc={resolveImageSrc} />
           </div>
         </div>
       )}

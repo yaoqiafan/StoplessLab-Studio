@@ -69,6 +69,13 @@ export interface RemoteNoteIndex {
   deletedAt?: string;
 }
 
+export interface RemoteAssetIndex {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  updatedAt: string;
+}
+
 export interface RemoteManifest {
   version: 1;
   verifyToken: 'STOPLESS_VAULT_OK';
@@ -76,6 +83,15 @@ export interface RemoteManifest {
   projects: VaultProject[];
   projectTombstones: VaultTombstone[];
   notes: Record<string, RemoteNoteIndex>;
+  assets?: Record<string, RemoteAssetIndex>;
+}
+
+export interface VaultAssetRecord {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  bytes: Uint8Array<ArrayBuffer>;
+  createdAt: string;
 }
 
 export interface SyncReport {

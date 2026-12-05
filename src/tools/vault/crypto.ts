@@ -32,7 +32,10 @@ async function deriveAesKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): 
   );
 }
 
-export async function encryptJsonPayload(data: unknown, passphrase: string): Promise<Uint8Array<ArrayBuffer>> {
+export async function encryptBytesPayload(
+  plainBytes: Uint8Array<ArrayBuffer>,
+  passphrase: string,
+): Promise<Uint8Array<ArrayBuffer>> {
   if (!passphrase || passphrase.length < 4) {
     throw new Error('请先输入至少 4 位端到端加密同步口令');
   }
@@ -42,7 +45,6 @@ export async function encryptJsonPayload(data: unknown, passphrase: string): Pro
   crypto.getRandomValues(iv);
 
   const key = await deriveAesKey(passphrase, salt);
-  const plainBytes = enc.encode(JSON.stringify(data));
   const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes);
   const cipherBytes = new Uint8Array(cipherBuf);
 
@@ -54,10 +56,10 @@ export async function encryptJsonPayload(data: unknown, passphrase: string): Pro
   return out;
 }
 
-export async function decryptJsonPayload<T>(
+export async function decryptBytesPayload(
   buffer: ArrayBuffer | Uint8Array,
   passphrase: string,
-): Promise<T> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   if (bytes.length < 48) {
     throw new Error('远端加密数据格式损坏');
@@ -77,10 +79,27 @@ export async function decryptJsonPayload<T>(
   const key = await deriveAesKey(passphrase, salt);
   try {
     const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
-    return JSON.parse(dec.decode(plainBuf)) as T;
+    const out = new Uint8Array(new ArrayBuffer(plainBuf.byteLength));
+    out.set(new Uint8Array(plainBuf));
+    return out;
   } catch {
     throw new Error('解密失败：同步加密口令不正确（或密文已损坏）');
   }
+}
+
+export async function encryptJsonPayload(data: unknown, passphrase: string): Promise<Uint8Array<ArrayBuffer>> {
+  const raw = enc.encode(JSON.stringify(data));
+  const plain = new Uint8Array(new ArrayBuffer(raw.byteLength));
+  plain.set(raw);
+  return encryptBytesPayload(plain, passphrase);
+}
+
+export async function decryptJsonPayload<T>(
+  buffer: ArrayBuffer | Uint8Array,
+  passphrase: string,
+): Promise<T> {
+  const plainBytes = await decryptBytesPayload(buffer, passphrase);
+  return JSON.parse(dec.decode(plainBytes)) as T;
 }
 
 export async function sha256Hex(text: string): Promise<string> {

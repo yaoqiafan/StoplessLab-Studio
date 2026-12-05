@@ -1,6 +1,18 @@
 import { createCosClient, type CosSessionCreds } from './cosClient';
-import { decryptJsonPayload, encryptJsonPayload, sha256Hex } from './crypto';
+import {
+  decryptBytesPayload,
+  decryptJsonPayload,
+  encryptBytesPayload,
+  encryptJsonPayload,
+  sha256Hex,
+} from './crypto';
+import {
+  extractAssetFileNamesFromMarkdown,
+  getAssetFromIdb,
+  saveAssetToIdb,
+} from './localStore';
 import type {
+  RemoteAssetIndex,
   RemoteManifest,
   SyncBaseRecord,
   SyncReport,
@@ -282,7 +294,48 @@ export async function runEncryptedCosSync(opts: {
     }
   }
 
-  // 4. 加密并上传最新 manifest.enc
+  // 4. 增量端到端加密同步笔记引用的本地插图资产（assets/<fileName>.enc）
+  const referencedAssets = new Set<string>();
+  for (const n of nextNotesMap.values()) {
+    for (const f of extractAssetFileNamesFromMarkdown(n.content)) {
+      referencedAssets.add(f);
+    }
+  }
+
+  const nextRemoteAssets: Record<string, RemoteAssetIndex> = {
+    ...(remote.assets ?? {}),
+  };
+
+  for (const fileName of referencedAssets) {
+    const localAsset = await getAssetFromIdb(fileName);
+    const remoteMeta = nextRemoteAssets[fileName];
+    if (localAsset && !remoteMeta) {
+      const encImg = await encryptBytesPayload(localAsset.bytes, passphrase);
+      await cos.putObject(`assets/${fileName}.enc`, encImg);
+      nextRemoteAssets[fileName] = {
+        fileName,
+        mimeType: localAsset.mimeType,
+        sizeBytes: localAsset.sizeBytes,
+        updatedAt: localAsset.createdAt || report.syncedAt,
+      };
+      report.uploaded += 1;
+    } else if (!localAsset && remoteMeta) {
+      const encBlob = await cos.getObject(`assets/${fileName}.enc`);
+      if (encBlob) {
+        const plainBytes = await decryptBytesPayload(encBlob, passphrase);
+        await saveAssetToIdb({
+          fileName,
+          mimeType: remoteMeta.mimeType || 'image/webp',
+          sizeBytes: plainBytes.byteLength,
+          bytes: plainBytes,
+          createdAt: remoteMeta.updatedAt || report.syncedAt,
+        });
+        report.downloaded += 1;
+      }
+    }
+  }
+
+  // 5. 加密并上传最新 manifest.enc
   const nextManifest: RemoteManifest = {
     version: 1,
     verifyToken: 'STOPLESS_VAULT_OK',
@@ -290,6 +343,7 @@ export async function runEncryptedCosSync(opts: {
     projects,
     projectTombstones,
     notes: nextRemoteNotes,
+    assets: nextRemoteAssets,
   };
   const manifestEnc = await encryptJsonPayload(nextManifest, passphrase);
   await cos.putObject('manifest.enc', manifestEnc);

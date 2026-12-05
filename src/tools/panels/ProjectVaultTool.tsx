@@ -15,12 +15,14 @@ import {
   FolderPlus,
   HardDrive,
   Heading2,
+  ImagePlus,
   PenLine,
   Pin,
   Search,
   Trash2,
   Unlink,
 } from 'lucide-react';
+import { optimizeImageForUpload } from '../../cms/imageOptimize';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
 import { useLocale } from '../../i18n/LocaleContext';
 import type { ToolPanelProps } from '../types';
@@ -28,15 +30,21 @@ import {
   buildNoteFileName,
   clearSavedDiskHandle,
   createStarterVaultState,
+  dataUrlToAssetBytes,
   ensureDiskPermission,
   getSavedDiskHandle,
   isDiskAccessSupported,
+  listAssetsFromIdb,
   loadVaultFromIdb,
   pickDiskDirectory,
   readVaultFromDisk,
   sanitizeFsName,
+  saveAssetToIdb,
   saveSummaryFileToDisk,
   saveVaultToIdb,
+  syncAssetsFromDiskToIdb,
+  writeAllAssetsToDisk,
+  writeAssetToDisk,
   writeVaultToDisk,
   type DiskDirectoryHandle,
 } from '../vault/localStore';
@@ -45,7 +53,13 @@ import {
   toggleTaskInMarkdown,
   type ExtractedTask,
 } from '../vault/summaryEngine';
-import type { SyncReport, VaultNote, VaultProject, VaultState } from '../vault/types';
+import type {
+  SyncReport,
+  VaultAssetRecord,
+  VaultNote,
+  VaultProject,
+  VaultState,
+} from '../vault/types';
 import { VaultSummaryView } from '../vault/VaultSummaryView';
 import { VaultSyncView } from '../vault/VaultSyncView';
 
@@ -79,17 +93,47 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const [newProjName, setNewProjName] = useState('');
   const [newProjColor, setNewProjColor] = useState(PROJECT_COLORS[1]);
 
+  // 本地图片 ObjectURL 缓存（将 ../_assets/xxx.webp 映射为浏览器本地 blob URL）
+  const [assetUrls, setAssetUrls] = useState<Record<string, string>>({});
+  const assetUrlsRef = useRef<Record<string, string>>({});
+  const [insertingImg, setInsertingImg] = useState(false);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const diskWriteTimerRef = useRef<number | null>(null);
 
-  // 初始加载：先读取本地 IndexedDB，并检查是否曾绑定桌面硬盘文件夹
+  const hydrateAssetUrls = useCallback((records: VaultAssetRecord[]) => {
+    setAssetUrls((prev) => {
+      const next = { ...prev };
+      for (const rec of records) {
+        if (!next[rec.fileName]) {
+          const blob = new Blob([rec.bytes], { type: rec.mimeType || 'image/webp' });
+          next[rec.fileName] = URL.createObjectURL(blob);
+        }
+      }
+      assetUrlsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const resolveVaultImageSrc = useCallback(
+    (rawSrc: string): string | null => {
+      const m = rawSrc.match(/^(?:\.\.\/)?_assets\/([a-zA-Z0-9._-]+)$/);
+      if (!m) return null;
+      return assetUrls[m[1]] ?? null;
+    },
+    [assetUrls],
+  );
+
+  // 初始加载：先读取本地 IndexedDB（含本地图片库），并检查是否曾绑定桌面硬盘文件夹
   useEffect(() => {
     let active = true;
     (async () => {
-      const idbState = await loadVaultFromIdb();
+      const [idbState, idbAssets] = await Promise.all([loadVaultFromIdb(), listAssetsFromIdb()]);
       if (!active) return;
       setState(idbState);
       setActiveNoteId(idbState.notes[0]?.id ?? null);
+      hydrateAssetUrls(idbAssets);
 
       if (diskSupported) {
         const savedHandle = await getSavedDiskHandle();
@@ -98,7 +142,11 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           const granted = await ensureDiskPermission(savedHandle, false);
           if (granted && active) {
             setDiskHandle(savedHandle);
-            const diskData = await readVaultFromDisk(savedHandle);
+            const [diskData, diskAssets] = await Promise.all([
+              readVaultFromDisk(savedHandle),
+              syncAssetsFromDiskToIdb(savedHandle),
+            ]);
+            if (active && diskAssets.length > 0) hydrateAssetUrls(diskAssets);
             if (diskData && active) {
               setState(diskData);
               setActiveNoteId(diskData.notes[0]?.id ?? null);
@@ -114,8 +162,9 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     return () => {
       active = false;
       if (diskWriteTimerRef.current) window.clearTimeout(diskWriteTimerRef.current);
+      Object.values(assetUrlsRef.current).forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [diskSupported]);
+  }, [diskSupported, hydrateAssetUrls]);
 
   // 统一本地持久化（IndexedDB 实时落库 + 若已绑定硬盘目录则防抖写入真实 .md 文件）
   const persistState = useCallback(
@@ -147,6 +196,8 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
       const existing = await readVaultFromDisk(handle);
       if (existing) {
+        const diskAssets = await syncAssetsFromDiskToIdb(handle);
+        if (diskAssets.length > 0) hydrateAssetUrls(diskAssets);
         setState(existing);
         setActiveNoteId(existing.notes[0]?.id ?? null);
         await saveVaultToIdb(existing);
@@ -158,10 +209,12 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         );
       } else {
         await writeVaultToDisk(handle, state);
+        const allAssets = await listAssetsFromIdb();
+        await writeAllAssetsToDisk(handle, allAssets);
         onNotify(
           pick(
-            `已绑定目录「${handle.name}」，现有笔记已自动落盘为真实 .md 文件`,
-            `Bound folder "${handle.name}" and exported local .md files`,
+            `已绑定目录「${handle.name}」，现有笔记与图片已自动落盘为真实 .md / _assets`,
+            `Bound folder "${handle.name}" and exported local .md & _assets`,
           ),
         );
       }
@@ -186,6 +239,8 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     setDiskHandle(saved);
     setDiskNeedReconnect(false);
     const existing = await readVaultFromDisk(saved);
+    const diskAssets = await syncAssetsFromDiskToIdb(saved);
+    if (diskAssets.length > 0) hydrateAssetUrls(diskAssets);
     if (existing) {
       setState(existing);
       setActiveNoteId(existing.notes[0]?.id ?? null);
@@ -363,11 +418,88 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const handleSyncComplete = async (nextState: VaultState, _report: SyncReport) => {
     setState(nextState);
     await saveVaultToIdb(nextState);
+    const allAssets = await listAssetsFromIdb();
+    hydrateAssetUrls(allAssets);
     if (diskHandle) {
       await writeVaultToDisk(diskHandle, nextState);
+      await writeAllAssetsToDisk(diskHandle, allAssets);
     }
     if (!nextState.notes.some((n) => n.id === activeNoteId)) {
       setActiveNoteId(nextState.notes[0]?.id ?? null);
+    }
+  };
+
+  /** 本地图片压缩转 WebP -> 存 IndexedDB + 硬盘 _assets/ -> 插入标准相对路径 ![alt](../_assets/xxx.webp) */
+  const handleInsertLocalImages = async (files: FileList | File[]) => {
+    if (!activeNote) return;
+    const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (list.length === 0) return;
+
+    setInsertingImg(true);
+    try {
+      const snippets: string[] = [];
+      let totalBytes = 0;
+
+      for (const file of list) {
+        const opt = await optimizeImageForUpload(file, { maxWidth: 1400, quality: 0.82 });
+        const { bytes, mimeType, ext } = dataUrlToAssetBytes(opt.dataUrl);
+        const fileName = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}${ext}`;
+        const record: VaultAssetRecord = {
+          fileName,
+          mimeType,
+          sizeBytes: bytes.byteLength,
+          bytes,
+          createdAt: new Date().toISOString(),
+        };
+        await saveAssetToIdb(record);
+        if (diskHandle) {
+          await writeAssetToDisk(diskHandle, record);
+        }
+        hydrateAssetUrls([record]);
+        totalBytes += bytes.byteLength;
+        const alt = file.name.replace(/\.[^.]+$/, '').replace(/[\[\]()]/g, '') || 'image';
+        snippets.push(`![${alt}](../_assets/${fileName})`);
+      }
+
+      insertSnippet(`\n${snippets.join('\n\n')}\n`);
+      const kb = (totalBytes / 1024).toFixed(1);
+      onNotify(
+        pick(
+          `已压缩并插入 ${snippets.length} 张本地图片（${kb} KB，0 上云）`,
+          `Inserted ${snippets.length} local image(s) (${kb} KB)`,
+        ),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInsertingImg(false);
+      if (imageInputRef.current) imageInputRef.current.value = '';
+    }
+  };
+
+  const handleEditorPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imgFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imgFiles.push(file);
+      }
+    }
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      void handleInsertLocalImages(imgFiles);
+    }
+  };
+
+  const handleEditorDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
+    if (e.dataTransfer?.files?.length) {
+      const imgs = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'));
+      if (imgs.length > 0) {
+        e.preventDefault();
+        void handleInsertLocalImages(imgs);
+      }
     }
   };
 
@@ -507,6 +639,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         <VaultSummaryView
           state={state}
           diskConnected={Boolean(diskHandle)}
+          resolveImageSrc={resolveVaultImageSrc}
           onToggleTask={handleToggleTask}
           onSaveSummaryToDisk={handleSaveSummaryToDisk}
           onJumpToNote={(noteId) => {
@@ -848,6 +981,26 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                       >
                         <Code className="h-3.5 w-3.5" />
                       </button>
+                      <input
+                        ref={imageInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={(e) => {
+                          if (e.target.files?.length) void handleInsertLocalImages(e.target.files);
+                        }}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={insertingImg}
+                        onClick={() => imageInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-400/25 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-500/20 disabled:opacity-50 cursor-pointer"
+                        title={pick('插入本地图片（亦支持 Ctrl+V 粘贴截图或拖入）', 'Insert local image (or Ctrl+V paste)')}
+                      >
+                        <ImagePlus className="h-3 w-3" />
+                        <span>{insertingImg ? pick('处理中...', 'Adding...') : pick('插图', 'Image')}</span>
+                      </button>
                     </div>
 
                     <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/40 p-0.5 text-[11px]">
@@ -887,16 +1040,24 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                         ref={textareaRef}
                         value={activeNote.content}
                         onChange={(e) => updateActiveNote({ content: e.target.value })}
+                        onPaste={handleEditorPaste}
+                        onDrop={handleEditorDrop}
+                        onDragOver={(e) => {
+                          if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+                        }}
                         placeholder={pick(
-                          '使用 Markdown 记录项目细节；写 "- [ ] 待办" 会自动进入汇总中心待办看板...',
-                          'Write in Markdown... "- [ ] task" auto-appears in Rollup Tasks.',
+                          '支持 Markdown、Ctrl+V 直接粘贴截图或拖入图片；写 "- [ ] 待办" 自动进入汇总看板...',
+                          'Write in Markdown, paste (Ctrl+V) or drop images; "- [ ] task" appears in Rollup.',
                         )}
                         className="font-mono-tabular min-h-[340px] w-full resize-y bg-transparent p-4 text-xs sm:text-sm leading-relaxed text-slate-100 placeholder-slate-600 outline-none"
                       />
                     )}
                     {editorView !== 'write' && (
                       <div className="max-h-[440px] overflow-y-auto bg-[#070a14]/75 p-4">
-                        <MarkdownRenderer markdown={activeNote.content} />
+                        <MarkdownRenderer
+                          markdown={activeNote.content}
+                          resolveImageSrc={resolveVaultImageSrc}
+                        />
                       </div>
                     )}
                   </div>

@@ -1,13 +1,21 @@
-import type { VaultNote, VaultProject, VaultState, VaultSyncSettings } from './types';
+import type {
+  VaultAssetRecord,
+  VaultNote,
+  VaultProject,
+  VaultState,
+  VaultSyncSettings,
+} from './types';
 
 /**
  * 双引擎纯本地存储：
  * 1. 浏览器 IndexedDB（零配置，电脑与手机均可离线运行，云端 0 字节存储）
- * 2. 原生硬盘目录直连（Chrome/Edge File System Access API，直接读写项目子目录与标准 .md 文件）
+ * 2. 原生硬盘目录直连（Chrome/Edge File System Access API，直接读写项目子目录、标准 .md 文件与 _assets 图片）
  */
 
 const IDB_NAME = 'stopless_project_vault_v1';
 const IDB_STORE = 'kv';
+const IDB_ASSETS_STORE = 'assets';
+const IDB_VERSION = 2;
 const KEY_STATE = 'vault_state';
 const KEY_DIR_HANDLE = 'disk_dir_handle';
 const SYNC_SETTINGS_KEY = 'stopless_vault_sync_settings_v1';
@@ -94,11 +102,14 @@ export function createStarterVaultState(): VaultState {
 
 function openIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(IDB_STORE)) {
         db.createObjectStore(IDB_STORE);
+      }
+      if (!db.objectStoreNames.contains(IDB_ASSETS_STORE)) {
+        db.createObjectStore(IDB_ASSETS_STORE, { keyPath: 'fileName' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -412,6 +423,141 @@ export async function saveSummaryFileToDisk(
   await w.write(markdown);
   await w.close();
   return `_summaries/${safeName}`;
+}
+
+// ---- 本地插图资产管理（IndexedDB + 硬盘 _assets/ 双向同步，兼容 Obsidian / VS Code 相对路径） ----
+
+function inferMimeFromFileName(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  return 'application/octet-stream';
+}
+
+export function extractAssetFileNamesFromMarkdown(markdown: string): string[] {
+  const matches = markdown.matchAll(/\(\.\.\/_assets\/([a-zA-Z0-9._-]+)\)/g);
+  const set = new Set<string>();
+  for (const m of matches) {
+    if (m[1]) set.add(m[1]);
+  }
+  return Array.from(set);
+}
+
+export async function saveAssetToIdb(asset: VaultAssetRecord): Promise<void> {
+  const db = await openIdb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_ASSETS_STORE, 'readwrite');
+    tx.objectStore(IDB_ASSETS_STORE).put(asset);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getAssetFromIdb(fileName: string): Promise<VaultAssetRecord | null> {
+  try {
+    const db = await openIdb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_ASSETS_STORE, 'readonly');
+      const req = tx.objectStore(IDB_ASSETS_STORE).get(fileName);
+      req.onsuccess = () => resolve((req.result as VaultAssetRecord) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function listAssetsFromIdb(): Promise<VaultAssetRecord[]> {
+  try {
+    const db = await openIdb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_ASSETS_STORE, 'readonly');
+      const req = tx.objectStore(IDB_ASSETS_STORE).getAll();
+      req.onsuccess = () => resolve((req.result as VaultAssetRecord[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function writeAssetToDisk(
+  root: DiskDirectoryHandle,
+  asset: VaultAssetRecord,
+): Promise<void> {
+  const dir = await root.getDirectoryHandle('_assets', { create: true });
+  const fh = await dir.getFileHandle(asset.fileName, { create: true });
+  const w = await fh.createWritable();
+  await w.write(asset.bytes);
+  await w.close();
+}
+
+export async function syncAssetsFromDiskToIdb(root: DiskDirectoryHandle): Promise<VaultAssetRecord[]> {
+  const loaded: VaultAssetRecord[] = [];
+  try {
+    const dir = await root.getDirectoryHandle('_assets');
+    if (!dir.values) return loaded;
+    for await (const entry of dir.values()) {
+      if (entry.kind !== 'file') continue;
+      if (!/\.(webp|png|jpe?g|gif)$/i.test(entry.name)) continue;
+      const file = await entry.getFile();
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(new ArrayBuffer(buf.byteLength));
+      bytes.set(new Uint8Array(buf));
+      const record: VaultAssetRecord = {
+        fileName: entry.name,
+        mimeType: file.type || inferMimeFromFileName(entry.name),
+        sizeBytes: bytes.byteLength,
+        bytes,
+        createdAt: new Date(file.lastModified || Date.now()).toISOString(),
+      };
+      await saveAssetToIdb(record);
+      loaded.push(record);
+    }
+  } catch {
+    // 硬盘目录尚无 _assets/ 时直接忽略
+  }
+  return loaded;
+}
+
+export async function writeAllAssetsToDisk(
+  root: DiskDirectoryHandle,
+  assets: VaultAssetRecord[],
+): Promise<void> {
+  if (assets.length === 0) return;
+  const dir = await root.getDirectoryHandle('_assets', { create: true });
+  for (const asset of assets) {
+    const fh = await dir.getFileHandle(asset.fileName, { create: true });
+    const w = await fh.createWritable();
+    await w.write(asset.bytes);
+    await w.close();
+  }
+}
+
+export function dataUrlToAssetBytes(dataUrl: string): {
+  bytes: Uint8Array<ArrayBuffer>;
+  mimeType: string;
+  ext: string;
+} {
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  const mimeType = match?.[1] || 'image/webp';
+  const b64 = match?.[2] || dataUrl;
+  const bin = atob(b64);
+  const bytes = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  const ext =
+    mimeType === 'image/png'
+      ? '.png'
+      : mimeType === 'image/jpeg'
+        ? '.jpg'
+        : mimeType === 'image/gif'
+          ? '.gif'
+          : '.webp';
+  return { bytes, mimeType, ext };
 }
 
 export function loadSyncSettings(): VaultSyncSettings {

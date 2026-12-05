@@ -17,8 +17,25 @@ function sanitizeHref(raw: string): string | null {
   return null;
 }
 
+function resolveImgUrl(
+  raw: string,
+  resolveImageSrc?: (rawSrc: string) => string | null,
+): string | null {
+  if (resolveImageSrc) {
+    const custom = resolveImageSrc(raw.trim());
+    if (custom && (custom.startsWith('blob:') || custom.startsWith('data:image/'))) {
+      return custom;
+    }
+  }
+  return sanitizeHref(raw);
+}
+
 /** 将行内 Markdown（加粗、斜体、行内代码、链接、图片）安全解析为 React 节点 */
-function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  resolveImageSrc?: (rawSrc: string) => string | null,
+): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const pattern =
     /(!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*)/g;
@@ -33,7 +50,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
     const key = `${keyPrefix}-${tokenIdx++}`;
     if (match[1].startsWith('![')) {
       const alt = match[2];
-      const src = sanitizeHref(match[3]);
+      const src = resolveImgUrl(match[3], resolveImageSrc);
       if (src) {
         nodes.push(
           <img
@@ -97,9 +114,14 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
 interface MarkdownRendererProps {
   markdown: string;
   onCopyCode?: () => void;
+  resolveImageSrc?: (rawSrc: string) => string | null;
 }
 
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown, onCopyCode }) => {
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
+  markdown,
+  onCopyCode,
+  resolveImageSrc,
+}) => {
   const { pick } = useLocale();
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -197,7 +219,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown, on
     // Standalone image line
     const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
     if (imgMatch) {
-      const src = sanitizeHref(imgMatch[2]);
+      const src = resolveImgUrl(imgMatch[2], resolveImageSrc);
       const key = `img-${blockKey++}`;
       if (src) {
         blocks.push(
@@ -323,7 +345,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown, on
     const key = `p-${blockKey++}`;
     blocks.push(
       <p key={key} className="text-sm leading-relaxed text-slate-300">
-        {renderInline(paraLines.join(' '), key)}
+        {renderInline(paraLines.join(' '), key, resolveImageSrc)}
       </p>,
     );
   }
