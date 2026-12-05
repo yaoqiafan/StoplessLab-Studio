@@ -44,7 +44,9 @@ import {
   exportFullVaultZip,
   exportMarkdownToPrintPdf,
   exportSingleNoteZip,
+  openMobilePrintWindow,
 } from '../vault/exportUtils';
+import { mergeEditsDuringSync } from '../vault/syncEngine';
 import {
   buildNoteFileName,
   clearSavedDiskHandle,
@@ -52,6 +54,8 @@ import {
   dataUrlToAssetBytes,
   deleteAssetFromDisk,
   deleteAssetFromIdb,
+  applyEmergencyNoteBackup,
+  clearEmergencyNoteBackup,
   ensureDiskPermission,
   extractAssetFileNamesFromMarkdown,
   getSavedDiskHandle,
@@ -60,6 +64,7 @@ import {
   loadVaultFromIdb,
   pickDiskDirectory,
   readVaultFromDisk,
+  reconcileVaultWithDisk,
   sanitizeFsName,
   saveAssetToIdb,
   saveSummaryFileToDisk,
@@ -67,7 +72,9 @@ import {
   syncAssetsFromDiskToIdb,
   writeAllAssetsToDisk,
   writeAssetToDisk,
+  writeEmergencyNoteBackup,
   writeVaultToDisk,
+  VaultLoadError,
   type DiskDirectoryHandle,
 } from '../vault/localStore';
 import {
@@ -122,11 +129,78 @@ const PROJECT_COLORS = ['#818CF8', '#38BDF8', '#34D399', '#FBBF24', '#F472B6', '
 const MAX_SNAPSHOTS_PER_NOTE = 15;
 const AUTO_SNAPSHOT_COOLDOWN_MS = 2 * 60 * 1000;
 
+function parseTagsInput(raw: string): string[] {
+  return raw
+    .split(/[,，\s]+/)
+    .map((t) => t.replace(/^#/, '').trim())
+    .filter(Boolean);
+}
+
+/** 标签输入：保留用户正在输入的原始文本（逗号/空格不会被立即吞掉），解析结果实时写回笔记 */
+const TagsInput: React.FC<{
+  noteId: string;
+  tags: string[];
+  placeholder: string;
+  onCommit: (tags: string[]) => void;
+}> = ({ noteId, tags, placeholder, onCommit }) => {
+  const [draft, setDraft] = useState(() => tags.join(', '));
+  const focusedRef = useRef(false);
+  const tagsKey = tags.join('\u0000');
+
+  useEffect(() => {
+    setDraft(tags.join(', '));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteId]);
+
+  useEffect(() => {
+    if (!focusedRef.current) setDraft(tags.join(', '));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tagsKey]);
+
+  return (
+    <input
+      value={draft}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onChange={(e) => {
+        const val = e.target.value;
+        setDraft(val);
+        const parsed = parseTagsInput(val);
+        if (parsed.join('\u0000') !== tagsKey) onCommit(parsed);
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        setDraft(parseTagsInput(draft).join(', '));
+      }}
+      placeholder={placeholder}
+      className="rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-indigo-100 placeholder-slate-500 outline-none"
+    />
+  );
+};
+
+const PERSIST_HINT_DISMISS_KEY = 'stopless_vault_persist_hint_dismissed_v1';
+
 const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const { locale, pick } = useLocale();
   const [mainTab, setMainTab] = useState<MainTab>('notes');
   const [state, setState] = useState<VaultState>(() => createStarterVaultState());
   const [ready, setReady] = useState(false);
+  // 始终指向最新状态，供异步回调（图片压缩、同步完成等）读取，避免基于过期快照覆盖新编辑
+  const stateRef = useRef<VaultState>(state);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  // 浏览器是否授予持久存储（iPhone Safari 未授予时可能在 7 天未访问后清除本地数据）
+  const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
+  const [persistHintDismissed, setPersistHintDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem(PERSIST_HINT_DISMISS_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   // 原生本地硬盘目录连接状态
   const diskSupported = useMemo(() => isDiskAccessSupported(), []);
@@ -169,6 +243,96 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const diskWriteTimerRef = useRef<number | null>(null);
+  const idbTimerRef = useRef<number | null>(null);
+  const pendingIdbRef = useRef<VaultState | null>(null);
+  const pendingDiskRef = useRef<VaultState | null>(null);
+  const diskQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const diskHandleRef = useRef<DiskDirectoryHandle | null>(null);
+  // 本地库读取失败时暂停写入，防止用空库覆盖原有数据
+  const idbBlockedRef = useRef(false);
+  // 最近一次交给 IndexedDB 保存的笔记（按 id），用于计算尚未落库的改动
+  const lastIdbNotesRef = useRef<Map<string, VaultNote>>(new Map());
+  // 写入紧急备份时对应的状态；该状态成功落库后才清除备份
+  const emergencyForRef = useRef<VaultState | null>(null);
+
+  const flushIdb = useCallback(() => {
+    if (idbTimerRef.current) {
+      window.clearTimeout(idbTimerRef.current);
+      idbTimerRef.current = null;
+    }
+    const pending = pendingIdbRef.current;
+    pendingIdbRef.current = null;
+    if (!pending || idbBlockedRef.current) return;
+    lastIdbNotesRef.current = new Map(pending.notes.map((n) => [n.id, n]));
+    void saveVaultToIdb(pending)
+      .then(() => {
+        if (emergencyForRef.current === pending) {
+          emergencyForRef.current = null;
+          clearEmergencyNoteBackup();
+        }
+      })
+      .catch((err) => {
+      onNotifyRef.current(
+        `${pickRef.current('本地保存失败：', 'Local save failed: ')}${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+  }, []);
+
+  /** 串行化硬盘写入：同一时间只有一次写盘，避免并发写入/清理互相干扰 */
+  const flushDisk = useCallback(() => {
+    if (diskWriteTimerRef.current) {
+      window.clearTimeout(diskWriteTimerRef.current);
+      diskWriteTimerRef.current = null;
+    }
+    const pending = pendingDiskRef.current;
+    const handle = diskHandleRef.current;
+    if (!pending || !handle) return;
+    pendingDiskRef.current = null;
+    diskQueueRef.current = diskQueueRef.current
+      .then(() => writeVaultToDisk(handle, pending))
+      .catch((err) => {
+        onNotifyRef.current(
+          `${pickRef.current('硬盘写入提示：', 'Disk write note: ')}${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+  }, []);
+
+  // 关闭工具箱 / 切换页面 / 页面隐藏时立即落盘尚未写入的编辑，避免最后几秒的修改丢失
+  useEffect(() => {
+    const flushAll = () => {
+      flushIdb();
+      flushDisk();
+    };
+    // 刷新 / 关闭页面时异步的 IndexedDB 事务可能被浏览器中止：先同步写一份 localStorage 紧急备份
+    const flushOnUnload = () => {
+      const pending = pendingIdbRef.current;
+      if (pending && !idbBlockedRef.current) {
+        const changed = pending.notes.filter((n) => lastIdbNotesRef.current.get(n.id) !== n);
+        if (changed.length > 0) {
+          writeEmergencyNoteBackup(changed);
+          emergencyForRef.current = pending;
+        }
+      }
+      flushAll();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushOnUnload();
+    };
+    window.addEventListener('beforeunload', flushOnUnload);
+    window.addEventListener('pagehide', flushOnUnload);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flushOnUnload);
+      window.removeEventListener('pagehide', flushOnUnload);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushAll();
+    };
+  }, [flushDisk, flushIdb]);
+
+  const attachDiskHandle = useCallback((handle: DiskDirectoryHandle | null) => {
+    diskHandleRef.current = handle;
+    setDiskHandle(handle);
+  }, []);
 
   const hydrateAssetUrls = useCallback((records: VaultAssetRecord[]) => {
     setAssetUrls((prev) => {
@@ -204,12 +368,44 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   useEffect(() => {
     let active = true;
     (async () => {
-      const [idbState, idbAssets] = await Promise.all([loadVaultFromIdb(), listAssetsFromIdb()]);
+      let idbState: VaultState;
+      try {
+        idbState = await loadVaultFromIdb();
+        // 合并上次页面卸载前来不及写入 IndexedDB 的编辑
+        const recovered = applyEmergencyNoteBackup(idbState);
+        if (recovered.applied > 0) {
+          idbState = recovered.state;
+          await saveVaultToIdb(idbState);
+        }
+        clearEmergencyNoteBackup();
+      } catch (err) {
+        idbBlockedRef.current = true;
+        idbState = createStarterVaultState();
+        onNotifyRef.current(
+          err instanceof VaultLoadError
+            ? `${err.message}${pickRef.current('（为防止覆盖原数据，已暂停本地保存，请刷新重试）', ' (saving paused to protect data; please reload)')}`
+            : String(err),
+        );
+      }
+      const idbAssets = await listAssetsFromIdb();
       if (!active) return;
+      lastIdbNotesRef.current = new Map(idbState.notes.map((n) => [n.id, n]));
+      stateRef.current = idbState;
       setState(idbState);
       setActiveNoteId(idbState.notes[0]?.id ?? null);
       setAllAssets(idbAssets);
       hydrateAssetUrls(idbAssets);
+
+      // 申请持久存储，降低浏览器（尤其 iPhone Safari）自动清理本地数据的风险
+      try {
+        if (navigator.storage?.persisted) {
+          let persisted = await navigator.storage.persisted();
+          if (!persisted && navigator.storage.persist) persisted = await navigator.storage.persist();
+          if (active) setStoragePersisted(persisted);
+        }
+      } catch {
+        // 不支持时忽略
+      }
 
       if (diskSupported) {
         const savedHandle = await getSavedDiskHandle();
@@ -217,7 +413,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           setSavedDiskName(savedHandle.name);
           const granted = await ensureDiskPermission(savedHandle, false);
           if (granted && active) {
-            setDiskHandle(savedHandle);
+            attachDiskHandle(savedHandle);
             const [diskData, diskAssets] = await Promise.all([
               readVaultFromDisk(savedHandle),
               syncAssetsFromDiskToIdb(savedHandle),
@@ -230,9 +426,21 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
               }
             }
             if (diskData && active) {
-              setState(diskData);
-              setActiveNoteId(diskData.notes[0]?.id ?? null);
-              await saveVaultToIdb(diskData);
+              // 合并而非直接覆盖：保留尚未落盘的浏览器端编辑，同时接收外部编辑器对 .md 的修改
+              const { state: merged, needsDiskWrite } = reconcileVaultWithDisk(
+                stateRef.current,
+                diskData,
+                'reopen',
+              );
+              stateRef.current = merged;
+              setState(merged);
+              setActiveNoteId(merged.notes[0]?.id ?? null);
+              pendingIdbRef.current = merged;
+              flushIdb();
+              if (needsDiskWrite) {
+                pendingDiskRef.current = merged;
+                flushDisk();
+              }
             }
           } else if (active) {
             setDiskNeedReconnect(true);
@@ -243,10 +451,9 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     })();
     return () => {
       active = false;
-      if (diskWriteTimerRef.current) window.clearTimeout(diskWriteTimerRef.current);
       Object.values(assetUrlsRef.current).forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [diskSupported, hydrateAssetUrls]);
+  }, [attachDiskHandle, diskSupported, flushDisk, flushIdb, hydrateAssetUrls]);
 
   // 全局快捷键 Ctrl+K / Cmd+K 唤起跨项目快搜（捕获阶段拦截，避免与站内全局命令面板冲突）
   useEffect(() => {
@@ -261,24 +468,27 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, []);
 
-  // 统一本地持久化（IndexedDB 实时落库 + 若已绑定硬盘目录则防抖写入真实 .md 文件）
+  // 统一本地持久化：IndexedDB 节流保存（≤400ms）+ 若已绑定硬盘目录则防抖增量写入真实 .md 文件
   const persistState = useCallback(
     (next: VaultState, immediateDisk = false) => {
+      stateRef.current = next;
       setState(next);
-      void saveVaultToIdb(next);
-      if (!diskHandle) return;
-      if (diskWriteTimerRef.current) window.clearTimeout(diskWriteTimerRef.current);
-      const flush = () => {
-        void writeVaultToDisk(diskHandle, next).catch((err) => {
-          onNotify(
-            `${pick('硬盘写入提示：', 'Disk write note: ')}${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      };
-      if (immediateDisk) flush();
-      else diskWriteTimerRef.current = window.setTimeout(flush, 450);
+      pendingIdbRef.current = next;
+      if (immediateDisk) {
+        flushIdb();
+      } else if (!idbTimerRef.current) {
+        idbTimerRef.current = window.setTimeout(flushIdb, 400);
+      }
+      if (!diskHandleRef.current) return;
+      pendingDiskRef.current = next;
+      if (immediateDisk) {
+        flushDisk();
+      } else {
+        if (diskWriteTimerRef.current) window.clearTimeout(diskWriteTimerRef.current);
+        diskWriteTimerRef.current = window.setTimeout(flushDisk, 800);
+      }
     },
-    [diskHandle, onNotify, pick],
+    [flushDisk, flushIdb],
   );
 
   // 为指定笔记保存历史版本快照（手动/自动/回滚前保护）
@@ -340,31 +550,50 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     [activeNote, appendSnapshot, persistState, state],
   );
 
-  // 绑定新的本地硬盘文件夹
+  /** 将硬盘目录内容与当前浏览器数据合并后写回两端 */
+  const adoptDiskFolder = async (handle: DiskDirectoryHandle, mode: 'bind' | 'reopen') => {
+    flushIdb();
+    const existing = await readVaultFromDisk(handle);
+    await syncAssetsFromDiskToIdb(handle);
+    const assets = await refreshAssetsFromIdb();
+    attachDiskHandle(handle);
+    if (existing) {
+      const { state: merged, needsDiskWrite } = reconcileVaultWithDisk(stateRef.current, existing, mode);
+      stateRef.current = merged;
+      setState(merged);
+      if (!merged.notes.some((n) => n.id === activeNoteId)) {
+        setActiveNoteId(merged.notes[0]?.id ?? null);
+      }
+      pendingIdbRef.current = merged;
+      flushIdb();
+      if (needsDiskWrite) {
+        pendingDiskRef.current = merged;
+        flushDisk();
+      }
+    } else {
+      pendingDiskRef.current = stateRef.current;
+      flushDisk();
+    }
+    await diskQueueRef.current;
+    await writeAllAssetsToDisk(handle, assets);
+    return existing;
+  };
+
+  // 绑定新的本地硬盘文件夹（与现有笔记合并，不会丢弃浏览器中已有的内容）
   const handleBindDiskFolder = async () => {
     try {
       const handle = await pickDiskDirectory();
-      setDiskHandle(handle);
       setSavedDiskName(handle.name);
       setDiskNeedReconnect(false);
-
-      const existing = await readVaultFromDisk(handle);
+      const existing = await adoptDiskFolder(handle, 'bind');
       if (existing) {
-        await syncAssetsFromDiskToIdb(handle);
-        await refreshAssetsFromIdb();
-        setState(existing);
-        setActiveNoteId(existing.notes[0]?.id ?? null);
-        await saveVaultToIdb(existing);
         onNotify(
           pick(
-            `已连接本地目录「${handle.name}」，读取 ${existing.projects.length} 个项目 / ${existing.notes.length} 篇 .md 笔记`,
-            `Connected folder "${handle.name}" (${existing.notes.length} notes)`,
+            `已连接本地目录「${handle.name}」，与现有笔记合并后共 ${stateRef.current.projects.length} 个项目 / ${stateRef.current.notes.length} 篇笔记`,
+            `Connected folder "${handle.name}" (${stateRef.current.notes.length} notes after merge)`,
           ),
         );
       } else {
-        await writeVaultToDisk(handle, state);
-        const assets = await listAssetsFromIdb();
-        await writeAllAssetsToDisk(handle, assets);
         onNotify(
           pick(
             `已绑定目录「${handle.name}」，现有笔记与图片已自动落盘为真实 .md / _assets`,
@@ -390,22 +619,20 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
       onNotify(pick('未授予本地目录读写权限', 'Directory permission denied'));
       return;
     }
-    setDiskHandle(saved);
     setDiskNeedReconnect(false);
-    const existing = await readVaultFromDisk(saved);
-    await syncAssetsFromDiskToIdb(saved);
-    await refreshAssetsFromIdb();
-    if (existing) {
-      setState(existing);
-      setActiveNoteId(existing.notes[0]?.id ?? null);
-      await saveVaultToIdb(existing);
+    try {
+      await adoptDiskFolder(saved, 'reopen');
+      onNotify(pick(`已恢复直连本地目录「${saved.name}」`, `Reconnected "${saved.name}"`));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
     }
-    onNotify(pick(`已恢复直连本地目录「${saved.name}」`, `Reconnected "${saved.name}"`));
   };
 
   const handleDisconnectDisk = async () => {
+    flushDisk();
+    await diskQueueRef.current;
     await clearSavedDiskHandle();
-    setDiskHandle(null);
+    attachDiskHandle(null);
     setSavedDiskName(null);
     setDiskNeedReconnect(false);
     onNotify(pick('已断开硬盘直连（原硬盘 .md 文件已完整保留）', 'Disconnected disk folder'));
@@ -551,13 +778,19 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     onNotify(pick('已删除自定义模板', 'Custom template deleted'));
   };
 
+  const updateNoteById = (noteId: string, patch: Partial<VaultNote>) => {
+    const curr = stateRef.current;
+    if (!curr.notes.some((n) => n.id === noteId)) return;
+    const now = new Date().toISOString();
+    const nextNotes = curr.notes.map((n) =>
+      n.id === noteId ? { ...n, ...patch, updatedAt: now } : n,
+    );
+    persistState({ ...curr, notes: nextNotes });
+  };
+
   const updateActiveNote = (patch: Partial<VaultNote>) => {
     if (!activeNote) return;
-    const now = new Date().toISOString();
-    const nextNotes = state.notes.map((n) =>
-      n.id === activeNote.id ? { ...n, ...patch, updatedAt: now } : n,
-    );
-    persistState({ ...state, notes: nextNotes });
+    updateNoteById(activeNote.id, patch);
   };
 
   // 软删除 -> 移入本地回收站（30 天可一键恢复）
@@ -706,8 +939,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   };
 
   // 双向链接跳转（若目标笔记不存在则自动在当前项目创建）
-  const handleWikiLinkClick = useCallback(
-    (targetTitle: string) => {
+  const handleWikiLinkClick = (targetTitle: string) => {
       const matched = findNoteByWikiTarget(targetTitle, state.notes);
       if (matched) {
         selectNoteWithAutoSnapshot(matched.id);
@@ -716,9 +948,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
       }
       handleCreateNote(undefined, targetTitle.trim());
       onNotify(pick(`未找到同名笔记，已为你新建「${targetTitle.trim()}」`, `Created linked note "${targetTitle.trim()}"`));
-    },
-    [onNotify, pick, selectNoteWithAutoSnapshot, state.notes],
-  );
+  };
 
   // 检测编辑器光标前是否正在输入 [[双链
   const detectWikiTrigger = (value: string, cursorPos: number) => {
@@ -748,7 +978,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
   const applyWikiSuggestion = (targetNote: VaultNote) => {
     if (!activeNote || !wikiSuggest) return;
-    const curr = activeNote.content;
+    const curr = stateRef.current.notes.find((n) => n.id === activeNote.id)?.content ?? activeNote.content;
     const inserted = `[[${targetNote.title}]]`;
     const nextContent =
       curr.slice(0, wikiSuggest.startIdx) + inserted + curr.slice(wikiSuggest.endIdx);
@@ -764,18 +994,21 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     }, 10);
   };
 
-  const insertSnippet = (snippet: string, triggerWikiAfter = false) => {
-    if (!activeNote) return;
+  const insertSnippet = (snippet: string, triggerWikiAfter = false, targetNoteId?: string) => {
+    const noteId = targetNoteId ?? activeNote?.id;
+    if (!noteId) return;
+    // 读取最新内容：图片压缩等异步操作期间用户可能继续输入，不能用旧快照覆盖
+    const curr = stateRef.current.notes.find((n) => n.id === noteId)?.content;
+    if (curr === undefined) return;
     const el = textareaRef.current;
-    const curr = activeNote.content;
-    if (!el) {
-      updateActiveNote({ content: `${curr}\n${snippet}` });
+    if (!el || noteId !== activeNote?.id) {
+      updateNoteById(noteId, { content: `${curr}\n${snippet}` });
       return;
     }
     const start = el.selectionStart ?? curr.length;
     const end = el.selectionEnd ?? curr.length;
     const nextContent = curr.slice(0, start) + snippet + curr.slice(end);
-    updateActiveNote({ content: nextContent });
+    updateNoteById(noteId, { content: nextContent });
     const pos = start + snippet.length;
     window.setTimeout(() => {
       el.focus();
@@ -809,16 +1042,22 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     onNotify(`${pick('汇总报告已存入本地硬盘：', 'Saved summary to disk: ')}${rel}`);
   };
 
-  const handleSyncComplete = async (nextState: VaultState, _report: SyncReport) => {
-    setState(nextState);
-    await saveVaultToIdb(nextState);
+  const handleSyncComplete = async (
+    nextState: VaultState,
+    _report: SyncReport,
+    syncedFrom: VaultState,
+  ) => {
+    // 合并同步期间用户的新编辑，避免同步结果覆盖掉这段时间写的内容
+    const merged = mergeEditsDuringSync(syncedFrom, stateRef.current, nextState);
+    persistState(merged, true);
     const assets = await refreshAssetsFromIdb();
-    if (diskHandle) {
-      await writeVaultToDisk(diskHandle, nextState);
-      await writeAllAssetsToDisk(diskHandle, assets);
+    const handle = diskHandleRef.current;
+    if (handle) {
+      await diskQueueRef.current;
+      await writeAllAssetsToDisk(handle, assets);
     }
-    if (!nextState.notes.some((n) => n.id === activeNoteId)) {
-      setActiveNoteId(nextState.notes[0]?.id ?? null);
+    if (!merged.notes.some((n) => n.id === activeNoteId)) {
+      setActiveNoteId(merged.notes[0]?.id ?? null);
     }
   };
 
@@ -881,10 +1120,11 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
   /** Markdown 模式下插入图片文本 */
   const handleInsertLocalImages = async (files: FileList | File[]) => {
+    const targetNoteId = activeNote?.id;
     const results = await uploadLocalImageFiles(files);
-    if (results.length === 0) return;
+    if (results.length === 0 || !targetNoteId) return;
     const snippets = results.map((r) => `![${r.alt}](${r.vaultSrc})`);
-    insertSnippet(`\n${snippets.join('\n\n')}\n`);
+    insertSnippet(`\n${snippets.join('\n\n')}\n`, false, targetNoteId);
   };
 
   const handleEditorPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -945,14 +1185,18 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
   const handlePrintActiveNotePdf = async () => {
     if (!activeNote) return;
+    // 手机端需在点击事件中同步打开新标签页，否则会被拦截
+    const targetWindow = openMobilePrintWindow();
     const projName = projMap.get(activeNote.projectId)?.name ?? '未分组';
     try {
       await exportMarkdownToPrintPdf({
+        targetWindow,
         title: activeNote.title,
         subtitle: `${projName} · ${activeNote.date}${activeNote.tags.length ? ` · ${activeNote.tags.map((t) => `#${t}`).join(' ')}` : ''}`,
         markdown: activeNote.content,
       });
     } catch (err) {
+      targetWindow?.close();
       onNotify(err instanceof Error ? err.message : String(err));
     }
   };
@@ -1140,6 +1384,52 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           </button>
         </div>
       </div>
+
+      {/* 本地数据安全提醒：未获得持久存储、未绑定硬盘且近期未同步时提示（iPhone Safari 可能清除 7 天未访问网站的数据） */}
+      {storagePersisted === false &&
+        !diskHandle &&
+        !persistHintDismissed &&
+        (!state.lastSyncedAt ||
+          Date.now() - Date.parse(state.lastSyncedAt) > 3 * 24 * 60 * 60 * 1000) && (
+          <div className="flex flex-col gap-2 rounded-2xl border border-amber-400/30 bg-amber-500/10 px-3.5 py-2.5 text-[11px] text-amber-100 sm:flex-row sm:items-center">
+            <span className="min-w-0 flex-1 leading-relaxed">
+              {pick(
+                '当前浏览器未授予持久存储，笔记仅保存在本机浏览器中（iPhone Safari 可能在 7 天未访问后自动清除）。建议开启 COS 加密同步，或定期导出整库 ZIP 备份。',
+                'This browser has not granted persistent storage; notes live only in this browser (iPhone Safari may clear data after 7 days without visits). Enable COS sync or export a ZIP backup regularly.',
+              )}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMainTab('sync')}
+                className="rounded-lg border border-amber-300/50 bg-amber-400/20 px-2.5 py-1.5 font-semibold text-amber-50 hover:bg-amber-400/30 cursor-pointer"
+              >
+                {pick('去设置同步', 'Set up sync')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExportFullZip()}
+                className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-amber-50 hover:bg-white/10 cursor-pointer"
+              >
+                {pick('导出 ZIP', 'Export ZIP')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPersistHintDismissed(true);
+                  try {
+                    window.sessionStorage.setItem(PERSIST_HINT_DISMISS_KEY, '1');
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="rounded-lg px-2 py-1.5 text-amber-200/80 hover:text-white cursor-pointer"
+              >
+                {pick('知道了', 'Dismiss')}
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* 主视图分流 */}
       {mainTab === 'summary' ? (
@@ -1545,18 +1835,11 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                       onChange={(e) => updateActiveNote({ date: e.target.value })}
                       className="font-mono-tabular rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none"
                     />
-                    <input
-                      value={activeNote.tags.join(', ')}
-                      onChange={(e) =>
-                        updateActiveNote({
-                          tags: e.target.value
-                            .split(/[,，\s]+/)
-                            .map((s) => s.replace(/^#/, '').trim())
-                            .filter(Boolean),
-                        })
-                      }
+                    <TagsInput
+                      noteId={activeNote.id}
+                      tags={activeNote.tags}
+                      onCommit={(tags) => updateActiveNote({ tags })}
                       placeholder={pick('标签（逗号分隔，如 bug, PLC）', 'Tags (comma-separated)')}
-                      className="rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-indigo-100 placeholder-slate-500 outline-none"
                     />
                   </div>
                 </div>
@@ -1702,6 +1985,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                       insertingImg={insertingImg}
                       onChangeMarkdown={(nextMd) => updateActiveNote({ content: nextMd })}
                       onUploadLocalImages={uploadLocalImageFiles}
+                      onRequestMarkdownMode={() => handleChangeEditorView('write')}
                     />
                   ) : (
                     <>
@@ -1787,8 +2071,12 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                             }}
                             onKeyDown={(e) => {
                               if (!wikiSuggest) return;
+                              // 中文输入法组字期间的回车/方向键交给输入法处理
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                               if (e.key === 'Escape') {
                                 e.preventDefault();
+                                // 阻止冒泡，否则会触发外层工具箱的 Esc 关闭
+                                e.stopPropagation();
                                 setWikiSuggest(null);
                               } else if (e.key === 'ArrowDown' && wikiCandidates.length > 0) {
                                 e.preventDefault();
@@ -1833,7 +2121,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                           />
                         )}
                         {editorView !== 'write' && (
-                          <div className="max-h-[440px] overflow-y-auto bg-[#070a14]/75 p-4">
+                          <div className="bg-[#070a14]/75 p-4 md:max-h-[440px] md:overflow-y-auto">
                             <MarkdownRenderer
                               markdown={activeNote.content}
                               resolveImageSrc={resolveVaultImageSrc}

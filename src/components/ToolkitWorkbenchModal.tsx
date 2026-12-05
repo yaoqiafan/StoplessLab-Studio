@@ -141,7 +141,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={locale === 'zh' ? activeTool.name : activeTool.nameEn}
-            className={`flex flex-col overflow-hidden bg-[#090c17]/98 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)] transition-all ${
+            className={`toolkit-workbench flex flex-col overflow-hidden bg-[#090c17]/98 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)] transition-all ${
               expanded
                 ? 'h-[100dvh] w-full rounded-none border-0 sm:h-[96vh] sm:w-[98vw] sm:max-w-none sm:rounded-3xl sm:border sm:border-white/15'
                 : 'h-[100dvh] w-full rounded-none border-0 sm:h-[90vh] sm:w-full sm:max-w-6xl sm:rounded-3xl sm:border sm:border-white/15'
@@ -176,7 +176,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyDeepLink}
-                  className="inline-flex h-8 sm:h-auto items-center justify-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-300/40 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex h-10 min-w-10 sm:min-w-0 sm:h-auto items-center justify-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-300/40 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
                   title={pick('复制此工具的直达书签链接', 'Copy direct bookmark link')}
                 >
                   <Link2 className="h-3.5 w-3.5 text-sky-300" />
@@ -222,7 +222,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                   type="button"
                   onClick={onClose}
                   aria-label={pick('关闭工具箱', 'Close workbench')}
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                  className="flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -242,7 +242,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                     }}
                     type="button"
                     onClick={() => onSelectTool(tool.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
                       isActive
                         ? 'bg-gradient-to-r from-sky-200 via-white to-indigo-200 text-[#05060B] font-semibold shadow-[0_0_16px_rgba(56,189,248,0.3)]'
                         : 'border border-white/10 bg-white/[0.04] text-slate-300'
@@ -266,7 +266,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
             {/* 主工作区：左侧活跃工具画布 + 右侧可向右收起折叠的工具列表（桌面端） */}
             <div className="relative flex min-h-0 flex-1 overflow-hidden">
               {/* 活跃工具渲染区（手机端防背景联动滚动 + 底部安全区留白） */}
-              <div className="flex-1 min-w-0 overflow-y-auto overscroll-contain p-3.5 pb-8 sm:p-6">
+              <div className="flex-1 min-w-0 overflow-y-auto overscroll-contain p-3.5 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:p-6">
                 <Suspense
                   fallback={
                     <div className="flex h-64 flex-col items-center justify-center gap-3 text-slate-400">

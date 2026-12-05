@@ -13,7 +13,11 @@ import {
 } from 'lucide-react';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
 import { useLocale } from '../../i18n/LocaleContext';
-import { exportMarkdownToPrintPdf, exportSummaryWithAssetsZip } from './exportUtils';
+import {
+  exportMarkdownToPrintPdf,
+  exportSummaryWithAssetsZip,
+  openMobilePrintWindow,
+} from './exportUtils';
 import {
   collectAllTags,
   extractAllTasks,
@@ -149,13 +153,16 @@ export const VaultSummaryView: React.FC<VaultSummaryViewProps> = ({
 
   const handlePrintPdf = async () => {
     if (!activeMarkdown) return;
+    const targetWindow = openMobilePrintWindow();
     try {
       await exportMarkdownToPrintPdf({
+        targetWindow,
         title: summaryFileName.replace(/\.md$/i, ''),
         subtitle: pick('本地项目笔记本 · 汇总报告（纯本地渲染）', 'Local Project Vault · Summary Report'),
         markdown: activeMarkdown,
       });
     } catch (err) {
+      targetWindow?.close();
       onNotify(err instanceof Error ? err.message : String(err));
     }
   };

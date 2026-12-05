@@ -21,7 +21,8 @@ import type { SyncReport, VaultState, VaultSyncSettings } from './types';
 
 interface VaultSyncViewProps {
   state: VaultState;
-  onSyncComplete: (nextState: VaultState, report: SyncReport) => Promise<void>;
+  /** syncedFrom：发起同步时的本地数据快照，用于合并同步期间用户的新编辑 */
+  onSyncComplete: (nextState: VaultState, report: SyncReport, syncedFrom: VaultState) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -126,13 +127,14 @@ export const VaultSyncView: React.FC<VaultSyncViewProps> = ({
         };
       }
 
+      const syncedFrom = state;
       const { nextState, report } = await runEncryptedCosSync({
         creds,
         passphrase,
-        localState: state,
+        localState: syncedFrom,
       });
 
-      await onSyncComplete(nextState, report);
+      await onSyncComplete(nextState, report, syncedFrom);
       setLastReport(report);
       onNotify(
         pick(
@@ -340,7 +342,7 @@ export const VaultSyncView: React.FC<VaultSyncViewProps> = ({
             </div>
             <div>
               <label className="block text-[11px] text-slate-400">
-                {pick('子账号 SecretKey（仅存本机浏览器）*', 'Sub-Account SecretKey *')}
+                {pick('子账号 SecretKey（默认仅保存到关闭标签页）*', 'Sub-Account SecretKey (kept for this tab session) *')}
               </label>
               <div className="relative mt-1">
                 <input
@@ -414,7 +416,7 @@ export const VaultSyncView: React.FC<VaultSyncViewProps> = ({
           />
           <Lock className="h-3 w-3 text-slate-500" />
           <span>
-            {pick('仅在本机浏览器记住口令（公用电脑请勿勾选）', 'Remember passphrase on this browser only')}
+            {pick('在本机浏览器长期记住口令与 SecretKey（明文保存，公用电脑请勿勾选）', 'Remember passphrase & SecretKey on this browser (stored in plain text)')}
           </span>
         </label>
 

@@ -20,6 +20,8 @@ export interface VaultNote {
   pinned?: boolean;
   content: string;
   fileName?: string;
+  /** 从外部 .md 导入时原有的 YAML 头信息（原样保留回写，兼容 Obsidian 等编辑器） */
+  frontmatterRaw?: string;
   createdAt: string;
   updatedAt: string;
 }

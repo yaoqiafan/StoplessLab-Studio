@@ -146,6 +146,8 @@ export const VaultQuickSearchModal: React.FC<VaultQuickSearchModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      // 中文输入法组字期间的回车/方向键交给输入法
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -189,7 +191,7 @@ export const VaultQuickSearchModal: React.FC<VaultQuickSearchModalProps> = ({
               '跨项目秒搜标题、正文、#标签、待办事项...',
               'Search titles, body, #tags, tasks across all projects...',
             )}
-            className="w-full bg-transparent text-sm text-white placeholder-slate-500 outline-none"
+            className="vault-portal-input w-full bg-transparent text-sm text-white placeholder-slate-500 outline-none"
           />
           <button
             type="button"

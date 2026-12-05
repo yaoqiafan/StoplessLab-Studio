@@ -357,7 +357,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     }
 
     // Headings
-    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
       const text = headingMatch[2];
@@ -502,11 +502,13 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
 
     // Paragraph (collect consecutive text lines)
     const paraLines: string[] = [];
+    // 首行无条件收入，避免无法识别的行（如 #标签、#####）导致死循环
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
+      (paraLines.length === 0 ||
       !lines[i].trim().startsWith('```') &&
-      !lines[i].trim().startsWith('#') &&
+      !/^#{1,6}\s+\S/.test(lines[i].trim()) &&
       !lines[i].trim().startsWith('>') &&
       !/^[-*+]\s+/.test(lines[i].trim()) &&
       !/^\d+\.\s+/.test(lines[i].trim()) &&
@@ -515,7 +517,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         lines[i].includes('|') &&
         i + 1 < lines.length &&
         isTableSeparator(lines[i + 1])
-      )
+      ))
     ) {
       paraLines.push(lines[i].trim());
       i += 1;

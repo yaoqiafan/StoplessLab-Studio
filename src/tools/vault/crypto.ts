@@ -10,6 +10,37 @@ const PBKDF2_ITERATIONS = 200_000;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+/**
+ * 一次同步内的派生密钥缓存：PBKDF2 20 万次迭代在手机上单次约 0.1~0.3 秒，
+ * 原实现每个文件都重新派生，几百篇笔记的同步要好几分钟。
+ * - 加密：同一次同步复用一个随机 salt（每个文件仍使用独立随机 IV，AES-GCM 安全性不受影响）
+ * - 解密：按 salt 缓存派生结果
+ * 密文格式保持 SLV1 不变，新旧版本互相兼容。同步结束后调用 clearCryptoSession() 清空。
+ */
+const keyCache = new Map<string, Promise<CryptoKey>>();
+let sessionSalt: { passphrase: string; salt: Uint8Array<ArrayBuffer> } | null = null;
+
+function toHexStr(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function getCachedKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  const cacheKey = `${toHexStr(salt)}:${passphrase}`;
+  let p = keyCache.get(cacheKey);
+  if (!p) {
+    if (keyCache.size >= 64) keyCache.clear();
+    p = deriveAesKey(passphrase, salt);
+    keyCache.set(cacheKey, p);
+    p.catch(() => keyCache.delete(cacheKey));
+  }
+  return p;
+}
+
+export function clearCryptoSession(): void {
+  keyCache.clear();
+  sessionSalt = null;
+}
+
 async function deriveAesKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   const baseKey = await crypto.subtle.importKey(
     'raw',
@@ -39,12 +70,16 @@ export async function encryptBytesPayload(
   if (!passphrase || passphrase.length < 4) {
     throw new Error('请先输入至少 4 位端到端加密同步口令');
   }
-  const salt = new Uint8Array(new ArrayBuffer(16));
+  if (!sessionSalt || sessionSalt.passphrase !== passphrase) {
+    const freshSalt = new Uint8Array(new ArrayBuffer(16));
+    crypto.getRandomValues(freshSalt);
+    sessionSalt = { passphrase, salt: freshSalt };
+  }
+  const salt = sessionSalt.salt;
   const iv = new Uint8Array(new ArrayBuffer(12));
-  crypto.getRandomValues(salt);
   crypto.getRandomValues(iv);
 
-  const key = await deriveAesKey(passphrase, salt);
+  const key = await getCachedKey(passphrase, salt);
   const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes);
   const cipherBytes = new Uint8Array(cipherBuf);
 
@@ -76,7 +111,7 @@ export async function decryptBytesPayload(
   const ciphertext = new Uint8Array(new ArrayBuffer(bytes.length - 32));
   ciphertext.set(bytes.subarray(32));
 
-  const key = await deriveAesKey(passphrase, salt);
+  const key = await getCachedKey(passphrase, salt);
   try {
     const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
     const out = new Uint8Array(new ArrayBuffer(plainBuf.byteLength));

@@ -381,3 +381,18 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/*
+ * 手机端：iOS Safari 会在聚焦字号 < 16px 的输入框时自动放大整页，
+ * 工具箱内所有可编辑区域在小屏统一使用 16px（非 @layer 样式，优先级高于 Tailwind 工具类）。
+ */
+@media (max-width: 767px) {
+  .toolkit-workbench input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  .toolkit-workbench textarea,
+  .toolkit-workbench select,
+  .toolkit-workbench [contenteditable='true'],
+  .vault-portal-input {
+    font-size: 16px;
+  }
+}
+

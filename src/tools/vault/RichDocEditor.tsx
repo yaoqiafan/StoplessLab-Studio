@@ -49,6 +49,7 @@ import { MermaidDiagram } from '../../components/MermaidDiagram';
 import { useLocale } from '../../i18n/LocaleContext';
 import {
   markdownToEditorHtml,
+  normalizeMarkdownForCompare,
   tiptapJsonToMarkdown,
   type EditorJsonNode,
 } from './markdownBridge';
@@ -70,6 +71,13 @@ interface RichDocEditorProps {
   insertingImg: boolean;
   onChangeMarkdown: (nextMarkdown: string) => void;
   onUploadLocalImages: (files: FileList | File[]) => Promise<InsertedLocalImage[]>;
+  /** 笔记含文档模式无法无损保留的格式时，提示用户切换到 Markdown 源码模式 */
+  onRequestMarkdownMode?: () => void;
+}
+
+/** 输入法（中文拼音等）正在组字时的按键不应触发菜单选择 */
+function isImeComposing(e: KeyboardEvent): boolean {
+  return e.isComposing || e.keyCode === 229;
 }
 
 /** 扩展图片节点：保留 data-vault-src 相对路径，预览显示本地 blob URL，保存时还原为 ../_assets/xxx.webp */
@@ -177,6 +185,7 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
   insertingImg,
   onChangeMarkdown,
   onUploadLocalImages,
+  onRequestMarkdownMode,
 }) => {
   const { pick } = useLocale();
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -197,6 +206,25 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [, setSelectionTick] = useState(0);
+  // 无损校验未通过（含无法保留的格式）时为 true：编辑器转为只读，绝不回写 Markdown
+  const [lossy, setLossy] = useState(false);
+  const lossyRef = useRef(false);
+  const [slashPos, setSlashPos] = useState<{
+    left: number;
+    width: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  } | null>(null);
+
+  /** 校验「Markdown -> 文档 -> Markdown」是否只存在纯排版差异 */
+  const verifyLossless = useCallback((ed: Editor, md: string) => {
+    const roundTrip = tiptapJsonToMarkdown(ed.getJSON() as EditorJsonNode);
+    const ok = normalizeMarkdownForCompare(roundTrip) === normalizeMarkdownForCompare(md);
+    lossyRef.current = !ok;
+    setLossy(!ok);
+    if (ed.isEditable !== ok) ed.setEditable(ok, false);
+  }, []);
 
   const slashMenuRef = useRef(slashMenu);
   slashMenuRef.current = slashMenu;
@@ -225,7 +253,9 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
     extensions: [
       StarterKit.configure({
         codeBlock: false,
-        heading: { levels: [1, 2, 3, 4] },
+        // 下划线无标准 Markdown 语法，禁用以免保存时静默丢失
+        underline: false,
+        heading: { levels: [1, 2, 3, 4, 5, 6] },
         link: { openOnClick: false },
       }),
       VaultCodeBlockExtension,
@@ -246,10 +276,14 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
       }),
     ],
     content: markdownToEditorHtml(markdown, resolveImageSrc),
+    onCreate: ({ editor: ed }) => {
+      verifyLossless(ed, markdown);
+    },
     onSelectionUpdate: () => {
       setSelectionTick((n) => n + 1);
     },
     onUpdate: ({ editor: ed }) => {
+      if (lossyRef.current) return;
       const nextMd = tiptapJsonToMarkdown(ed.getJSON() as EditorJsonNode);
       if (nextMd !== lastEmittedMdRef.current) {
         lastEmittedMdRef.current = nextMd;
@@ -335,9 +369,10 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
       lastEmittedMdRef.current = markdown;
       const html = markdownToEditorHtml(markdown, resolveImageSrcRef.current);
       editor.commands.setContent(html, { emitUpdate: false });
+      verifyLossless(editor, markdown);
       setSlashMenu(null);
     }
-  }, [editor, markdown, noteId]);
+  }, [editor, markdown, noteId, verifyLossless]);
 
   // 本地图片 blob URL 异步就绪后，刷新文档中尚未显示的图片节点
   useEffect(() => {
@@ -355,6 +390,8 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
     });
     if (changed) {
       tr.setMeta('addToHistory', false);
+      // 仅刷新显示用的 blob 地址，不算用户编辑，不触发回写
+      tr.setMeta('preventUpdate', true);
       editor.view.dispatch(tr);
     }
   }, [assetUrls, editor]);
@@ -560,17 +597,20 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
   useEffect(() => {
     if (!slashMenu) return;
     const onKey = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
         setSlashMenu(null);
       } else if (e.key === 'ArrowDown' && filteredSlashItems.length > 0) {
         e.preventDefault();
+        e.stopPropagation();
         setSlashMenu((prev) =>
           prev ? { ...prev, activeIdx: (prev.activeIdx + 1) % filteredSlashItems.length } : null,
         );
       } else if (e.key === 'ArrowUp' && filteredSlashItems.length > 0) {
         e.preventDefault();
+        e.stopPropagation();
         setSlashMenu((prev) =>
           prev
             ? {
@@ -581,13 +621,60 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
             : null,
         );
       } else if (e.key === 'Enter' && filteredSlashItems[slashMenu.activeIdx]) {
+        // 捕获阶段阻断，避免编辑器再处理一次回车而多插入空行
         e.preventDefault();
+        e.stopPropagation();
         filteredSlashItems[slashMenu.activeIdx].run();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [filteredSlashItems, slashMenu]);
+
+  // 斜杠菜单跟随光标浮动定位（兼容手机软键盘弹出后的可视区域）
+  useEffect(() => {
+    if (!slashMenu || !editor) {
+      setSlashPos(null);
+      return;
+    }
+    const place = () => {
+      let coords: { top: number; bottom: number; left: number };
+      try {
+        coords = editor.view.coordsAtPos(slashMenu.to);
+      } catch {
+        return;
+      }
+      const vv = window.visualViewport;
+      const viewTop = vv?.offsetTop ?? 0;
+      const viewHeight = vv?.height ?? window.innerHeight;
+      const viewWidth = vv?.width ?? window.innerWidth;
+      const width = Math.min(440, viewWidth - 16);
+      const left = Math.max(8, Math.min(coords.left, viewWidth - width - 8));
+      const spaceBelow = viewTop + viewHeight - coords.bottom - 8;
+      const spaceAbove = coords.top - viewTop - 8;
+      if (spaceBelow >= 220 || spaceBelow >= spaceAbove) {
+        setSlashPos({ left, width, top: coords.bottom + 6, maxHeight: Math.max(140, spaceBelow - 6) });
+      } else {
+        setSlashPos({
+          left,
+          width,
+          bottom: window.innerHeight - coords.top + 6,
+          maxHeight: Math.max(140, spaceAbove - 6),
+        });
+      }
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    window.visualViewport?.addEventListener('resize', place);
+    window.visualViewport?.addEventListener('scroll', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      window.visualViewport?.removeEventListener('resize', place);
+      window.visualViewport?.removeEventListener('scroll', place);
+    };
+  }, [editor, slashMenu]);
 
   const projMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const linkableNotes = useMemo(
@@ -599,7 +686,7 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
 
   const inTable = editor.isActive('table');
   const toolBtnCls = (active?: boolean) =>
-    `rounded-lg p-1.5 cursor-pointer transition-colors ${
+    `inline-flex min-h-9 min-w-9 items-center justify-center md:min-h-0 md:min-w-0 rounded-lg p-1.5 cursor-pointer transition-colors ${
       active
         ? 'bg-indigo-400/25 text-white ring-1 ring-indigo-300/50'
         : 'text-slate-300 hover:bg-white/10 hover:text-white'
@@ -618,13 +705,16 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
       />
 
       {/* 所见即所得 Word / 飞书风格格式栏 */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-white/10 bg-white/[0.02] px-3 py-2">
+      <div
+        aria-disabled={lossy}
+        className={`flex flex-wrap items-center gap-1 border-b border-white/10 bg-white/[0.02] px-3 py-2 ${lossy ? 'pointer-events-none opacity-40' : ''}`}
+      >
         <button
           type="button"
           onClick={() => editor.chain().focus().undo().run()}
           disabled={!editor.can().undo()}
           title={pick('撤销 (Ctrl+Z)', 'Undo')}
-          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
+          className="inline-flex min-h-9 min-w-9 items-center justify-center md:min-h-0 md:min-w-0 rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
         >
           <Undo2 className="h-3.5 w-3.5" />
         </button>
@@ -633,7 +723,7 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
           onClick={() => editor.chain().focus().redo().run()}
           disabled={!editor.can().redo()}
           title={pick('重做 (Ctrl+Y)', 'Redo')}
-          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
+          className="inline-flex min-h-9 min-w-9 items-center justify-center md:min-h-0 md:min-w-0 rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
         >
           <Redo2 className="h-3.5 w-3.5" />
         </button>
@@ -897,9 +987,20 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
         </div>
       )}
 
-      {/* / 斜杠快捷插入菜单（类似飞书 / Notion） */}
-      {slashMenu && (
-        <div className="border-b border-sky-400/30 bg-[#0b1124] px-3 py-2.5">
+      {/* / 斜杠快捷插入菜单（类似飞书 / Notion，跟随光标浮动） */}
+      {slashMenu && slashPos && typeof document !== 'undefined' && createPortal(
+        <div
+          onMouseDown={(e) => e.preventDefault()}
+          style={{
+            position: 'fixed',
+            left: slashPos.left,
+            width: slashPos.width,
+            top: slashPos.top,
+            bottom: slashPos.bottom,
+            maxHeight: Math.min(slashPos.maxHeight, 340),
+          }}
+          className="z-[210] overflow-y-auto overscroll-contain rounded-2xl border border-sky-400/30 bg-[#0b1124]/98 px-3 py-2.5 shadow-[0_18px_50px_rgba(0,0,0,0.7)] backdrop-blur-md"
+        >
           <div className="mb-1.5 flex items-center justify-between text-[11px]">
             <span className="font-semibold text-sky-200">
               {pick('快捷插入菜单（/）', 'Quick Insert (/)')}
@@ -946,11 +1047,32 @@ export const RichDocEditor: React.FC<RichDocEditorProps> = ({
               })}
             </div>
           )}
+        </div>,
+        document.body,
+      )}
+
+      {lossy && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-amber-400/30 bg-amber-500/10 px-3.5 py-2 text-[11px] text-amber-100">
+          <span className="min-w-0 flex-1">
+            {pick(
+              '此笔记包含文档模式无法无损保留的 Markdown 格式，为防止改坏原文已切换为只读预览。',
+              'This note contains Markdown that Doc mode cannot preserve losslessly; shown read-only to protect the source.',
+            )}
+          </span>
+          {onRequestMarkdownMode && (
+            <button
+              type="button"
+              onClick={onRequestMarkdownMode}
+              className="shrink-0 rounded-lg border border-amber-300/50 bg-amber-400/20 px-2.5 py-1.5 font-semibold text-amber-50 hover:bg-amber-400/30 cursor-pointer"
+            >
+              {pick('改用 Markdown 模式编辑', 'Edit in Markdown mode')}
+            </button>
+          )}
         </div>
       )}
 
-      {/* 可视化所见即所得文档正文画布 */}
-      <div className="max-h-[460px] overflow-y-auto bg-[#070a14]/75 px-4 py-4 sm:px-5">
+      {/* 可视化所见即所得文档正文画布（手机端不再嵌套滚动，随外层整体滚动） */}
+      <div className="bg-[#070a14]/75 px-4 py-4 sm:px-5 md:max-h-[460px] md:overflow-y-auto">
         <EditorContent editor={editor} />
       </div>
 

@@ -1,5 +1,6 @@
 import { createCosClient, type CosSessionCreds } from './cosClient';
 import {
+  clearCryptoSession,
   decryptBytesPayload,
   decryptJsonPayload,
   encryptBytesPayload,
@@ -30,6 +31,7 @@ function noteFingerprintSource(note: VaultNote): string {
     tags: note.tags,
     pinned: Boolean(note.pinned),
     content: note.content,
+    frontmatterRaw: note.frontmatterRaw,
   });
 }
 
@@ -70,6 +72,18 @@ function mergeProjects(
  * - 双方离线同时修改同一篇笔记时自动生成「冲突副本」，绝不丢失任何字句
  */
 export async function runEncryptedCosSync(opts: {
+  creds: CosSessionCreds;
+  passphrase: string;
+  localState: VaultState;
+}): Promise<{ nextState: VaultState; report: SyncReport }> {
+  try {
+    return await runEncryptedCosSyncInner(opts);
+  } finally {
+    clearCryptoSession();
+  }
+}
+
+async function runEncryptedCosSyncInner(opts: {
   creds: CosSessionCreds;
   passphrase: string;
   localState: VaultState;
@@ -137,6 +151,21 @@ export async function runEncryptedCosSync(opts: {
     deletedRemote: 0,
     conflicts: 0,
     syncedAt: new Date().toISOString(),
+  };
+
+  /** 以本地版本为准上传（用于本地新增/修改，以及远端索引存在但密文文件缺失时的自愈） */
+  const uploadLocal = async (id: string, localNote: VaultNote, localHash: string) => {
+    const encBytes = await encryptJsonPayload(localNote, passphrase);
+    await cos.putObject(`items/${id}.enc`, encBytes);
+    report.uploaded += 1;
+    nextNotesMap.set(id, localNote);
+    nextRemoteNotes[id] = {
+      id,
+      projectId: localNote.projectId,
+      hash: localHash,
+      updatedAt: localNote.updatedAt,
+    };
+    nextSyncBase[id] = { hash: localHash, updatedAt: localNote.updatedAt };
   };
 
   for (const id of allNoteIds) {
@@ -229,6 +258,9 @@ export async function runEncryptedCosSync(opts: {
         };
         nextSyncBase[id] = { hash: h, updatedAt: decrypted.updatedAt };
         report.downloaded += 1;
+      } else if (localNote && localHash) {
+        // 远端索引有记录但密文文件丢失：保留本地版本并重新上传，绝不因此删除本地笔记
+        await uploadLocal(id, localNote, localHash);
       }
       continue;
     }
@@ -272,7 +304,20 @@ export async function runEncryptedCosSync(opts: {
         nextSyncBase[conflictId] = { hash: copyHash, updatedAt: conflictCopy.updatedAt };
         report.conflicts += 1;
         report.uploaded += 1;
+      } else {
+        // 远端密文文件缺失，无从冲突：直接以本地修改为准重新上传
+        await uploadLocal(id, localNote, localHash!);
       }
+      continue;
+    }
+
+    // 兜底：任何未覆盖的情况都保留本地笔记，绝不静默丢弃
+    if (localNote && localHash) {
+      nextNotesMap.set(id, localNote);
+      if (base) nextSyncBase[id] = base;
+      if (remoteMeta) nextRemoteNotes[id] = remoteMeta;
+    } else if (remoteMeta) {
+      nextRemoteNotes[id] = remoteMeta;
     }
   }
 
@@ -335,9 +380,18 @@ export async function runEncryptedCosSync(opts: {
     }
   }
 
-  // 清理 COS 上不再被任何已同步笔记引用的孤儿加密图片，释放存储空间
+  // 清理 COS 上不再被引用的孤儿加密图片（回收站与历史快照引用的图片同样保留，保证恢复后配图完整）
+  const keepAssets = new Set(referencedAssets);
+  for (const t of localState.trash ?? []) {
+    for (const f of extractAssetFileNamesFromMarkdown(t.note.content)) keepAssets.add(f);
+  }
+  for (const list of Object.values(localState.snapshots ?? {})) {
+    for (const snap of list) {
+      for (const f of extractAssetFileNamesFromMarkdown(snap.content)) keepAssets.add(f);
+    }
+  }
   for (const remoteFileName of Object.keys(nextRemoteAssets)) {
-    if (!referencedAssets.has(remoteFileName)) {
+    if (!keepAssets.has(remoteFileName)) {
       try {
         await cos.deleteObject(`assets/${remoteFileName}.enc`);
       } catch {
@@ -374,4 +428,63 @@ export async function runEncryptedCosSync(opts: {
   };
 
   return { nextState, report };
+}
+
+/**
+ * 同步是异步的（可能持续数秒到数分钟），期间用户仍可继续编辑。
+ * 将同步结果与「当前最新本地状态」合并：同步期间被修改/新建/删除的笔记以本地为准，
+ * 其同步基线保持旧值，下次同步时会被识别为本地修改并上传。
+ */
+export function mergeEditsDuringSync(
+  syncedFrom: VaultState,
+  current: VaultState,
+  synced: VaultState,
+): VaultState {
+  if (current === syncedFrom) return synced;
+
+  const fromById = new Map(syncedFrom.notes.map((n) => [n.id, n]));
+  const currentIds = new Set(current.notes.map((n) => n.id));
+  const deletedDuringSync = new Set(
+    syncedFrom.notes.filter((n) => !currentIds.has(n.id)).map((n) => n.id),
+  );
+
+  const notesById = new Map(synced.notes.map((n) => [n.id, n]));
+  for (const id of deletedDuringSync) notesById.delete(id);
+  for (const n of current.notes) {
+    if (fromById.get(n.id) !== n) notesById.set(n.id, n);
+  }
+
+  const fromProjIds = new Set(syncedFrom.projects.map((p) => p.id));
+  const currentProjById = new Map(current.projects.map((p) => [p.id, p]));
+  const projects = synced.projects.filter(
+    (p) => !(fromProjIds.has(p.id) && !currentProjById.has(p.id)),
+  );
+  const projIds = new Set(projects.map((p) => p.id));
+  for (const p of current.projects) {
+    if (!projIds.has(p.id)) {
+      projects.push(p);
+      projIds.add(p.id);
+    }
+  }
+
+  const activeIds = new Set(notesById.keys());
+  const tombKeys = new Set(synced.tombstones.map((t) => `${t.kind}:${t.id}`));
+  const tombstones = synced.tombstones.filter((t) => !(t.kind === 'note' && activeIds.has(t.id)));
+  for (const t of current.tombstones) {
+    const k = `${t.kind}:${t.id}`;
+    if (tombKeys.has(k)) continue;
+    if (t.kind === 'note' && !deletedDuringSync.has(t.id)) continue;
+    if (t.kind === 'project' && !(fromProjIds.has(t.id) && !currentProjById.has(t.id))) continue;
+    tombstones.push(t);
+  }
+
+  return {
+    ...synced,
+    projects,
+    notes: Array.from(notesById.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    tombstones,
+    trash: current.trash ?? [],
+    snapshots: current.snapshots ?? {},
+    templates: current.templates ?? [],
+  };
 }

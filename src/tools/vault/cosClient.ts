@@ -57,7 +57,10 @@ async function signCosV5(
   creds: CosSessionCreds,
 ): Promise<{ url: string; headers: Record<string, string> }> {
   const host = buildCosHost(creds.bucket, creds.region);
+  // 请求 URL 使用编码后的路径；签名串中的 HttpURI 按 COS 规范使用未编码的原始路径（与官方 SDK 一致），
+  // 否则前缀含中文或空格时会签名不匹配（403 SignatureDoesNotMatch）
   const pathname = encodeCosPath(objectKey);
+  const rawPathname = '/' + objectKey.replace(/^\/+/, '');
   const now = Math.floor(Date.now() / 1000);
   const keyTime = `${now - 60};${now + 600}`;
 
@@ -75,7 +78,7 @@ async function signCosV5(
     .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
     .join('&');
 
-  const httpString = `${method.toLowerCase()}\n${pathname}\n\n${httpHeaders}\n`;
+  const httpString = `${method.toLowerCase()}\n${rawPathname}\n\n${httpHeaders}\n`;
   const signKey = await hmacSha1Hex(creds.secretKey, keyTime);
   const stringToSign = `sha1\n${keyTime}\n${await sha1Hex(httpString)}\n`;
   const signature = await hmacSha1Hex(signKey, stringToSign);
@@ -152,7 +155,12 @@ export function createCosClient(creds: CosSessionCreds) {
     async deleteObject(relKey: string): Promise<void> {
       const key = fullKey(creds, relKey);
       const { url, headers } = await signCosV5('DELETE', key, creds);
-      const res = await fetch(url, { method: 'DELETE', headers, mode: 'cors' });
+      let res: Response;
+      try {
+        res = await fetch(url, { method: 'DELETE', headers, mode: 'cors' });
+      } catch {
+        throw new Error('无法连接腾讯云 COS 删除对象：请检查网络与存储桶 CORS 是否放行 DELETE');
+      }
       if (!res.ok && res.status !== 404) {
         throw new Error(`COS 删除失败 (HTTP ${res.status})`);
       }

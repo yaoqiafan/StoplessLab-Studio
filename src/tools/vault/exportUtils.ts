@@ -152,7 +152,7 @@ async function markdownToPrintableHtml(
       continue;
     }
 
-    const hm = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    const hm = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (hm) {
       const lvl = Math.min(4, hm[1].length);
       htmlParts.push(`<h${lvl}>${renderInlineHtml(hm[2], assetDataMap)}</h${lvl}>`);
@@ -217,16 +217,18 @@ async function markdownToPrintableHtml(
     }
 
     const pLines: string[] = [];
+    // 首行无条件收入，避免无法识别的行（如 #标签、#####）导致死循环
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
+      (pLines.length === 0 ||
       !lines[i].trim().startsWith('```') &&
-      !lines[i].trim().startsWith('#') &&
+      !/^#{1,6}\s+\S/.test(lines[i].trim()) &&
       !lines[i].trim().startsWith('>') &&
       !/^[-*+]\s+/.test(lines[i].trim()) &&
       !/^\d+\.\s+/.test(lines[i].trim()) &&
       !/^(-{3,}|\*{3,})$/.test(lines[i].trim()) &&
-      !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))
+      !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])))
     ) {
       pLines.push(lines[i].trim());
       i += 1;
@@ -238,10 +240,34 @@ async function markdownToPrintableHtml(
 }
 
 /** 将单篇笔记或汇总报告渲染为清爽打印排版并唤起浏览器 PDF 导出（内嵌本地图片与 Mermaid 图表，0 上云） */
+/** 手机/平板（触屏小屏）判定：这些设备上隐藏 iframe 打印不可靠，改为新标签页打印 */
+function isMobilePrintEnv(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  return (coarse && window.innerWidth < 1024) || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+}
+
+/**
+ * 必须在点击事件中「同步」调用（任何 await 之前），否则会被浏览器拦截弹窗。
+ * 手机端返回新打开的标签页，桌面端返回 null（继续使用隐藏 iframe 打印）。
+ */
+export function openMobilePrintWindow(): Window | null {
+  if (!isMobilePrintEnv()) return null;
+  const win = window.open('', '_blank');
+  if (win) {
+    win.document.write(
+      '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>正在生成…</title><p style="font-family:system-ui;padding:24px;color:#475569">正在生成打印版本…</p>',
+    );
+  }
+  return win;
+}
+
 export async function exportMarkdownToPrintPdf(opts: {
   title: string;
   subtitle?: string;
   markdown: string;
+  /** 由 openMobilePrintWindow() 预先打开的标签页（手机端） */
+  targetWindow?: Window | null;
 }): Promise<void> {
   const assetNames = extractAssetFileNamesFromMarkdown(opts.markdown);
   const assetDataMap = new Map<string, string>();
@@ -307,6 +333,25 @@ export async function exportMarkdownToPrintPdf(opts: {
 </body>
 </html>`;
 
+  if (opts.targetWindow && !opts.targetWindow.closed) {
+    // 手机端：在新标签页中展示打印版，自动唤起系统打印 / 存为 PDF，并保留手动按钮
+    const mobileHtml = docHtml
+      .replace(
+        '</head>',
+        '<meta name="viewport" content="width=device-width,initial-scale=1"><style>.print-bar{position:sticky;top:0;display:flex;gap:8px;justify-content:flex-end;padding:10px 0;background:#fff}.print-bar button{font-size:16px;padding:8px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#eef2ff;color:#3730a3}@media print{.print-bar{display:none}}</style></head>',
+      )
+      .replace(
+        '<body>',
+        '<body><div class="print-bar"><button onclick="window.print()">打印 / 存为 PDF</button><button onclick="window.close()">关闭</button></div>',
+      )
+      .replace('</body>', '<script>setTimeout(function(){window.print()},600)</script></body>');
+    const tdoc = opts.targetWindow.document;
+    tdoc.open();
+    tdoc.write(mobileHtml);
+    tdoc.close();
+    return;
+  }
+
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
@@ -327,12 +372,19 @@ export async function exportMarkdownToPrintPdf(opts: {
 
   await new Promise<void>((resolve) => {
     window.setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      window.setTimeout(() => {
+      const win = iframe.contentWindow;
+      let done = false;
+      const cleanup = () => {
+        if (done) return;
+        done = true;
         iframe.remove();
         resolve();
-      }, 800);
+      };
+      // 打印对话框关闭后再移除 iframe（原先固定 800ms 删除会导致部分浏览器打印空白或取消）
+      win?.addEventListener('afterprint', () => window.setTimeout(cleanup, 100));
+      win?.focus();
+      win?.print();
+      window.setTimeout(cleanup, 60_000);
     }, 260);
   });
 }
