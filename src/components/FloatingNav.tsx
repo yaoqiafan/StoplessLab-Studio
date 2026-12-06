@@ -69,7 +69,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
               <a
                 key={item.id}
                 href={item.href}
-                className={`relative rounded-full px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
+                className={`press-tactile relative rounded-full px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-[13px] font-medium whitespace-nowrap ${
                   item.hideOnXs ? 'hidden sm:inline-flex' : 'inline-flex'
                 } ${isActive ? 'text-[#05060B]' : 'text-slate-300/85 hover:text-white'}`}
               >
@@ -94,7 +94,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
           onClick={toggleLocale}
           aria-label={pick('切换为英文', 'Switch to Chinese')}
           title={pick('切换为英文 (EN)', 'Switch to Chinese (中文)')}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 hover:border-indigo-300/50 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+          className="press-tactile inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 hover:border-indigo-300/50 hover:bg-white/12 hover:text-white cursor-pointer"
         >
           <Globe className="h-3 w-3 text-sky-300 hidden sm:inline" />
           <span>{locale === 'zh' ? 'EN' : '中文'}</span>
@@ -114,7 +114,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
               ? `${user.displayName} (@${user.username})`
               : pick('账号登录 / 邀请码注册', 'Sign In / Invite Register')
           }
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+          className={`press-tactile inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${
             authenticated && user
               ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
               : 'border-white/10 bg-white/[0.06] text-slate-200 hover:border-sky-300/45 hover:bg-white/12 hover:text-white'
@@ -139,7 +139,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="hidden md:flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+          className="press-tactile hidden md:flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
           title={pick('打开快捷命令面板 (Ctrl+K / ⌘K)', 'Open Command Palette (Ctrl+K / ⌘K)')}
         >
           <Command className="h-3.5 w-3.5 text-indigo-300" />

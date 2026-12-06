@@ -396,3 +396,78 @@
   }
 }
 
+/* ---- 06 动态弥散光晕边框 (CONIC GLOW) ---- */
+@property --conic-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes conicGlowSpin {
+  from {
+    --conic-angle: 0deg;
+  }
+  to {
+    --conic-angle: 360deg;
+  }
+}
+
+.conic-glow-card {
+  position: relative;
+  border-color: rgba(129, 140, 248, 0.24) !important;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.52),
+    0 0 42px -12px rgba(99, 102, 241, 0.34),
+    0 0 28px -12px rgba(56, 189, 248, 0.26);
+}
+
+.conic-glow-card::after {
+  opacity: 0.92 !important;
+  background: conic-gradient(
+    from var(--conic-angle),
+    transparent 0deg,
+    rgba(56, 189, 248, 0.9) 48deg,
+    rgba(196, 181, 253, 0.95) 95deg,
+    rgba(129, 140, 248, 0.72) 140deg,
+    transparent 195deg,
+    transparent 360deg
+  ) !important;
+  animation: conicGlowSpin 7.5s linear infinite;
+}
+
+/* ---- 08 弹性微缩触觉反馈 (PRESS SCALE) ---- */
+.press-tactile {
+  scale: 1;
+  transition:
+    scale 280ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 180ms ease,
+    border-color 220ms ease,
+    background-color 220ms ease,
+    color 220ms ease;
+}
+
+.press-tactile:active:not(:disabled) {
+  scale: 0.962;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.38);
+}
+
+/* ---- 01 3D 倾斜面板镜面掠光层 (TILT GLARE) ---- */
+.tilt-glare-layer {
+  background: radial-gradient(
+    320px circle at var(--gx, 50%) var(--gy, 50%),
+    rgba(255, 255, 255, 0.14),
+    rgba(186, 230, 253, 0.05) 36%,
+    transparent 70%
+  );
+  mix-blend-mode: screen;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conic-glow-card::after {
+    animation: none;
+  }
+  .press-tactile:active:not(:disabled) {
+    scale: 1;
+  }
+}
+

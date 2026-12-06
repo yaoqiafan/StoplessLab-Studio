@@ -52,18 +52,12 @@ const TiltProjectCard: React.FC<TiltProjectCardProps> = ({
   onCursorModeChange,
 }) => {
   const { locale } = useLocale();
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0, hovered: false });
+  const [hovered, setHovered] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const repoInfo = resolveRepoMetrics(project, githubStats);
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / Math.max(rect.width, 1) - 0.5;
-    const py = (e.clientY - rect.top) / Math.max(rect.height, 1) - 0.5;
-    setTilt({ rx: -py * 7, ry: px * 8, hovered: true });
-  };
-
   const handleMouseEnter = () => {
+    setHovered(true);
     onCursorModeChange(project.videoUrl ? 'play' : 'view');
     if (videoRef.current) {
       void videoRef.current.play().catch(() => {});
@@ -71,7 +65,7 @@ const TiltProjectCard: React.FC<TiltProjectCardProps> = ({
   };
 
   const handleMouseLeave = () => {
-    setTilt({ rx: 0, ry: 0, hovered: false });
+    setHovered(false);
     onCursorModeChange('default');
     if (videoRef.current) {
       videoRef.current.pause();
@@ -80,55 +74,50 @@ const TiltProjectCard: React.FC<TiltProjectCardProps> = ({
   };
 
   return (
-    <div style={{ perspective: '1000px' }}>
-      <SpotlightCard
-        layout
-        initial={{ opacity: 0, y: 24, scale: 0.97 }}
-        animate={{
-          opacity: 1,
-          y: tilt.hovered ? -6 : 0,
-          scale: 1,
-          rotateX: tilt.rx,
-          rotateY: tilt.ry,
-        }}
-        exit={{ opacity: 0, scale: 0.95 }}
-        transition={{
-          opacity: { duration: 0.45, delay: index * 0.05 },
-          y: { type: 'spring', stiffness: 320, damping: 26 },
-          rotateX: { type: 'spring', stiffness: 280, damping: 24 },
-          rotateY: { type: 'spring', stiffness: 280, damping: 24 },
-        }}
-        onClick={() => onSelect(project)}
-        onMouseMove={handleMouseMove}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        style={{ transformStyle: 'preserve-3d' }}
-        className="group flex h-full flex-col cursor-pointer shadow-[0_18px_45px_rgba(0,0,0,0.4)] hover:shadow-[0_28px_70px_rgba(79,70,229,0.22)]"
-      >
-        <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-white/8">
-          <ParallaxMediaFrame offset={16} scale={1.12}>
-            <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-105">
-              <ProjectVisual
-                preset={project.visualPreset}
-                coverImage={project.coverImage}
-                alt={project.title}
-              />
-            </div>
-          </ParallaxMediaFrame>
-
-          {project.videoUrl && (
-            <video
-              ref={videoRef}
-              src={project.videoUrl}
-              muted
-              loop
-              playsInline
-              preload="none"
-              className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${
-                tilt.hovered ? 'opacity-100' : 'opacity-0'
-              }`}
+    <SpotlightCard
+      layout
+      tiltGlare
+      maxTilt={5.5}
+      tactilePress
+      initial={{ opacity: 0, y: 26, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.95 }}
+      whileHover={{ y: -5 }}
+      transition={{
+        type: 'spring',
+        stiffness: 260,
+        damping: 24,
+        delay: index * 0.055,
+      }}
+      onClick={() => onSelect(project)}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className="group flex h-full flex-col cursor-pointer shadow-[0_18px_45px_rgba(0,0,0,0.4)] hover:shadow-[0_28px_70px_rgba(79,70,229,0.22)]"
+    >
+      <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-white/8">
+        <ParallaxMediaFrame offset={16} scale={1.12}>
+          <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-105">
+            <ProjectVisual
+              preset={project.visualPreset}
+              coverImage={project.coverImage}
+              alt={project.title}
             />
-          )}
+          </div>
+        </ParallaxMediaFrame>
+
+        {project.videoUrl && (
+          <video
+            ref={videoRef}
+            src={project.videoUrl}
+            muted
+            loop
+            playsInline
+            preload="none"
+            className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${
+              hovered ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        )}
 
           <div
             aria-hidden="true"
@@ -209,9 +198,8 @@ const TiltProjectCard: React.FC<TiltProjectCardProps> = ({
               {project.durationOrMetric}
             </span>
           </div>
-        </div>
-      </SpotlightCard>
-    </div>
+      </div>
+    </SpotlightCard>
   );
 };
 
@@ -273,7 +261,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                 key={cat}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                className={`relative rounded-xl px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-medium transition-colors cursor-pointer ${
+                className={`press-tactile relative rounded-xl px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-medium cursor-pointer ${
                   active ? 'text-[#05060B]' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -295,13 +283,17 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
       {activeCategory === 'All' && flagship ? (
         <div className="space-y-5 sm:space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
-            {/* 左侧 7 列：PF.AutoFramework 超大旗舰主卡（轻度纵深视差 + 窗口画幅视差） */}
+            {/* 左侧 7 列：PF.AutoFramework 超大旗舰主卡（动态流光边框 + 3D 镜面微倾 + 纵深视差） */}
             <ParallaxDepth offset={16} desktopOnly className="lg:col-span-7 flex">
               <SpotlightCard
-                initial={{ opacity: 0, y: 24 }}
-                whileInView={{ opacity: 1, y: 0 }}
+                conicGlow
+                tiltGlare
+                maxTilt={3.5}
+                tactilePress
+                initial={{ opacity: 0, y: 28, scale: 0.97 }}
+                whileInView={{ opacity: 1, y: 0, scale: 1 }}
                 viewport={{ once: true, amount: 0.15 }}
-                transition={{ duration: 0.55 }}
+                transition={{ type: 'spring', stiffness: 250, damping: 24 }}
                 onClick={() => onSelectProject(flagship)}
                 onMouseEnter={() => onCursorModeChange('view')}
                 onMouseLeave={() => onCursorModeChange('default')}
@@ -395,10 +387,13 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
                 return (
                   <SpotlightCard
                     key={repo.id}
-                    initial={{ opacity: 0, y: 24 }}
-                    whileInView={{ opacity: 1, y: 0 }}
+                    tiltGlare
+                    maxTilt={4.5}
+                    tactilePress
+                    initial={{ opacity: 0, y: 28, scale: 0.97 }}
+                    whileInView={{ opacity: 1, y: 0, scale: 1 }}
                     viewport={{ once: true, amount: 0.15 }}
-                    transition={{ duration: 0.55, delay: 0.08 * (idx + 1) }}
+                    transition={{ type: 'spring', stiffness: 260, damping: 24, delay: 0.07 * (idx + 1) }}
                     onClick={() => onSelectProject(repo)}
                     onMouseEnter={() => onCursorModeChange('view')}
                     onMouseLeave={() => onCursorModeChange('default')}

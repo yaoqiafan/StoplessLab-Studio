@@ -15,6 +15,7 @@ import {
 import type { ProjectItem } from '../data/site';
 import type { GitHubRepoStats } from '../hooks/useGitHubStats';
 import { useLocale } from '../i18n/LocaleContext';
+import { DampedBottomSheet } from './DampedBottomSheet';
 import { ProjectVisual } from './ProjectVisual';
 
 interface ProjectModalProps {
@@ -73,24 +74,20 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-6 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-6 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-project-title"
         >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 18 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-            onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-white/15 bg-[#0a0d17]/95 shadow-[0_32px_100px_rgba(0,0,0,0.85)]"
+          <DampedBottomSheet
+            onClose={onClose}
+            className="relative max-h-[92dvh] sm:max-h-[90vh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-t-3xl rounded-b-none sm:rounded-3xl border-t sm:border border-white/15 bg-[#0a0d17]/95 shadow-[0_32px_100px_rgba(0,0,0,0.85)]"
           >
             <button
               type="button"
               onClick={onClose}
               aria-label={pick('关闭作品详情', 'Close project dialog')}
-              className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-slate-200 hover:bg-white/15 hover:text-white transition-colors cursor-pointer backdrop-blur-md"
+              className="press-tactile absolute top-10 right-3.5 sm:top-4 sm:right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-slate-200 hover:bg-white/15 hover:text-white cursor-pointer backdrop-blur-md"
             >
               <X className="h-4 w-4" />
             </button>
@@ -187,10 +184,16 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                       {project.cloneCmd}
                     </code>
                   </div>
-                  <button
+                  <motion.button
+                    layout
                     type="button"
                     onClick={handleCopy}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-400/15 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-400/25 transition-colors cursor-pointer"
+                    transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                    className={`press-tactile inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      copiedCmd
+                        ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                        : 'border-sky-400/35 bg-sky-400/15 text-sky-100 hover:bg-sky-400/25'
+                    }`}
                   >
                     {copiedCmd ? (
                       <>
@@ -203,7 +206,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                         <span>{pick('复制命令', 'Copy CLI')}</span>
                       </>
                     )}
-                  </button>
+                  </motion.button>
                 </div>
               )}
 
@@ -252,7 +255,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                       href={project.link}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#05060B] hover:bg-indigo-100 transition-colors"
+                      className="press-tactile inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#05060B] hover:bg-indigo-100"
                     >
                       <span>
                         {project.githubRepo
@@ -265,7 +268,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                 </div>
               </div>
             </div>
-          </motion.div>
+          </DampedBottomSheet>
         </motion.div>
       )}
     </AnimatePresence>

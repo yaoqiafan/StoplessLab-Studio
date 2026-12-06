@@ -59,10 +59,16 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
           </div>
 
           <div className="flex w-full sm:w-auto flex-wrap items-center gap-3">
-            <button
+            <motion.button
+              layout
               type="button"
               onClick={onCopyEmail}
-              className="inline-flex max-w-full items-center gap-2.5 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-5 sm:px-6 py-3 sm:py-3.5 text-xs sm:text-sm font-semibold text-[#05060B] shadow-[0_0_36px_rgba(129,140,248,0.4)] hover:-translate-y-0.5 transition-all cursor-pointer"
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              className={`press-tactile inline-flex max-w-full items-center gap-2.5 rounded-full px-5 sm:px-6 py-3 sm:py-3.5 text-xs sm:text-sm font-semibold hover:-translate-y-0.5 cursor-pointer ${
+                emailCopied
+                  ? 'bg-gradient-to-r from-emerald-200 via-white to-teal-200 text-[#042318] shadow-[0_0_36px_rgba(52,211,153,0.45)]'
+                  : 'bg-gradient-to-r from-indigo-200 via-white to-sky-200 text-[#05060B] shadow-[0_0_36px_rgba(129,140,248,0.4)]'
+              }`}
             >
               {emailCopied ? (
                 <>
@@ -78,11 +84,11 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
                   <span className="truncate">{profile.email}</span>
                 </>
               )}
-            </button>
+            </motion.button>
 
             <a
               href={`mailto:${profile.email}`}
-              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium text-white hover:bg-white/12 transition-colors"
+              className="press-tactile inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium text-white hover:bg-white/12"
             >
               <Mail className="h-4 w-4 text-indigo-300" />
               <span>{pick('发邮件', 'Email Me')}</span>
@@ -91,7 +97,7 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
             <button
               type="button"
               onClick={onOpenShareCard}
-              className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/12 px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium text-indigo-100 hover:border-indigo-300/60 hover:bg-indigo-500/22 transition-colors cursor-pointer"
+              className="press-tactile inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/12 px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium text-indigo-100 hover:border-indigo-300/60 hover:bg-indigo-500/22 cursor-pointer"
             >
               <Share2 className="h-4 w-4 text-sky-300" />
               <span>{pick('分享名片', 'Share Card')}</span>
@@ -108,7 +114,7 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
                 href={s.href}
                 target={s.href.startsWith('http') ? '_blank' : undefined}
                 rel={s.href.startsWith('http') ? 'noreferrer' : undefined}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3.5 sm:px-4 py-2 text-xs font-medium text-slate-300 hover:border-indigo-300/45 hover:bg-white/[0.08] hover:text-white transition-all"
+                className="press-tactile inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3.5 sm:px-4 py-2 text-xs font-medium text-slate-300 hover:border-indigo-300/45 hover:bg-white/[0.08] hover:text-white"
               >
                 <span>{s.label}</span>
                 <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />

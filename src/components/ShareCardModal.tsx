@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Copy, Download, Link2, Share2, Sparkles, X } from 'lucide-react';
 import { siteConfig } from '../data/site';
 import { useLocale } from '../i18n/LocaleContext';
+import { DampedBottomSheet } from './DampedBottomSheet';
+import { SpotlightCard } from './SpotlightCard';
 
 interface ShareCardModalProps {
   open: boolean;
@@ -268,24 +270,20 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-3 sm:p-6 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/78 p-0 sm:p-6 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
           aria-labelledby="share-modal-title"
         >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 12 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-            onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-white/15 bg-[#090c16]/96 p-5 sm:p-7 shadow-[0_32px_100px_rgba(0,0,0,0.9)]"
+          <DampedBottomSheet
+            onClose={onClose}
+            className="relative max-h-[92dvh] sm:max-h-[92vh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-t-3xl rounded-b-none sm:rounded-3xl border-t sm:border border-white/15 bg-[#090c16]/96 px-5 pb-7 pt-1 sm:p-7 shadow-[0_32px_100px_rgba(0,0,0,0.9)]"
           >
             <button
               type="button"
               onClick={onClose}
               aria-label={pick('关闭分享卡片', 'Close share card')}
-              className="absolute top-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/65 text-slate-200 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
+              className="press-tactile absolute top-9 right-4 sm:top-4 sm:right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/65 text-slate-200 hover:bg-white/15 hover:text-white cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -311,7 +309,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
               <button
                 type="button"
                 onClick={() => setMode('landscape')}
-                className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`press-tactile rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer ${
                   mode === 'landscape'
                     ? 'bg-gradient-to-r from-indigo-200 via-white to-sky-200 text-[#05060B] font-semibold'
                     : 'text-slate-300 hover:text-white'
@@ -322,7 +320,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
               <button
                 type="button"
                 onClick={() => setMode('portrait')}
-                className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`press-tactile rounded-xl px-3.5 py-1.5 text-xs font-medium cursor-pointer ${
                   mode === 'portrait'
                     ? 'bg-gradient-to-r from-indigo-200 via-white to-sky-200 text-[#05060B] font-semibold'
                     : 'text-slate-300 hover:text-white'
@@ -332,18 +330,28 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
               </button>
             </div>
 
-            {/* 预览舞台 */}
+            {/* 预览舞台（3D 倾斜金属镜面名片 + 流光边缘） */}
             <div className="mt-4 flex justify-center">
               {mode === 'landscape' ? (
-                <div className="w-full overflow-hidden rounded-2xl border border-white/12 bg-[#05060B] shadow-2xl">
+                <SpotlightCard
+                  tiltGlare
+                  maxTilt={5}
+                  conicGlow
+                  className="w-full rounded-2xl bg-[#05060B] shadow-2xl"
+                >
                   <img
                     src="/og-cover.png"
                     alt="StoplessLab Studio 1200x630 Share Card"
                     className="block w-full h-auto"
                   />
-                </div>
+                </SpotlightCard>
               ) : (
-                <div className="relative w-full max-w-[300px] aspect-[3/4] overflow-hidden rounded-3xl border border-white/15 bg-[#05060B] p-5 flex flex-col items-center justify-between text-center shadow-[0_24px_70px_rgba(0,0,0,0.75)]">
+                <SpotlightCard
+                  tiltGlare
+                  maxTilt={6}
+                  conicGlow
+                  className="relative w-full max-w-[300px] aspect-[3/4] rounded-3xl bg-[#05060B] p-5 flex flex-col items-center justify-between text-center shadow-[0_24px_70px_rgba(0,0,0,0.75)]"
+                >
                   <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_28%,rgba(99,102,241,0.36),transparent_58%),radial-gradient(circle_at_75%_80%,rgba(192,132,252,0.22),transparent_55%)]" />
                   <div className="relative inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[10px] font-semibold tracking-widest text-slate-200">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -377,16 +385,22 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
                       {siteConfig.email}
                     </div>
                   </div>
-                </div>
+                </SpotlightCard>
               )}
             </div>
 
             {/* 一键操作按钮栏 */}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/10 pt-5">
-              <button
+              <motion.button
+                layout
                 type="button"
                 onClick={handleCopyLink}
-                className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors cursor-pointer"
+                transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                className={`press-tactile inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-medium cursor-pointer ${
+                  copiedUrl
+                    ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                    : 'border-white/15 bg-white/[0.06] text-white hover:bg-white/12'
+                }`}
               >
                 {copiedUrl ? (
                   <>
@@ -399,7 +413,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
                     <span>{pick('复制网址链接', 'Copy Site URL')}</span>
                   </>
                 )}
-              </button>
+              </motion.button>
 
               <div className="flex flex-wrap items-center gap-2">
                 <a
@@ -408,7 +422,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
                   onClick={() =>
                     onNotify?.(pick('已下载 1200×630 横版分享封面', 'Downloaded 1200×630 cover PNG'))
                   }
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-4 py-2.5 text-xs font-medium text-slate-200 hover:bg-white/12 hover:text-white transition-colors"
+                  className="press-tactile inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-4 py-2.5 text-xs font-medium text-slate-200 hover:bg-white/12 hover:text-white"
                 >
                   <Download className="h-3.5 w-3.5 text-indigo-300" />
                   <span>{pick('下载横版 PNG', 'Save 1200×630')}</span>
@@ -418,7 +432,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
                   type="button"
                   disabled={exporting}
                   onClick={() => void handleDownloadVertical()}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-4 py-2.5 text-xs font-semibold text-[#05060B] shadow-[0_0_28px_rgba(129,140,248,0.4)] hover:-translate-y-0.5 transition-all cursor-pointer disabled:opacity-60"
+                  className="press-tactile inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-4 py-2.5 text-xs font-semibold text-[#05060B] shadow-[0_0_28px_rgba(129,140,248,0.4)] hover:-translate-y-0.5 cursor-pointer disabled:opacity-60"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>
@@ -439,7 +453,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
                 )}
               </span>
             </div>
-          </motion.div>
+          </DampedBottomSheet>
         </motion.div>
       )}
     </AnimatePresence>

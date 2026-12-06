@@ -64,7 +64,7 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
                 key={cat}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                className={`relative rounded-xl px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`press-tactile relative rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer ${
                   active ? 'text-[#05060B]' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -88,14 +88,16 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
             <SpotlightCard
               key={note.id}
               layout
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.35, delay: idx * 0.05 }}
+              tactilePress
+              initial={{ opacity: 0, y: 22, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              whileHover={{ y: -4 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 24, delay: idx * 0.055 }}
               onClick={() => onSelectNote(note)}
               onMouseEnter={() => onCursorModeChange('view')}
               onMouseLeave={() => onCursorModeChange('default')}
-              className="group flex flex-col justify-between p-5 sm:p-6 cursor-pointer hover:-translate-y-1"
+              className="group flex flex-col justify-between p-5 sm:p-6 cursor-pointer"
             >
               <div>
                 {note.coverImage && (

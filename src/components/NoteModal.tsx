@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, Calendar, Check, CheckCircle2, Clock, Copy, X } from 'lucide-react';
 import type { LabNoteItem } from '../data/notes';
 import { useLocale } from '../i18n/LocaleContext';
+import { DampedBottomSheet } from './DampedBottomSheet';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface NoteModalProps {
@@ -50,24 +51,21 @@ export const NoteModal: React.FC<NoteModalProps> = ({ note, onCopySnippet, onClo
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-3 sm:p-6 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/78 p-0 sm:p-6 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
           aria-labelledby="note-modal-title"
         >
-          <motion.article
-            initial={{ opacity: 0, scale: 0.95, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 12 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-            onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-white/15 bg-[#090c16]/96 p-5 sm:p-8 shadow-[0_32px_100px_rgba(0,0,0,0.88)]"
+          <DampedBottomSheet
+            as="article"
+            onClose={onClose}
+            className="relative max-h-[92dvh] sm:max-h-[90vh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-t-3xl rounded-b-none sm:rounded-3xl border-t sm:border border-white/15 bg-[#090c16]/96 px-5 pb-7 pt-1 sm:p-8 shadow-[0_32px_100px_rgba(0,0,0,0.88)]"
           >
             <button
               type="button"
               onClick={onClose}
               aria-label={pick('关闭笔记', 'Close note')}
-              className="sticky float-right top-0 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/70 text-slate-200 hover:bg-white/15 hover:text-white transition-colors cursor-pointer backdrop-blur-md"
+              className="press-tactile sticky float-right top-7 sm:top-0 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/70 text-slate-200 hover:bg-white/15 hover:text-white cursor-pointer backdrop-blur-md"
             >
               <X className="h-4 w-4" />
             </button>
@@ -195,14 +193,14 @@ export const NoteModal: React.FC<NoteModalProps> = ({ note, onCopySnippet, onClo
                   href={note.repoUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#05060B] hover:bg-indigo-100 transition-colors"
+                  className="press-tactile inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#05060B] hover:bg-indigo-100"
                 >
                   <span>{pick('前往 GitHub 查看源码', 'View on GitHub')}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </div>
             )}
-          </motion.article>
+          </DampedBottomSheet>
         </motion.div>
       )}
     </AnimatePresence>

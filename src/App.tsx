@@ -411,14 +411,17 @@ function AppShell() {
         onSelectNote={setSelectedNote}
       />
 
-      {/* 轻量 Toast 提示 */}
+      {/* 轻量 Fluid Morph 灵动胶囊 Toast 提示 */}
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 14 }}
-            className="fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 truncate rounded-full border border-white/15 bg-[#0d1120]/90 px-4 py-2 text-xs font-medium text-white shadow-[0_12px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+            key="global-toast"
+            layout
+            initial={{ opacity: 0, y: 20, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 28 }}
+            className="fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 truncate rounded-full border border-indigo-300/25 bg-[#0d1120]/92 px-4 py-2 text-xs font-medium text-white shadow-[0_14px_44px_rgba(0,0,0,0.7),0_0_24px_rgba(99,102,241,0.22)] backdrop-blur-xl"
           >
             {toast}
           </motion.div>

@@ -105,7 +105,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         <button
           type="button"
           onClick={onToggleAutoRotate}
-          className="pointer-events-auto hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.12em] text-slate-300 hover:border-indigo-400/40 hover:text-white transition-colors cursor-pointer backdrop-blur-md"
+          className="press-tactile pointer-events-auto hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.12em] text-slate-300 hover:border-indigo-400/40 hover:text-white cursor-pointer backdrop-blur-md"
         >
           <Move3d className="h-3.5 w-3.5 text-indigo-300" />
           <span>{autoRotate ? '3D AUTO-ORBIT: ON' : '3D AUTO-ORBIT: PAUSED'}</span>
@@ -244,7 +244,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onSelectModel(m.id)}
-                className={`relative rounded-full px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`press-tactile relative rounded-full px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer ${
                   active ? 'text-[#05060B]' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -279,7 +279,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-3">
           <a
             href="#works"
-            className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-5 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-[#05060B] shadow-[0_0_40px_rgba(129,140,248,0.45)] hover:shadow-[0_0_55px_rgba(165,180,252,0.7)] hover:-translate-y-0.5 transition-all"
+            className="press-tactile group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-5 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-[#05060B] shadow-[0_0_40px_rgba(129,140,248,0.45)] hover:shadow-[0_0_55px_rgba(165,180,252,0.7)] hover:-translate-y-0.5"
           >
             <Sparkles className="h-4 w-4" />
             <span>{pick('探索精选作品', 'Explore Works')}</span>
@@ -288,7 +288,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
           <a
             href="#bento"
-            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-5 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-medium text-white/90 backdrop-blur-md hover:border-white/30 hover:bg-white/10 transition-all"
+            className="press-tactile inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-5 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-medium text-white/90 backdrop-blur-md hover:border-white/30 hover:bg-white/10"
           >
             <span>{pick('进入 Bento 空间', 'Enter Studio')}</span>
           </a>

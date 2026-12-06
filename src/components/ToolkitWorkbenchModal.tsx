@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Link2,
@@ -53,6 +54,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
   const { locale, pick } = useLocale();
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(loadSidebarCollapsed);
   const mobileChipRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -116,6 +118,8 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
     if (!activeTool) return;
     const url = `${window.location.origin}${window.location.pathname}#tool/${activeTool.id}`;
     if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(url);
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 1800);
     onNotify(`${pick('已复制直达书签链接：', 'Copied tool bookmark: ')}#tool/${activeTool.id}`);
   };
 
@@ -173,15 +177,30 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-                <button
+                <motion.button
+                  layout
                   type="button"
                   onClick={handleCopyDeepLink}
-                  className="inline-flex h-10 min-w-10 sm:min-w-0 sm:h-auto items-center justify-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-300/40 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                  transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                  className={`press-tactile inline-flex h-10 min-w-10 sm:min-w-0 sm:h-auto items-center justify-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                    copiedLink
+                      ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                      : 'border-white/12 bg-white/[0.05] text-slate-200 hover:border-sky-300/40 hover:bg-white/10 hover:text-white'
+                  }`}
                   title={pick('复制此工具的直达书签链接', 'Copy direct bookmark link')}
                 >
-                  <Link2 className="h-3.5 w-3.5 text-sky-300" />
-                  <span className="hidden sm:inline">{pick('复制直达链接', 'Copy Link')}</span>
-                </button>
+                  {copiedLink ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-300" />
+                      <span className="hidden sm:inline">{pick('已复制链接', 'Copied')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="h-3.5 w-3.5 text-sky-300" />
+                      <span className="hidden sm:inline">{pick('复制直达链接', 'Copy Link')}</span>
+                    </>
+                  )}
+                </motion.button>
                 <button
                   type="button"
                   onClick={toggleSidebarCollapsed}
@@ -195,7 +214,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                       ? pick('展开右侧工具列表', 'Expand tool list')
                       : pick('向右收起工具列表', 'Collapse tool list right')
                   }
-                  className="hidden md:inline-flex h-8 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-2.5 text-xs font-medium text-slate-300 hover:border-sky-300/40 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                  className="press-tactile hidden md:inline-flex h-8 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-2.5 text-xs font-medium text-slate-300 hover:border-sky-300/40 hover:bg-white/12 hover:text-white cursor-pointer"
                 >
                   {sidebarCollapsed ? (
                     <>
@@ -214,7 +233,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                   onClick={() => setExpanded((v) => !v)}
                   aria-label={expanded ? pick('退出宽屏', 'Restore size') : pick('宽屏展开', 'Expand workspace')}
                   title={expanded ? pick('退出宽屏', 'Restore size') : pick('宽屏展开', 'Expand workspace')}
-                  className="hidden sm:flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                  className="press-tactile hidden sm:flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white cursor-pointer"
                 >
                   {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                 </button>
@@ -222,7 +241,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                   type="button"
                   onClick={onClose}
                   aria-label={pick('关闭工具箱', 'Close workbench')}
-                  className="flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                  className="press-tactile flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -242,7 +261,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                     }}
                     type="button"
                     onClick={() => onSelectTool(tool.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`press-tactile inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium cursor-pointer ${
                       isActive
                         ? 'bg-gradient-to-r from-sky-200 via-white to-indigo-200 text-[#05060B] font-semibold shadow-[0_0_16px_rgba(56,189,248,0.3)]'
                         : 'border border-white/10 bg-white/[0.04] text-slate-300'

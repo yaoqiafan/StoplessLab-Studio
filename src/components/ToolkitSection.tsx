@@ -65,7 +65,7 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
                 key={cat.id}
                 type="button"
                 onClick={() => setActiveCategory(cat.id)}
-                className={`relative shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`press-tactile relative shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer ${
                   active ? 'text-[#05060B]' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -94,10 +94,15 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
               <SpotlightCard
                 key={tool.id}
                 layout
-                initial={{ opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96 }}
-                transition={{ duration: 0.3, delay: idx * 0.04 }}
+                conicGlow={tool.id === 'vault'}
+                tiltGlare
+                maxTilt={4.5}
+                tactilePress
+                initial={{ opacity: 0, y: 22, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                whileHover={{ y: -4 }}
+                transition={{ type: 'spring', stiffness: 270, damping: 24, delay: idx * 0.045 }}
                 onClick={() => onOpenTool(tool.id)}
                 onMouseEnter={() => onCursorModeChange('view')}
                 onMouseLeave={() => onCursorModeChange('default')}
@@ -109,7 +114,7 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
                     onOpenTool(tool.id);
                   }
                 }}
-                className="group flex cursor-pointer flex-col justify-between p-4 sm:p-6 transition-transform hover:-translate-y-1"
+                className="group flex cursor-pointer flex-col justify-between p-4 sm:p-6"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2.5">
@@ -163,7 +168,7 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
         <button
           type="button"
           onClick={() => onOpenTool(TOOL_REGISTRY[0].id)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-white hover:border-sky-300/40 hover:bg-white/10 transition-colors cursor-pointer"
+          className="press-tactile inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-white hover:border-sky-300/40 hover:bg-white/10 cursor-pointer"
         >
           <span>{pick('进入全部工具工作台', 'Open Full Workbench')}</span>
           <ArrowUpRight className="h-3 w-3" />

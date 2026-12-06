@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Aperture,
   ArrowUpRight,
@@ -22,6 +23,7 @@ import { useLocale } from '../i18n/LocaleContext';
 import { SpotlightCard } from './SpotlightCard';
 import { ProjectVisual } from './ProjectVisual';
 import { ParallaxMediaFrame, SectionWatermark } from './ParallaxPrimitives';
+import { OdometerText } from './OdometerText';
 import type { CursorMode } from './CustomCursor';
 
 interface BentoSectionProps {
@@ -112,12 +114,14 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
 
       {/* 不对称 Bento 网格 */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:gap-5">
-        {/* Card 1: 品牌/个人主名片 */}
+        {/* Card 1: 品牌/个人主名片（3D 镜面微倾 + 物理弹簧入场） */}
         <SpotlightCard
-          initial={{ opacity: 0, y: 24 }}
-          whileInView={{ opacity: 1, y: 0 }}
+          tiltGlare
+          maxTilt={4.5}
+          initial={{ opacity: 0, y: 28, scale: 0.97 }}
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.6 }}
+          transition={{ type: 'spring', stiffness: 250, damping: 24, mass: 0.85 }}
           className="md:col-span-4 md:row-span-2 flex flex-col justify-between p-5 sm:p-6"
         >
           <div className="relative mb-5 sm:mb-6 flex h-52 sm:h-56 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070912]">
@@ -158,10 +162,16 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           </div>
 
           <div className="mt-5 sm:mt-6 flex items-center justify-between gap-3 border-t border-white/8 pt-4">
-            <button
+            <motion.button
+              layout
               type="button"
               onClick={onCopyEmail}
-              className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/12 transition-colors cursor-pointer"
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              className={`press-tactile inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-medium cursor-pointer ${
+                emailCopied
+                  ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                  : 'border-white/12 bg-white/[0.06] text-white hover:bg-white/12'
+              }`}
             >
               {emailCopied ? (
                 <>
@@ -174,7 +184,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
                   <span>{pick('复制联系邮箱', 'Copy Email')}</span>
                 </>
               )}
-            </button>
+            </motion.button>
 
             <a
               href={profile.githubUrl}
@@ -188,12 +198,12 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           </div>
         </SpotlightCard>
 
-        {/* Card 2: 实时城市数字时钟 */}
+        {/* Card 2: 实时城市机械滚动码表时钟 */}
         <SpotlightCard
-          initial={{ opacity: 0, y: 24 }}
-          whileInView={{ opacity: 1, y: 0 }}
+          initial={{ opacity: 0, y: 28, scale: 0.97 }}
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.6, delay: 0.08 }}
+          transition={{ type: 'spring', stiffness: 250, damping: 24, delay: 0.06 }}
           className="md:col-span-4 flex flex-col justify-between p-5 sm:p-6"
         >
           <div className="flex items-center justify-between">
@@ -206,13 +216,15 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
             </span>
           </div>
 
-          <div className="my-3 sm:my-4 flex items-baseline gap-2">
-            <span className="font-mono-tabular text-4xl sm:text-6xl font-bold tracking-tight text-white">
-              {timeParts.hhmm}
-            </span>
-            <span className="font-mono-tabular text-lg sm:text-xl font-medium text-indigo-300/80">
-              :{timeParts.sec}
-            </span>
+          <div className="my-3 sm:my-4 flex items-baseline gap-1.5">
+            <OdometerText
+              value={timeParts.hhmm}
+              className="text-4xl sm:text-6xl font-bold tracking-tight text-white"
+            />
+            <OdometerText
+              value={`:${timeParts.sec}`}
+              className="text-lg sm:text-xl font-medium text-indigo-300/85"
+            />
           </div>
 
           <div className="flex items-center justify-between text-xs text-slate-400">
@@ -223,10 +235,10 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
 
         {/* Card 3: Core Stack 3x3 发光能力徽章 */}
         <SpotlightCard
-          initial={{ opacity: 0, y: 24 }}
-          whileInView={{ opacity: 1, y: 0 }}
+          initial={{ opacity: 0, y: 28, scale: 0.97 }}
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.6, delay: 0.14 }}
+          transition={{ type: 'spring', stiffness: 250, damping: 24, delay: 0.12 }}
           className="md:col-span-4 md:row-span-2 flex flex-col justify-between p-5 sm:p-6"
         >
           <div className="flex items-center justify-between mb-4">
@@ -252,7 +264,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
                   onMouseEnter={() => setHoveredCap(cap)}
                   onFocus={() => setHoveredCap(cap)}
                   onMouseLeave={() => setHoveredCap(null)}
-                  className={`group flex flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 sm:p-3.5 transition-all cursor-pointer ${
+                  className={`press-tactile group flex flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 sm:p-3.5 cursor-pointer ${
                     isSelected
                       ? 'border-indigo-400/55 bg-indigo-500/15 shadow-[0_0_24px_rgba(129,140,248,0.28)]'
                       : 'border-white/8 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]'
@@ -284,12 +296,13 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           </div>
         </SpotlightCard>
 
-        {/* Card 4: Web Audio 实时合成暗黑氛围音乐波形卡 */}
+        {/* Card 4: Web Audio 实时合成暗黑氛围音乐波形卡（播放时自动点亮流光弥散边框） */}
         <SpotlightCard
-          initial={{ opacity: 0, y: 24 }}
-          whileInView={{ opacity: 1, y: 0 }}
+          conicGlow={audioPlaying}
+          initial={{ opacity: 0, y: 28, scale: 0.97 }}
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.6, delay: 0.2 }}
+          transition={{ type: 'spring', stiffness: 250, damping: 24, delay: 0.16 }}
           className="md:col-span-4 flex flex-col justify-between p-5"
         >
           <div className="flex items-center gap-3.5">
@@ -322,7 +335,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
               onClick={onToggleAudio}
               onMouseEnter={() => onCursorModeChange('play')}
               onMouseLeave={() => onCursorModeChange('default')}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#05060B] hover:scale-105 transition-transform shadow-[0_0_24px_rgba(255,255,255,0.3)] cursor-pointer"
+              className="press-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#05060B] hover:scale-105 shadow-[0_0_24px_rgba(255,255,255,0.3)] cursor-pointer"
               aria-label={audioPlaying ? pick('暂停氛围音景', 'Pause ambient synth') : pick('播放氛围音景', 'Play ambient synth')}
             >
               {audioPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
@@ -355,10 +368,10 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
 
         {/* Card 5: 核心量化亮点横条 */}
         <SpotlightCard
-          initial={{ opacity: 0, y: 24 }}
-          whileInView={{ opacity: 1, y: 0 }}
+          initial={{ opacity: 0, y: 28, scale: 0.97 }}
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.6, delay: 0.24 }}
+          transition={{ type: 'spring', stiffness: 250, damping: 24, delay: 0.2 }}
           className="md:col-span-5 flex items-center justify-around gap-3 p-5 sm:p-6"
         >
           {siteConfig.metrics.map((m) => (
@@ -378,10 +391,13 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
           {bentoProjects.map((project, index) => (
             <SpotlightCard
               key={project.id}
-              initial={{ opacity: 0, y: 24 }}
-              whileInView={{ opacity: 1, y: 0 }}
+              tiltGlare
+              maxTilt={5}
+              tactilePress
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
               viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.6, delay: 0.28 + index * 0.08 }}
+              transition={{ type: 'spring', stiffness: 250, damping: 24, delay: 0.24 + index * 0.06 }}
               onClick={() => onSelectProject(project)}
               onMouseEnter={() => onCursorModeChange('view')}
               onMouseLeave={() => onCursorModeChange('default')}

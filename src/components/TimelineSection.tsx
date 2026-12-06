@@ -50,10 +50,10 @@ export const TimelineSection: React.FC = () => {
           return (
             <ParallaxDepth key={item.period} offset={depthOffset} desktopOnly className="flex">
               <SpotlightCard
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
+                initial={{ opacity: 0, y: 26, scale: 0.97 }}
+                whileInView={{ opacity: 1, y: 0, scale: 1 }}
                 viewport={{ once: true, amount: 0.25 }}
-                transition={{ duration: 0.55, delay: idx * 0.1 }}
+                transition={{ type: 'spring', stiffness: 255, damping: 24, delay: idx * 0.08 }}
                 className="flex w-full flex-col justify-between p-5 sm:p-6"
               >
                 <div>
