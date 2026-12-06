@@ -241,14 +241,29 @@ function createSqliteStorage(DatabaseSync, dbPath) {
     });
   }
 
-  const noteCount = db.prepare('SELECT COUNT(*) AS cnt FROM notes').get().cnt;
-  if (noteCount === 0) {
-    const insertNote = db.prepare(
-      'INSERT INTO notes (id, status, published_date, payload_json, updated_at) VALUES (?, ?, ?, ?, ?)',
-    );
-    DEFAULT_NOTES.forEach((n) => {
-      insertNote.run(n.id, n.status || 'published', n.date, JSON.stringify(n), nowIso());
-    });
+  // 增量同步新增的内置开发帖子（仅对尚未播种过的新 ID 执行一次，尊重管理员后续编辑或删除）
+  const seededRow = db.prepare('SELECT value_json FROM kv_store WHERE key = ?').get('seeded_note_ids');
+  const existingIds = new Set(db.prepare('SELECT id FROM notes').all().map((r) => r.id));
+  const seededIds = new Set(
+    seededRow ? JSON.parse(seededRow.value_json) : Array.from(existingIds),
+  );
+  const insertNote = db.prepare(
+    'INSERT OR IGNORE INTO notes (id, status, published_date, payload_json, updated_at) VALUES (?, ?, ?, ?, ?)',
+  );
+  let seededChanged = !seededRow;
+  DEFAULT_NOTES.forEach((n) => {
+    if (!seededIds.has(n.id)) {
+      if (!existingIds.has(n.id)) {
+        insertNote.run(n.id, n.status || 'published', n.date, JSON.stringify(n), nowIso());
+      }
+      seededIds.add(n.id);
+      seededChanged = true;
+    }
+  });
+  if (seededChanged) {
+    db.prepare(
+      'INSERT INTO kv_store (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at',
+    ).run('seeded_note_ids', JSON.stringify(Array.from(seededIds)), nowIso());
   }
 
   const signalCount = db.prepare('SELECT COUNT(*) AS cnt FROM signals').get().cnt;
@@ -719,6 +734,21 @@ function createJsonFallbackStorage(filePath) {
       // keep defaults if corrupted
     }
   }
+
+  // 增量同步新增内置开发帖子
+  const existingNoteIds = new Set((state.notes || []).map((n) => n.id));
+  const seededNoteIds = new Set(
+    Array.isArray(state.seededNoteIds) ? state.seededNoteIds : Array.from(existingNoteIds),
+  );
+  DEFAULT_NOTES.forEach((n) => {
+    if (!seededNoteIds.has(n.id)) {
+      if (!existingNoteIds.has(n.id)) {
+        state.notes.push({ ...n, updatedAt: nowIso() });
+      }
+      seededNoteIds.add(n.id);
+    }
+  });
+  state.seededNoteIds = Array.from(seededNoteIds);
 
   const persist = () => {
     const tmp = `${filePath}.tmp`;

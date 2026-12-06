@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowUpRight, Calendar, Check, CheckCircle2, Clock, Copy, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  X,
+} from 'lucide-react';
 import type { LabNoteItem } from '../data/notes';
 import { useLocale } from '../i18n/LocaleContext';
 import { DampedBottomSheet } from './DampedBottomSheet';
@@ -10,6 +20,9 @@ import { sfx } from '../utils/sfx';
 
 interface NoteModalProps {
   note: LabNoteItem | null;
+  prevNote?: LabNoteItem | null;
+  nextNote?: LabNoteItem | null;
+  onNavigateNote?: (note: LabNoteItem) => void;
   pulseCount?: number;
   myPulseCount?: number;
   onPulse?: () => void | Promise<unknown>;
@@ -19,6 +32,9 @@ interface NoteModalProps {
 
 export const NoteModal: React.FC<NoteModalProps> = ({
   note,
+  prevNote = null,
+  nextNote = null,
+  onNavigateNote,
   pulseCount = 0,
   myPulseCount = 0,
   onPulse,
@@ -30,6 +46,12 @@ export const NoteModal: React.FC<NoteModalProps> = ({
 
   useEffect(() => {
     setCopiedKey(null);
+    if (note?.id) {
+      document
+        .getElementById('note-modal-title')
+        ?.closest('article')
+        ?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }, [note?.id]);
 
   useEffect(() => {
@@ -224,6 +246,48 @@ export const NoteModal: React.FC<NoteModalProps> = ({
                 </a>
               )}
             </div>
+
+            {onNavigateNote && (prevNote || nextNote) && (
+              <div className="mt-5 grid grid-cols-1 gap-2.5 border-t border-white/8 pt-5 sm:grid-cols-2">
+                {prevNote ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateNote(prevNote)}
+                    className="press-tactile group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3 text-left hover:border-indigo-400/35 hover:bg-white/[0.05] cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-indigo-200 transition-colors" />
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        {pick('上一篇', 'Previous')}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs font-medium text-slate-200 group-hover:text-white">
+                        {locale === 'zh' ? prevNote.title : prevNote.titleEn}
+                      </div>
+                    </div>
+                  </button>
+                ) : (
+                  <div className="hidden sm:block" />
+                )}
+
+                {nextNote && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateNote(nextNote)}
+                    className="press-tactile group flex items-center justify-end gap-3 rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3 text-right hover:border-indigo-400/35 hover:bg-white/[0.05] cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        {pick('下一篇', 'Next')}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs font-medium text-slate-200 group-hover:text-white">
+                        {locale === 'zh' ? nextNote.title : nextNote.titleEn}
+                      </div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-indigo-200 transition-colors" />
+                  </button>
+                )}
+              </div>
+            )}
           </DampedBottomSheet>
         </motion.div>
       )}

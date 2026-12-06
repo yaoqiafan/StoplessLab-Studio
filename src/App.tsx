@@ -59,7 +59,7 @@ function parseAccountHash(hash: string): { mode: AccountModalMode; code?: string
 
 function AppShell() {
   const { pick } = useLocale();
-  const { profile, projects } = useSiteContent();
+  const { profile, projects, notes } = useSiteContent();
   const [activeSection, setActiveSection] = useState<NavSectionId>('hero');
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [selectedNote, setSelectedNote] = useState<LabNoteItem | null>(null);
@@ -96,6 +96,19 @@ function AppShell() {
 
   const { counts: reactionCounts, mine: myReactions, sendPulse } = useReactions();
   const { installed: pwaInstalled, promptInstall } = usePwaInstall();
+
+  const sortedNotes = useMemo(
+    () => [...notes].sort((a, b) => (b.date || '').localeCompare(a.date || '')),
+    [notes],
+  );
+  const selectedNoteIdx = selectedNote
+    ? sortedNotes.findIndex((n) => n.id === selectedNote.id)
+    : -1;
+  const prevNote = selectedNoteIdx > 0 ? sortedNotes[selectedNoteIdx - 1] : null;
+  const nextNote =
+    selectedNoteIdx >= 0 && selectedNoteIdx < sortedNotes.length - 1
+      ? sortedNotes[selectedNoteIdx + 1]
+      : null;
 
   const { repoSlugs, initialGitHubStats } = useMemo(() => {
     const slugs: string[] = [];
@@ -389,8 +402,9 @@ function AppShell() {
           onInstallPwa={() => void handleInstallPwa()}
         />
 
-        {/* 纯静态 Lab Notes 实验笔记与发版日志 */}
+        {/* 开发帖子与实验笔记 */}
         <LabNotesSection
+          reactionCounts={reactionCounts}
           onSelectNote={setSelectedNote}
           onCursorModeChange={setCursorMode}
         />
@@ -427,9 +441,15 @@ function AppShell() {
         onClose={() => setSelectedProject(null)}
       />
 
-      {/* 实验笔记全文阅读弹窗 */}
+      {/* 实验笔记与开发帖子全文阅读弹窗 */}
       <NoteModal
         note={selectedNote}
+        prevNote={prevNote}
+        nextNote={nextNote}
+        onNavigateNote={(n) => {
+          sfx.tap();
+          setSelectedNote(n);
+        }}
         pulseCount={selectedNote ? (reactionCounts[`note:${selectedNote.id}`] ?? 0) : 0}
         myPulseCount={selectedNote ? (myReactions[`note:${selectedNote.id}`] ?? 0) : 0}
         onPulse={
