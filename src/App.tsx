@@ -25,7 +25,10 @@ import { AuthProvider } from './cms/AuthContext';
 import { ContentProvider, useSiteContent } from './cms/ContentContext';
 import { useAmbientAudio } from './hooks/useAmbientAudio';
 import { useGitHubStats, type GitHubRepoStats } from './hooks/useGitHubStats';
+import { usePwaInstall } from './hooks/usePwaInstall';
+import { useReactions } from './hooks/useReactions';
 import { LocaleProvider, useLocale } from './i18n/LocaleContext';
+import { sfx } from './utils/sfx';
 
 const AdminModal = lazy(() => import('./components/admin/AdminModal'));
 
@@ -82,7 +85,15 @@ function AppShell() {
   const [emailCopied, setEmailCopied] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const { playing: audioPlaying, toggle: toggleAudio } = useAmbientAudio();
+  const {
+    playing: audioPlaying,
+    toggle: toggleAudio,
+    getAudioEnergy,
+    sampleFrequencyBars,
+  } = useAmbientAudio();
+
+  const { counts: reactionCounts, mine: myReactions, sendPulse } = useReactions();
+  const { installed: pwaInstalled, promptInstall } = usePwaInstall();
 
   const { repoSlugs, initialGitHubStats } = useMemo(() => {
     const slugs: string[] = [];
@@ -116,10 +127,30 @@ function AppShell() {
     }, 2400);
   }, []);
 
+  const handleInstallPwa = useCallback(async () => {
+    if (pwaInstalled) {
+      showToast(pick('当前已作为离线桌面 App 运行', 'Already running as an installed app'));
+      return;
+    }
+    const outcome = await promptInstall();
+    if (outcome === 'accepted') {
+      sfx.success();
+      showToast(pick('已添加到桌面，断网也能秒开工具箱！', 'Installed! Toolkit works offline now.'));
+    } else if (outcome === 'manual') {
+      showToast(
+        pick(
+          '点击浏览器地址栏右侧「安装」或 Safari 分享 →「添加到主屏幕」即可离线使用',
+          'Use browser address bar "Install" or Safari Share → "Add to Home Screen"',
+        ),
+      );
+    }
+  }, [pick, promptInstall, pwaInstalled, showToast]);
+
   const handleCopyEmail = useCallback(() => {
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(profile.email);
     }
+    sfx.success();
     setEmailCopied(true);
     showToast(`${pick('已复制邮箱：', 'Email copied: ')}${profile.email}`);
     window.setTimeout(() => setEmailCopied(false), 2200);
@@ -294,13 +325,17 @@ function AppShell() {
       />
 
       <main>
-        {/* 4 款可选电影级半透明光学折射 3D 首屏 */}
+        {/* 4 款可选电影级半透明光学折射 3D 首屏（支持环境音声画联动） */}
         <HeroSection
           modelId={heroModel}
           onSelectModel={setHeroModel}
           autoRotate={autoRotate}
           onToggleAutoRotate={() => setAutoRotate((v) => !v)}
-          onSelectProject={setSelectedProject}
+          getAudioEnergy={getAudioEnergy}
+          onSelectProject={(p) => {
+            sfx.pop();
+            setSelectedProject(p);
+          }}
           onCursorModeChange={setCursorMode}
         />
 
@@ -308,9 +343,13 @@ function AppShell() {
         <BentoSection
           audioPlaying={audioPlaying}
           onToggleAudio={toggleAudio}
+          sampleAudioBars={sampleFrequencyBars}
           onCopyEmail={handleCopyEmail}
           emailCopied={emailCopied}
-          onSelectProject={setSelectedProject}
+          onSelectProject={(p) => {
+            sfx.pop();
+            setSelectedProject(p);
+          }}
           onCursorModeChange={setCursorMode}
         />
 
@@ -321,10 +360,15 @@ function AppShell() {
           onCursorModeChange={setCursorMode}
         />
 
-        {/* 无限实验室 · 每日实用工具箱（100% 本地按需懒加载） */}
+        {/* 无限实验室 · 每日实用工具箱（100% 本地按需懒加载，支持 PWA 离线安装） */}
         <ToolkitSection
-          onOpenTool={handleOpenTool}
+          onOpenTool={(id) => {
+            sfx.pop();
+            handleOpenTool(id);
+          }}
           onCursorModeChange={setCursorMode}
+          pwaInstalled={pwaInstalled}
+          onInstallPwa={() => void handleInstallPwa()}
         />
 
         {/* 纯静态 Lab Notes 实验笔记与发版日志 */}
@@ -349,6 +393,13 @@ function AppShell() {
       <ProjectModal
         project={selectedProject}
         githubStats={githubStats}
+        pulseCount={selectedProject ? (reactionCounts[`project:${selectedProject.id}`] ?? 0) : 0}
+        myPulseCount={selectedProject ? (myReactions[`project:${selectedProject.id}`] ?? 0) : 0}
+        onPulse={
+          selectedProject
+            ? () => sendPulse(`project:${selectedProject.id}`)
+            : undefined
+        }
         onCopyCommand={(cmd) => showToast(`${pick('已复制命令：', 'Copied CLI: ')}${cmd}`)}
         onClose={() => setSelectedProject(null)}
       />
@@ -356,6 +407,13 @@ function AppShell() {
       {/* 实验笔记全文阅读弹窗 */}
       <NoteModal
         note={selectedNote}
+        pulseCount={selectedNote ? (reactionCounts[`note:${selectedNote.id}`] ?? 0) : 0}
+        myPulseCount={selectedNote ? (myReactions[`note:${selectedNote.id}`] ?? 0) : 0}
+        onPulse={
+          selectedNote
+            ? () => sendPulse(`note:${selectedNote.id}`)
+            : undefined
+        }
         onCopySnippet={() => showToast(pick('代码片段已复制到剪贴板', 'Code snippet copied'))}
         onClose={() => setSelectedNote(null)}
       />
@@ -409,6 +467,7 @@ function AppShell() {
         onOpenTool={handleOpenTool}
         onSelectProject={setSelectedProject}
         onSelectNote={setSelectedNote}
+        onInstallPwa={() => void handleInstallPwa()}
       />
 
       {/* 轻量 Fluid Morph 灵动胶囊 Toast 提示 */}

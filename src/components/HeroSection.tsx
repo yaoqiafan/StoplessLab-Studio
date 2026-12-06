@@ -8,6 +8,7 @@ import type { CursorMode } from './CustomCursor';
 import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
 import { HeroLoader } from './HeroLoader';
 import { useLocale } from '../i18n/LocaleContext';
+import { sfx } from '../utils/sfx';
 
 const LiquidSculptureCanvas = lazy(() =>
   import('./LiquidSculptureCanvas').then((m) => ({ default: m.LiquidSculptureCanvas })),
@@ -18,6 +19,7 @@ interface HeroSectionProps {
   onSelectModel: (id: HeroModelId) => void;
   autoRotate: boolean;
   onToggleAutoRotate: () => void;
+  getAudioEnergy?: () => number;
   onSelectProject: (project: ProjectItem) => void;
   onCursorModeChange: (mode: CursorMode) => void;
 }
@@ -27,6 +29,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   onSelectModel,
   autoRotate,
   onToggleAutoRotate,
+  getAudioEnergy,
   onSelectProject,
   onCursorModeChange,
 }) => {
@@ -86,6 +89,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <LiquidSculptureCanvas
             modelId={modelId}
             autoRotate={autoRotate}
+            getAudioEnergy={getAudioEnergy}
             onPointerHoverChange={(hovering) =>
               onCursorModeChange(hovering ? 'drag3d' : 'default')
             }
@@ -104,7 +108,10 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
         <button
           type="button"
-          onClick={onToggleAutoRotate}
+          onClick={() => {
+            sfx.switch();
+            onToggleAutoRotate();
+          }}
           className="press-tactile pointer-events-auto hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.12em] text-slate-300 hover:border-indigo-400/40 hover:text-white cursor-pointer backdrop-blur-md"
         >
           <Move3d className="h-3.5 w-3.5 text-indigo-300" />
@@ -243,7 +250,10 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => onSelectModel(m.id)}
+                onClick={() => {
+                  sfx.switch();
+                  onSelectModel(m.id);
+                }}
                 className={`press-tactile relative rounded-full px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer ${
                   active ? 'text-[#05060B]' : 'text-slate-300 hover:text-white'
                 }`}

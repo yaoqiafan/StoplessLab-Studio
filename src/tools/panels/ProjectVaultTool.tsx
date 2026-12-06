@@ -22,6 +22,7 @@ import {
   ImagePlus,
   LayoutTemplate,
   Link2,
+  Network,
   PenLine,
   Pin,
   Printer,
@@ -94,12 +95,13 @@ import type {
 } from '../vault/types';
 import { VaultQuickSearchModal } from '../vault/VaultQuickSearchModal';
 import { RichDocEditor, type InsertedLocalImage } from '../vault/RichDocEditor';
+import { VaultGraphView } from '../vault/VaultGraphView';
 import { VaultSnapshotsModal } from '../vault/VaultSnapshotsModal';
 import { VaultSummaryView } from '../vault/VaultSummaryView';
 import { VaultSyncView } from '../vault/VaultSyncView';
 import { VaultTrashAssetsModal } from '../vault/VaultTrashAssetsModal';
 
-type MainTab = 'notes' | 'summary' | 'sync';
+type MainTab = 'notes' | 'graph' | 'summary' | 'sync';
 type EditorMode = 'doc' | 'write' | 'split' | 'preview';
 
 const EDITOR_MODE_KEY = 'stopless_vault_editor_mode_v1';
@@ -1261,7 +1263,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     <div className="space-y-3.5 sm:space-y-4">
       {/* 顶部模式切换 + 快捷工具（Ctrl+K 快搜 / 硬盘直连 / 回收站与图片清理 / 整库 ZIP） */}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between rounded-2xl border border-white/10 bg-white/[0.025] p-2 sm:p-2.5">
-        <div className="grid grid-cols-3 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
+        <div className="grid grid-cols-2 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
           {(
             [
               [
@@ -1269,6 +1271,12 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 BookOpen,
                 pick(`笔记 (${state.notes.length})`, `Notes (${state.notes.length})`),
                 pick(`项目笔记 (${state.notes.length})`, `Notes (${state.notes.length})`),
+              ],
+              [
+                'graph',
+                Network,
+                pick('星空图谱', 'Graph'),
+                pick('星空双链图谱', 'Star Graph'),
               ],
               [
                 'summary',
@@ -1283,7 +1291,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
               key={id}
               type="button"
               onClick={() => setMainTab(id)}
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              className={`press-tactile inline-flex items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer ${
                 mainTab === id
                   ? 'bg-gradient-to-r from-indigo-200 via-white to-sky-200 text-[#05060B] font-semibold'
                   : 'border border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
@@ -1432,7 +1440,22 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         )}
 
       {/* 主视图分流 */}
-      {mainTab === 'summary' ? (
+      {mainTab === 'graph' ? (
+        <VaultGraphView
+          state={state}
+          activeNoteId={activeNoteId}
+          onOpenNote={(noteId) => {
+            selectNoteWithAutoSnapshot(noteId);
+            setMainTab('notes');
+            setMobilePane('editor');
+          }}
+          onOpenWikiTarget={(target) => {
+            handleWikiLinkClick(target);
+            setMainTab('notes');
+            setMobilePane('editor');
+          }}
+        />
+      ) : mainTab === 'summary' ? (
         <VaultSummaryView
           state={state}
           diskConnected={Boolean(diskHandle)}

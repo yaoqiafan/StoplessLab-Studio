@@ -1,0 +1,53 @@
+{
+  "name": "无限实验室 | StoplessLab Studio",
+  "short_name": "无限实验室",
+  "description": "Ethen.Ge 的个人工程与创意实验室：PF.AutoFramework 工控架构、本地优先项目笔记 Vault 与离线每日工具箱。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05060B",
+  "theme_color": "#05060B",
+  "lang": "zh-CN",
+  "categories": ["productivity", "developer", "utilities"],
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/avatar-1024.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "项目笔记 Vault",
+      "short_name": "项目笔记",
+      "url": "/#tool/vault",
+      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+    },
+    {
+      "name": "番茄专注心流",
+      "short_name": "番茄钟",
+      "url": "/#tool/focus",
+      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+    },
+    {
+      "name": "每日工具箱",
+      "short_name": "工具箱",
+      "url": "/#tools",
+      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+    }
+  ]
+}

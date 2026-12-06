@@ -45,6 +45,7 @@ const MIME_MAP = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -63,6 +64,7 @@ const secret = loadOrCreateSecret(DATA_DIR);
 const store = await createStorage(DATA_DIR);
 const loginLimiter = createRateLimiter({ maxAttempts: 8, windowMs: 15 * 60 * 1000 });
 const registerLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
+const reactionLimiter = createRateLimiter({ maxAttempts: 60, windowMs: 60 * 1000 });
 
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
@@ -270,6 +272,27 @@ const server = http.createServer(async (req, res) => {
         notes: store.listNotes(false),
         timeline: store.getTimeline(),
       });
+    }
+
+    // 公开轻量访客能量脉冲计数 API
+    if (method === 'GET' && pathname === '/api/reactions') {
+      return sendJson(res, 200, { reactions: store.listReactions() });
+    }
+
+    if (method === 'POST' && pathname.startsWith('/api/reactions/') && pathname.endsWith('/pulse')) {
+      const rawKey = pathname.slice('/api/reactions/'.length, -'/pulse'.length);
+      const key = rawKey.trim();
+      if (!/^[a-z0-9:_-]{2,80}$/i.test(key)) {
+        return sendJson(res, 400, { error: 'Invalid reaction target key' });
+      }
+      const ip = getClientIp(req);
+      const rate = reactionLimiter.check(ip);
+      if (!rate.allowed) {
+        return sendJson(res, 429, { error: 'Pulse rate limit reached, please wait a moment' });
+      }
+      reactionLimiter.recordFailure(ip);
+      const count = store.incrementReaction(key, 1);
+      return sendJson(res, 200, { ok: true, key, count });
     }
 
     // ---- 3. 认证 API (/api/auth/*) ----

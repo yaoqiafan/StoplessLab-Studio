@@ -16,11 +16,17 @@ import type { ProjectItem } from '../data/site';
 import type { GitHubRepoStats } from '../hooks/useGitHubStats';
 import { useLocale } from '../i18n/LocaleContext';
 import { DampedBottomSheet } from './DampedBottomSheet';
+import { FsmSandbox } from './FsmSandbox';
 import { ProjectVisual } from './ProjectVisual';
+import { PulseReactionButton } from './PulseReactionButton';
+import { sfx } from '../utils/sfx';
 
 interface ProjectModalProps {
   project: ProjectItem | null;
   githubStats: Record<string, GitHubRepoStats>;
+  pulseCount?: number;
+  myPulseCount?: number;
+  onPulse?: () => void | Promise<unknown>;
   onCopyCommand?: (cmd: string) => void;
   onClose: () => void;
 }
@@ -28,6 +34,9 @@ interface ProjectModalProps {
 export const ProjectModal: React.FC<ProjectModalProps> = ({
   project,
   githubStats,
+  pulseCount = 0,
+  myPulseCount = 0,
+  onPulse,
   onCopyCommand,
   onClose,
 }) => {
@@ -57,10 +66,14 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(project.cloneCmd);
     }
+    sfx.success();
     setCopiedCmd(true);
     onCopyCommand?.(project.cloneCmd);
     window.setTimeout(() => setCopiedCmd(false), 2000);
   };
+
+  const showFsmSandbox =
+    project?.id === 'pf-autoframework' || project?.visualPreset === 'pf-autofw';
 
   const live = project?.githubRepo ? githubStats[project.githubRepo] : undefined;
   const stars = live?.stars ?? project?.stars;
@@ -176,6 +189,8 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                 </div>
               )}
 
+              {showFsmSandbox && <FsmSandbox />}
+
               {project.cloneCmd && (
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-sky-400/25 bg-black/55 px-4 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -250,21 +265,30 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                     ))}
                   </div>
 
-                  {project.link && (
-                    <a
-                      href={project.link}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="press-tactile inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#05060B] hover:bg-indigo-100"
-                    >
-                      <span>
-                        {project.githubRepo
-                          ? pick('前往 GitHub 源码', 'View on GitHub')
-                          : pick('查看在线项目', 'Visit Live Project')}
-                      </span>
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </a>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {onPulse && (
+                      <PulseReactionButton
+                        count={pulseCount}
+                        myCount={myPulseCount}
+                        onPulse={onPulse}
+                      />
+                    )}
+                    {project.link && (
+                      <a
+                        href={project.link}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="press-tactile inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#05060B] hover:bg-indigo-100"
+                      >
+                        <span>
+                          {project.githubRepo
+                            ? pick('前往 GitHub 源码', 'View on GitHub')
+                            : pick('查看在线项目', 'Visit Live Project')}
+                        </span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

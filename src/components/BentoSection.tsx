@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Aperture,
@@ -29,6 +29,7 @@ import type { CursorMode } from './CustomCursor';
 interface BentoSectionProps {
   audioPlaying: boolean;
   onToggleAudio: () => void;
+  sampleAudioBars?: (out: Float32Array) => number;
   onCopyEmail: () => void;
   emailCopied: boolean;
   onSelectProject: (project: ProjectItem) => void;
@@ -50,6 +51,7 @@ const iconMap: Record<CapabilityItem['icon'], React.FC<{ className?: string }>> 
 export const BentoSection: React.FC<BentoSectionProps> = ({
   audioPlaying,
   onToggleAudio,
+  sampleAudioBars,
   onCopyEmail,
   emailCopied,
   onSelectProject,
@@ -59,6 +61,33 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
   const { profile, projects } = useSiteContent();
   const [timeParts, setTimeParts] = useState({ hhmm: '21:08', sec: '00', date: '' });
   const [hoveredCap, setHoveredCap] = useState<CapabilityItem | null>(null);
+  const eqBarRefs = useRef<Array<HTMLSpanElement | null>>([]);
+
+  // 实时 WebAudio FFT 频谱柱（零 React 重渲染，直接写入 transform）
+  useEffect(() => {
+    const bars = eqBarRefs.current;
+    if (!audioPlaying || !sampleAudioBars) {
+      bars.forEach((el) => {
+        if (el) el.style.transform = 'scaleY(0.28)';
+      });
+      return;
+    }
+
+    const buf = new Float32Array(24);
+    let rafId = 0;
+    const tick = () => {
+      sampleAudioBars(buf);
+      for (let i = 0; i < 24; i++) {
+        const el = bars[i];
+        if (el) {
+          el.style.transform = `scaleY(${buf[i].toFixed(3)})`;
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [audioPlaying, sampleAudioBars]);
 
   useEffect(() => {
     const updateClock = () => {
@@ -323,9 +352,17 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
                   ? siteConfig.ambientTrack.artist
                   : siteConfig.ambientTrack.artistEn}
               </p>
-              <p className="mt-0.5 font-mono-tabular text-[10px] uppercase tracking-wider text-indigo-300/80">
-                {siteConfig.ambientTrack.bpm}
-              </p>
+              <div className="mt-0.5 flex items-center gap-2">
+                <p className="font-mono-tabular text-[10px] uppercase tracking-wider text-indigo-300/80">
+                  {siteConfig.ambientTrack.bpm}
+                </p>
+                {audioPlaying && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-400/12 px-1.5 py-0.5 text-[9px] font-medium text-sky-200">
+                    <span className="h-1 w-1 rounded-full bg-sky-300 animate-pulse" />
+                    {pick('3D 声画同步', '3D Reactive')}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -342,26 +379,25 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
             </button>
 
             <div className="flex flex-1 items-center justify-between gap-1 h-9 px-1">
-              {Array.from({ length: 24 }).map((_, i) => {
-                const baseHeight = 25 + ((i * 37) % 70);
-                return (
-                  <span
-                    key={i}
-                    style={{
-                      height: `${baseHeight}%`,
-                      animation: audioPlaying
-                        ? `pulseBar ${0.7 + (i % 5) * 0.18}s ease-in-out ${i * 0.05}s infinite`
-                        : 'none',
-                      transform: audioPlaying ? undefined : 'scaleY(0.32)',
-                    }}
-                    className={`w-1 rounded-full transition-colors ${
-                      audioPlaying
-                        ? 'bg-gradient-to-t from-indigo-500 via-violet-300 to-sky-300'
-                        : 'bg-slate-600/60'
-                    }`}
-                  />
-                );
-              })}
+              {Array.from({ length: 24 }).map((_, i) => (
+                <span
+                  key={i}
+                  ref={(el) => {
+                    eqBarRefs.current[i] = el;
+                  }}
+                  style={{
+                    height: '100%',
+                    transform: 'scaleY(0.28)',
+                    transformOrigin: 'center',
+                    willChange: audioPlaying ? 'transform' : undefined,
+                  }}
+                  className={`w-1 rounded-full transition-colors ${
+                    audioPlaying
+                      ? 'bg-gradient-to-t from-indigo-500 via-violet-300 to-sky-300'
+                      : 'bg-slate-600/60'
+                  }`}
+                />
+              ))}
             </div>
           </div>
         </SpotlightCard>

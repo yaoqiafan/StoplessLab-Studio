@@ -175,6 +175,12 @@ function createSqliteStorage(DatabaseSync, dbPath) {
       height INTEGER,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS reactions (
+      target_key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // 平滑迁移旧版 admins 表到新版多角色 users 表（保持已有管理员登录零中断）
@@ -577,6 +583,27 @@ function createSqliteStorage(DatabaseSync, dbPath) {
       db.prepare('DELETE FROM media WHERE id = ?').run(id);
       return row.filename;
     },
+
+    listReactions() {
+      const rows = db.prepare('SELECT target_key, count FROM reactions').all();
+      const map = {};
+      for (const r of rows) {
+        map[r.target_key] = Number(r.count || 0);
+      }
+      return map;
+    },
+
+    incrementReaction(targetKey, delta = 1) {
+      const inc = Math.max(1, Math.min(5, Math.round(Number(delta) || 1)));
+      const ts = nowIso();
+      db.prepare(
+        `INSERT INTO reactions (target_key, count, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(target_key) DO UPDATE SET count = count + excluded.count, updated_at = excluded.updated_at`,
+      ).run(targetKey, inc, ts);
+      const row = db.prepare('SELECT count FROM reactions WHERE target_key = ?').get(targetKey);
+      return Number(row?.count || inc);
+    },
   };
 
   seedAdminFromEnv(store);
@@ -592,6 +619,7 @@ function createJsonFallbackStorage(filePath) {
     projects: [...DEFAULT_PROJECTS],
     notes: [...DEFAULT_NOTES],
     media: [],
+    reactions: {},
   };
 
   if (fs.existsSync(filePath)) {
@@ -848,6 +876,16 @@ function createJsonFallbackStorage(filePath) {
       state.media = state.media.filter((m) => m.id !== id);
       persist();
       return item.filename;
+    },
+    listReactions() {
+      return { ...(state.reactions || {}) };
+    },
+    incrementReaction(targetKey, delta = 1) {
+      const inc = Math.max(1, Math.min(5, Math.round(Number(delta) || 1)));
+      if (!state.reactions) state.reactions = {};
+      state.reactions[targetKey] = Number(state.reactions[targetKey] || 0) + inc;
+      persist();
+      return state.reactions[targetKey];
     },
   };
 

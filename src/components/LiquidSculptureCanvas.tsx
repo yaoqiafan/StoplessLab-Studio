@@ -24,6 +24,8 @@ interface LiquidSculptureCanvasProps {
   modelId: HeroModelId;
   autoRotate: boolean;
   onPointerHoverChange?: (hovering: boolean) => void;
+  /** 可选：读取实时环境音频归一化能量 [0, 1]，用于声画联动光学呼吸 */
+  getAudioEnergy?: () => number;
 }
 
 /** 渲染管线参数：阈值高于背景最高亮度（≈1.0），只让高光、光子环、发光节点产生柔光 */
@@ -56,14 +58,20 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
   modelId,
   autoRotate,
   onPointerHoverChange,
+  getAudioEnergy,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const autoRotateRef = useRef(autoRotate);
   const modelIdRef = useRef(modelId);
+  const getAudioEnergyRef = useRef(getAudioEnergy);
   const switchModelFnRef = useRef<((id: HeroModelId) => void) | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
   const [loadStage, setLoadStage] = useState<'init' | 'compile' | 'ready'>('init');
   const [switching, setSwitching] = useState(false);
+
+  useEffect(() => {
+    getAudioEnergyRef.current = getAudioEnergy;
+  }, [getAudioEnergy]);
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -235,6 +243,8 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
     // 加载提示：首个模型渲染出第一帧后才淡出；切换模型时编译超过 150ms 才显示轻量提示，避免闪烁
     let revealPending = false;
     let switchHintTimer = 0;
+    let baseBloomStrength = BLOOM.strength;
+    let audioSmooth = 0;
 
     const commitRig = (next: ActiveModelRig, token: number) => {
       if (disposed || token !== switchToken) {
@@ -250,7 +260,8 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
       }
       currentRig = next;
       rootModelGroup.add(next.group);
-      bloomPass.strength = next.bloom?.strength ?? BLOOM.strength;
+      baseBloomStrength = next.bloom?.strength ?? BLOOM.strength;
+      bloomPass.strength = baseBloomStrength;
       bloomPass.radius = next.bloom?.radius ?? BLOOM.radius;
       const nextFrame = next.frame ?? FRAME;
       if (nextFrame.radiusV !== activeFrame.radiusV || nextFrame.radiusH !== activeFrame.radiusH) {
@@ -418,7 +429,12 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
         }
       }
 
-      const s = rootModelGroup.scale.x + (1 - rootModelGroup.scale.x) * 0.1;
+      // 声画联动：仅当环境音频开启时施加柔和光学呼吸与辉光增强，暂停时平滑归零
+      const rawAudio = !reducedMotion && getAudioEnergyRef.current ? getAudioEnergyRef.current() : 0;
+      audioSmooth += (rawAudio - audioSmooth) * 0.12;
+      const targetScale = 1 + audioSmooth * 0.048;
+
+      const s = rootModelGroup.scale.x + (targetScale - rootModelGroup.scale.x) * 0.1;
       rootModelGroup.scale.setScalar(s);
 
       if (!isDragging) {
@@ -427,7 +443,7 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
         velX *= 0.93;
         velY *= 0.93;
         if (autoRotateRef.current && !reducedMotion) {
-          rootModelGroup.rotation.y += 0.0032;
+          rootModelGroup.rotation.y += 0.0032 + audioSmooth * 0.0035;
         }
       }
 
@@ -444,7 +460,11 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
 
       if (!reducedMotion) {
         rootModelGroup.position.y = Math.sin(t * 0.95) * 0.09;
-        stars.rotation.y = t * 0.03;
+        stars.rotation.y += dt * (0.03 + audioSmooth * 0.14);
+        lightBlue.intensity = 22 + audioSmooth * 18;
+        lightViolet.intensity = 20 + audioSmooth * 15;
+        lightMagenta.intensity = 12 + audioSmooth * 14;
+        bloomPass.strength = baseBloomStrength + audioSmooth * 0.24;
         lightBlue.position.set(Math.cos(t * 0.7) * 4.6, Math.sin(t * 0.5) * 2.5, 3.6);
         lightViolet.position.set(Math.sin(t * 0.6) * 4.6, Math.cos(t * 0.4) * 3.0, -2.2);
         lightMagenta.position.set(Math.cos(t * 0.45 + 1.5) * 3.8, -2.6, Math.sin(t * 0.55) * 3.6);

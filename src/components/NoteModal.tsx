@@ -5,14 +5,26 @@ import type { LabNoteItem } from '../data/notes';
 import { useLocale } from '../i18n/LocaleContext';
 import { DampedBottomSheet } from './DampedBottomSheet';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { PulseReactionButton } from './PulseReactionButton';
+import { sfx } from '../utils/sfx';
 
 interface NoteModalProps {
   note: LabNoteItem | null;
+  pulseCount?: number;
+  myPulseCount?: number;
+  onPulse?: () => void | Promise<unknown>;
   onCopySnippet?: () => void;
   onClose: () => void;
 }
 
-export const NoteModal: React.FC<NoteModalProps> = ({ note, onCopySnippet, onClose }) => {
+export const NoteModal: React.FC<NoteModalProps> = ({
+  note,
+  pulseCount = 0,
+  myPulseCount = 0,
+  onPulse,
+  onCopySnippet,
+  onClose,
+}) => {
   const { locale, pick } = useLocale();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -38,6 +50,7 @@ export const NoteModal: React.FC<NoteModalProps> = ({ note, onCopySnippet, onClo
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(snippet);
     }
+    sfx.success();
     setCopiedKey(key);
     onCopySnippet?.();
     window.setTimeout(() => setCopiedKey(null), 1800);
@@ -183,12 +196,23 @@ export const NoteModal: React.FC<NoteModalProps> = ({ note, onCopySnippet, onClo
               )}
             </div>
 
-            {note.repoUrl && (
-              <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
-                <span className="text-xs text-slate-400">
-                  {pick('关联开源仓库：', 'Related repository: ')}{' '}
-                  <strong className="text-slate-200">{note.repoLabel}</strong>
-                </span>
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
+              <div className="flex flex-wrap items-center gap-3">
+                {onPulse && (
+                  <PulseReactionButton
+                    count={pulseCount}
+                    myCount={myPulseCount}
+                    onPulse={onPulse}
+                  />
+                )}
+                {note.repoUrl && (
+                  <span className="text-xs text-slate-400">
+                    {pick('关联开源仓库：', 'Related repository: ')}{' '}
+                    <strong className="text-slate-200">{note.repoLabel}</strong>
+                  </span>
+                )}
+              </div>
+              {note.repoUrl && (
                 <a
                   href={note.repoUrl}
                   target="_blank"
@@ -198,8 +222,8 @@ export const NoteModal: React.FC<NoteModalProps> = ({ note, onCopySnippet, onClo
                   <span>{pick('前往 GitHub 查看源码', 'View on GitHub')}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
-              </div>
-            )}
+              )}
+            </div>
           </DampedBottomSheet>
         </motion.div>
       )}

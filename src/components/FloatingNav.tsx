@@ -1,9 +1,10 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Command, Globe, User } from 'lucide-react';
+import { Command, Globe, User, Volume2, VolumeX } from 'lucide-react';
 import { siteConfig } from '../data/site';
 import { useAuth } from '../cms/AuthContext';
 import { useLocale } from '../i18n/LocaleContext';
+import { sfx, toggleSfx, useSfxEnabled } from '../utils/sfx';
 
 export type NavSectionId = 'hero' | 'bento' | 'works' | 'tools' | 'notes' | 'timeline' | 'contact';
 
@@ -20,6 +21,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
 }) => {
   const { locale, toggleLocale, pick } = useLocale();
   const { authenticated, user } = useAuth();
+  const sfxEnabled = useSfxEnabled();
 
   const navItems: Array<{
     id: NavSectionId;
@@ -69,6 +71,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
               <a
                 key={item.id}
                 href={item.href}
+                onClick={() => sfx.tap()}
                 className={`press-tactile relative rounded-full px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-[13px] font-medium whitespace-nowrap ${
                   item.hideOnXs ? 'hidden sm:inline-flex' : 'inline-flex'
                 } ${isActive ? 'text-[#05060B]' : 'text-slate-300/85 hover:text-white'}`}
@@ -91,13 +94,40 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
         {/* 中 / EN 语言切换胶囊（桌面 + 手机端均可见） */}
         <button
           type="button"
-          onClick={toggleLocale}
+          onClick={() => {
+            sfx.switch();
+            toggleLocale();
+          }}
           aria-label={pick('切换为英文', 'Switch to Chinese')}
           title={pick('切换为英文 (EN)', 'Switch to Chinese (中文)')}
           className="press-tactile inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 hover:border-indigo-300/50 hover:bg-white/12 hover:text-white cursor-pointer"
         >
           <Globe className="h-3 w-3 text-sky-300 hidden sm:inline" />
           <span>{locale === 'zh' ? 'EN' : '中文'}</span>
+        </button>
+
+        {/* 陶瓷微触觉音效开关（默认静音，桌面端显示，手机端可在 ⌘K 开关） */}
+        <button
+          type="button"
+          onClick={() => toggleSfx()}
+          aria-pressed={sfxEnabled}
+          aria-label={
+            sfxEnabled
+              ? pick('关闭陶瓷微触觉音效', 'Mute tactile micro-SFX')
+              : pick('开启陶瓷微触觉音效', 'Enable tactile micro-SFX')
+          }
+          title={
+            sfxEnabled
+              ? pick('微触觉音效：已开启（点击静音）', 'Tactile Micro-SFX: ON (click to mute)')
+              : pick('微触觉音效：已静音（点击开启）', 'Tactile Micro-SFX: OFF (click to enable)')
+          }
+          className={`press-tactile hidden sm:inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border cursor-pointer ${
+            sfxEnabled
+              ? 'border-indigo-300/45 bg-indigo-500/20 text-indigo-200 shadow-[0_0_14px_rgba(129,140,248,0.35)]'
+              : 'border-white/10 bg-white/[0.05] text-slate-400 hover:border-white/25 hover:text-white'
+          }`}
+        >
+          {sfxEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
         </button>
 
         {/* 账号登录 / 邀请注册入口（手机端极简圆按钮，桌面端带状态胶囊） */}

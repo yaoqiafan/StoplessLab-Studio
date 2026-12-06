@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowUpRight, ShieldCheck, Wrench } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Download, ShieldCheck, Wrench } from 'lucide-react';
 import { TOOL_CATEGORIES, TOOL_REGISTRY } from '../tools/registry';
 import { getCategoryAccent, ToolIcon } from '../tools/ToolIcon';
 import type { ToolCategory } from '../tools/types';
 import { useLocale } from '../i18n/LocaleContext';
+import { sfx } from '../utils/sfx';
 import { SpotlightCard } from './SpotlightCard';
 import { SectionWatermark } from './ParallaxPrimitives';
 import type { CursorMode } from './CustomCursor';
@@ -12,11 +13,15 @@ import type { CursorMode } from './CustomCursor';
 interface ToolkitSectionProps {
   onOpenTool: (toolId: string) => void;
   onCursorModeChange: (mode: CursorMode) => void;
+  pwaInstalled?: boolean;
+  onInstallPwa?: () => void;
 }
 
 export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
   onOpenTool,
   onCursorModeChange,
+  pwaInstalled = false,
+  onInstallPwa,
 }) => {
   const { locale, pick } = useLocale();
   const [activeCategory, setActiveCategory] = useState<'all' | ToolCategory>('all');
@@ -165,14 +170,45 @@ export const ToolkitSection: React.FC<ToolkitSectionProps> = ({
             )}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => onOpenTool(TOOL_REGISTRY[0].id)}
-          className="press-tactile inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-white hover:border-sky-300/40 hover:bg-white/10 cursor-pointer"
-        >
-          <span>{pick('进入全部工具工作台', 'Open Full Workbench')}</span>
-          <ArrowUpRight className="h-3 w-3" />
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onInstallPwa && (
+            <button
+              type="button"
+              onClick={() => {
+                sfx.pop();
+                onInstallPwa();
+              }}
+              className={`press-tactile inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer ${
+                pwaInstalled
+                  ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200'
+                  : 'border-indigo-400/35 bg-indigo-500/12 text-indigo-100 hover:border-sky-300/50 hover:bg-indigo-500/22'
+              }`}
+            >
+              {pwaInstalled ? (
+                <>
+                  <CheckCircle2 className="h-3 w-3 text-emerald-300" />
+                  <span>{pick('已安装离线 App', 'Installed as App')}</span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-3 w-3 text-sky-300" />
+                  <span>{pick('安装离线桌面版 (PWA)', 'Install Offline App')}</span>
+                </>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              sfx.pop();
+              onOpenTool(TOOL_REGISTRY[0].id);
+            }}
+            className="press-tactile inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-[11px] font-medium text-white hover:border-sky-300/40 hover:bg-white/10 cursor-pointer"
+          >
+            <span>{pick('进入全部工具工作台', 'Open Full Workbench')}</span>
+            <ArrowUpRight className="h-3 w-3" />
+          </button>
+        </div>
       </div>
     </section>
   );

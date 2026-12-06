@@ -5,6 +5,7 @@ import {
   BookOpen,
   Compass,
   Copy,
+  Download,
   Github,
   Globe,
   Lock,
@@ -14,6 +15,7 @@ import {
   Sparkles,
   UserPlus,
   Volume2,
+  VolumeX,
   Wrench,
   X,
 } from 'lucide-react';
@@ -24,6 +26,7 @@ import { useSiteContent } from '../cms/ContentContext';
 import { TOOL_REGISTRY } from '../tools/registry';
 import { ToolIcon } from '../tools/ToolIcon';
 import { useLocale } from '../i18n/LocaleContext';
+import { toggleSfx, useSfxEnabled } from '../utils/sfx';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -41,6 +44,7 @@ interface CommandPaletteProps {
   onOpenTool: (toolId: string) => void;
   onSelectProject: (project: ProjectItem) => void;
   onSelectNote: (note: LabNoteItem) => void;
+  onInstallPwa?: () => void;
 }
 
 interface ActionEntry {
@@ -69,9 +73,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenTool,
   onSelectProject,
   onSelectNote,
+  onInstallPwa,
 }) => {
   const { locale, toggleLocale, pick } = useLocale();
   const { profile, projects, notes } = useSiteContent();
+  const sfxEnabled = useSfxEnabled();
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -179,7 +185,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         group: pick('交互控制', 'Controls'),
         label: audioPlaying
           ? pick('关闭深空氛围合成音景', 'Mute Ambient Synth')
-          : pick('开启深空氛围合成音景', 'Play Ambient Synth'),
+          : pick('开启深空氛围合成音景（含 3D 声画同步）', 'Play Ambient Synth (3D Reactive)'),
         hint: 'WebAudio',
         icon: <Volume2 className="h-4 w-4 text-violet-300" />,
         run: () => {
@@ -187,6 +193,40 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
+      {
+        id: 'ctrl-sfx',
+        group: pick('交互控制', 'Controls'),
+        label: sfxEnabled
+          ? pick('关闭陶瓷微触觉音效', 'Mute Tactile Micro-SFX')
+          : pick('开启陶瓷微触觉音效', 'Enable Tactile Micro-SFX'),
+        hint: sfxEnabled ? 'ON' : 'OFF',
+        keywords: 'sfx sound audio tactile 音效 声音 触觉 静音',
+        icon: sfxEnabled ? (
+          <Volume2 className="h-4 w-4 text-indigo-300" />
+        ) : (
+          <VolumeX className="h-4 w-4 text-slate-400" />
+        ),
+        run: () => {
+          toggleSfx();
+          onClose();
+        },
+      },
+      ...(onInstallPwa
+        ? [
+            {
+              id: 'ctrl-pwa',
+              group: pick('交互控制', 'Controls'),
+              label: pick('安装为桌面 / 手机离线 App (PWA)', 'Install as Offline Desktop / Mobile App (PWA)'),
+              hint: 'Offline App',
+              keywords: 'pwa install app desktop offline 安装 桌面 离线 应用',
+              icon: <Download className="h-4 w-4 text-emerald-300" />,
+              run: () => {
+                onClose();
+                onInstallPwa();
+              },
+            },
+          ]
+        : []),
       {
         id: 'ctrl-account',
         group: pick('交互控制', 'Controls'),
@@ -312,6 +352,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     notes,
     onClose,
     onCopyEmail,
+    onInstallPwa,
     onOpenAccount,
     onOpenAdmin,
     onOpenShareCard,
@@ -325,6 +366,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     profile.email,
     profile.githubUrl,
     projects,
+    sfxEnabled,
     toggleLocale,
   ]);
 
