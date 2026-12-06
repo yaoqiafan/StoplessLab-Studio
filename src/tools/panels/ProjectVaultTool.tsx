@@ -95,11 +95,15 @@ import type {
 } from '../vault/types';
 import { VaultQuickSearchModal } from '../vault/VaultQuickSearchModal';
 import { RichDocEditor, type InsertedLocalImage } from '../vault/RichDocEditor';
-import { VaultGraphView } from '../vault/VaultGraphView';
 import { VaultSnapshotsModal } from '../vault/VaultSnapshotsModal';
 import { VaultSummaryView } from '../vault/VaultSummaryView';
 import { VaultSyncView } from '../vault/VaultSyncView';
 import { VaultTrashAssetsModal } from '../vault/VaultTrashAssetsModal';
+
+// 3D 星图依赖 three，按需加载
+const VaultGraphView = React.lazy(() =>
+  import('../vault/VaultGraphView').then((m) => ({ default: m.VaultGraphView })),
+);
 
 type MainTab = 'notes' | 'graph' | 'summary' | 'sync';
 type EditorMode = 'doc' | 'write' | 'split' | 'preview';
@@ -1441,6 +1445,13 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
       {/* 主视图分流 */}
       {mainTab === 'graph' ? (
+        <React.Suspense
+          fallback={
+            <div className="flex h-[60vh] items-center justify-center rounded-2xl border border-white/10 bg-[#010207] text-xs text-slate-500">
+              {pick('正在进入星域…', 'Entering star field…')}
+            </div>
+          }
+        >
         <VaultGraphView
           state={state}
           activeNoteId={activeNoteId}
@@ -1455,6 +1466,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             setMobilePane('editor');
           }}
         />
+        </React.Suspense>
       ) : mainTab === 'summary' ? (
         <VaultSummaryView
           state={state}
