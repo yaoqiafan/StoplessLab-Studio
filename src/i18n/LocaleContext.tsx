@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { loadUserPrefs, saveUserPrefs } from '../utils/userPrefs';
 
 export type Locale = 'zh' | 'en';
 
@@ -19,15 +20,7 @@ const STORAGE_KEY = 'stoplesslab_locale_v1';
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 
 export const LocaleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved === 'en' || saved === 'zh') return saved;
-    } catch {
-      // ignore storage errors
-    }
-    return 'zh';
-  });
+  const [locale, setLocaleState] = useState<Locale>(() => loadUserPrefs().locale);
 
   useEffect(() => {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
@@ -40,10 +33,15 @@ export const LocaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
+    saveUserPrefs({ locale: next });
   }, []);
 
   const toggleLocale = useCallback(() => {
-    setLocaleState((prev) => (prev === 'zh' ? 'en' : 'zh'));
+    setLocaleState((prev) => {
+      const next = prev === 'zh' ? 'en' : 'zh';
+      saveUserPrefs({ locale: next });
+      return next;
+    });
   }, []);
 
   const pick = useCallback(

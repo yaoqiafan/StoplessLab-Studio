@@ -16,6 +16,7 @@ import {
 import { OdometerText } from '../../components/OdometerText';
 import { useLocale } from '../../i18n/LocaleContext';
 import { sfx } from '../../utils/sfx';
+import { loadUserPrefs, saveUserPrefs } from '../../utils/userPrefs';
 import type { ToolPanelProps } from '../types';
 
 type NoiseMode = 'off' | 'pink' | 'brown';
@@ -91,13 +92,27 @@ function playCompletionChime() {
 
 const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const { pick } = useLocale();
-  const [presetMinutes, setPresetMinutes] = useState(25);
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+  const [presetMinutes, setPresetMinutesState] = useState<number>(
+    () => loadUserPrefs().focusPresetMinutes,
+  );
+  const [secondsLeft, setSecondsLeft] = useState<number>(
+    () => loadUserPrefs().focusPresetMinutes * 60,
+  );
   const [running, setRunning] = useState(false);
   const [sessionsToday, setSessionsToday] = useState(loadTodaySessions);
 
   const [noiseMode, setNoiseMode] = useState<NoiseMode>('off');
-  const [volume, setVolume] = useState(32);
+  const [volume, setVolumeState] = useState<number>(() => loadUserPrefs().focusVolume);
+
+  const setPresetMinutes = (minutes: number) => {
+    setPresetMinutesState(minutes);
+    saveUserPrefs({ focusPresetMinutes: minutes });
+  };
+
+  const setVolume = (nextVol: number) => {
+    setVolumeState(nextVol);
+    saveUserPrefs({ focusVolume: nextVol });
+  };
 
   const [todos, setTodos] = useState<TodoItem[]>(loadTodos);
   const [draft, setDraft] = useState('');

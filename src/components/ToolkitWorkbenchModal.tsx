@@ -16,17 +16,9 @@ import {
 import { TOOL_REGISTRY } from '../tools/registry';
 import { getCategoryAccent, ToolIcon } from '../tools/ToolIcon';
 import { useLocale } from '../i18n/LocaleContext';
+import { loadUserPrefs, saveUserPrefs } from '../utils/userPrefs';
 
 const SIDEBAR_COLLAPSED_KEY = 'stopless_toolkit_sidebar_collapsed_v1';
-
-function loadSidebarCollapsed(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 interface ToolkitWorkbenchModalProps {
   activeToolId: string | null;
@@ -54,14 +46,25 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
 }) => {
   const { locale, pick } = useLocale();
   const [sidebarQuery, setSidebarQuery] = useState('');
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpandedState] = useState<boolean>(() => loadUserPrefs().toolkitExpanded);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(loadSidebarCollapsed);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => loadUserPrefs().sidebarCollapsed,
+  );
   const mobileChipRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  const toggleExpanded = () => {
+    setExpandedState((prev) => {
+      const next = !prev;
+      saveUserPrefs({ toolkitExpanded: next });
+      return next;
+    });
+  };
 
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
+      saveUserPrefs({ sidebarCollapsed: next });
       try {
         window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
       } catch {
@@ -233,7 +236,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setExpanded((v) => !v)}
+                  onClick={toggleExpanded}
                   aria-label={expanded ? pick('退出宽屏', 'Restore size') : pick('宽屏展开', 'Expand workspace')}
                   title={expanded ? pick('退出宽屏', 'Restore size') : pick('宽屏展开', 'Expand workspace')}
                   className="press-tactile hidden sm:flex h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-slate-300 hover:bg-white/12 hover:text-white cursor-pointer"

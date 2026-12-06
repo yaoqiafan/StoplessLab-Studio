@@ -30,6 +30,7 @@ import { usePwaInstall } from './hooks/usePwaInstall';
 import { useReactions } from './hooks/useReactions';
 import { LocaleProvider, useLocale } from './i18n/LocaleContext';
 import { sfx } from './utils/sfx';
+import { loadUserPrefs, saveUserPrefs } from './utils/userPrefs';
 
 const AdminModal = lazy(() => import('./components/admin/AdminModal'));
 
@@ -81,8 +82,19 @@ function AppShell() {
   const [shareOpen, setShareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [heroModel, setHeroModel] = useState<HeroModelId>('mobius');
-  const [autoRotate, setAutoRotate] = useState(true);
+  const [heroModel, setHeroModelState] = useState<HeroModelId>(() => loadUserPrefs().heroModel);
+  const [autoRotate, setAutoRotateState] = useState<boolean>(() => loadUserPrefs().autoRotate);
+  const setHeroModel = useCallback((next: HeroModelId) => {
+    setHeroModelState(next);
+    saveUserPrefs({ heroModel: next });
+  }, []);
+  const toggleAutoRotate = useCallback(() => {
+    setAutoRotateState((prev) => {
+      const next = !prev;
+      saveUserPrefs({ autoRotate: next });
+      return next;
+    });
+  }, []);
   const [cursorMode, setCursorMode] = useState<CursorMode>('default');
   const [emailCopied, setEmailCopied] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -360,7 +372,7 @@ function AppShell() {
           modelId={heroModel}
           onSelectModel={setHeroModel}
           autoRotate={autoRotate}
-          onToggleAutoRotate={() => setAutoRotate((v) => !v)}
+          onToggleAutoRotate={toggleAutoRotate}
           getAudioEnergy={getAudioEnergy}
           onSelectProject={(p) => {
             sfx.pop();
@@ -500,7 +512,7 @@ function AppShell() {
         modelId={heroModel}
         onSelectModel={setHeroModel}
         autoRotate={autoRotate}
-        onToggleAutoRotate={() => setAutoRotate((v) => !v)}
+        onToggleAutoRotate={toggleAutoRotate}
         audioPlaying={audioPlaying}
         onToggleAudio={toggleAudio}
         onCopyEmail={handleCopyEmail}
@@ -524,7 +536,7 @@ function AppShell() {
         modelId={heroModel}
         onSelectModel={setHeroModel}
         autoRotate={autoRotate}
-        onToggleAutoRotate={() => setAutoRotate((v) => !v)}
+        onToggleAutoRotate={toggleAutoRotate}
         audioPlaying={audioPlaying}
         onToggleAudio={toggleAudio}
         onOpenTool={handleOpenTool}

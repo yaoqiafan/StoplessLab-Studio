@@ -1,14 +1,11 @@
 import { useSyncExternalStore } from 'react';
+import { loadUserPrefs, saveUserPrefs } from './userPrefs';
 
 const SFX_STORAGE_KEY = 'stopless_sfx_enabled_v1';
 
 let sfxEnabled = false;
 if (typeof window !== 'undefined') {
-  try {
-    sfxEnabled = window.localStorage.getItem(SFX_STORAGE_KEY) === '1';
-  } catch {
-    sfxEnabled = false;
-  }
+  sfxEnabled = loadUserPrefs().sfxEnabled;
 }
 
 const listeners = new Set<() => void>();
@@ -40,6 +37,7 @@ export function getSfxEnabled(): boolean {
 export function setSfxEnabled(next: boolean): void {
   if (sfxEnabled === next) return;
   sfxEnabled = next;
+  saveUserPrefs({ sfxEnabled: next });
   try {
     window.localStorage.setItem(SFX_STORAGE_KEY, next ? '1' : '0');
   } catch {

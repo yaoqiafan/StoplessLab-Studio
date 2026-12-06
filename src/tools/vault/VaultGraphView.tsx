@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useLocale } from '../../i18n/LocaleContext';
 import { sfx } from '../../utils/sfx';
+import { loadUserPrefs, saveUserPrefs } from '../../utils/userPrefs';
 import { extractWikiLinks, findNoteByWikiTarget } from './backlinks';
 import { hashString, kelvinToRgb, seeded, spectralClass } from './starfield';
 import { createStarMap, type StarEdge, type StarMap, type StarNode } from './starMap3d';
@@ -94,9 +95,40 @@ export const VaultGraphView: React.FC<VaultGraphViewProps> = ({
 
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
-  const [showGhosts, setShowGhosts] = useState(true);
-  const [showConstellations, setShowConstellations] = useState(true);
-  const [showTagLinks, setShowTagLinks] = useState(true);
+  const [showGhosts, setShowGhostsState] = useState(() => loadUserPrefs().vaultGraph.showGhosts);
+  const [showConstellations, setShowConstellationsState] = useState(
+    () => loadUserPrefs().vaultGraph.showConstellations,
+  );
+  const [showTagLinks, setShowTagLinksState] = useState(
+    () => loadUserPrefs().vaultGraph.showTagLinks,
+  );
+  const setShowConstellations = (updater: (v: boolean) => boolean) => {
+    setShowConstellationsState((prev) => {
+      const next = updater(prev);
+      saveUserPrefs({
+        vaultGraph: { ...loadUserPrefs().vaultGraph, showConstellations: next },
+      });
+      return next;
+    });
+  };
+  const setShowTagLinks = (updater: (v: boolean) => boolean) => {
+    setShowTagLinksState((prev) => {
+      const next = updater(prev);
+      saveUserPrefs({
+        vaultGraph: { ...loadUserPrefs().vaultGraph, showTagLinks: next },
+      });
+      return next;
+    });
+  };
+  const setShowGhosts = (updater: (v: boolean) => boolean) => {
+    setShowGhostsState((prev) => {
+      const next = updater(prev);
+      saveUserPrefs({
+        vaultGraph: { ...loadUserPrefs().vaultGraph, showGhosts: next },
+      });
+      return next;
+    });
+  };
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [zoomUi, setZoomUi] = useState(1);

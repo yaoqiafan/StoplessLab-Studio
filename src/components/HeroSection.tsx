@@ -18,6 +18,7 @@ import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
 import { HeroLoader } from './HeroLoader';
 import { useLocale } from '../i18n/LocaleContext';
 import { sfx } from '../utils/sfx';
+import { DEFAULT_HERO_TUNING, loadUserPrefs, saveUserPrefs } from '../utils/userPrefs';
 import type { HeroOpticalTuning } from './LiquidSculptureCanvas';
 
 const LiquidSculptureCanvas = lazy(() =>
@@ -35,7 +36,7 @@ interface HeroSectionProps {
   onNotify?: (msg: string) => void;
 }
 
-const INIT_TUNING: HeroOpticalTuning = { bloomBoost: 0, exposure: 1.1, orbitSpeed: 1 };
+const INIT_TUNING: HeroOpticalTuning = DEFAULT_HERO_TUNING;
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
   modelId,
@@ -52,7 +53,16 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   const sectionRef = useRef<HTMLElement>(null);
   const captureFnRef = useRef<(() => string | null) | null>(null);
   const [tunerOpen, setTunerOpen] = useState(false);
-  const [tuning, setTuning] = useState<HeroOpticalTuning>(INIT_TUNING);
+  const [tuning, setTuningState] = useState<HeroOpticalTuning>(() => loadUserPrefs().heroTuning);
+  const setTuning = (
+    updater: HeroOpticalTuning | ((prev: HeroOpticalTuning) => HeroOpticalTuning),
+  ) => {
+    setTuningState((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      saveUserPrefs({ heroTuning: next });
+      return next;
+    });
+  };
 
   const handleExportWallpaper = () => {
     const dataUrl = captureFnRef.current?.();
