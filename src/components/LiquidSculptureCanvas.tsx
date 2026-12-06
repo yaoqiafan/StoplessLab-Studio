@@ -20,12 +20,28 @@ import { buildGyroscopeRig } from './hero3d/gyroscopeModel';
 import { buildPrismRig } from './hero3d/prismModel';
 import { buildMobiusRig } from './hero3d/mobiusModel';
 
+export interface HeroOpticalTuning {
+  bloomBoost: number;
+  exposure: number;
+  orbitSpeed: number;
+}
+
+export const DEFAULT_HERO_TUNING: HeroOpticalTuning = {
+  bloomBoost: 0,
+  exposure: 1.1,
+  orbitSpeed: 1,
+};
+
 interface LiquidSculptureCanvasProps {
   modelId: HeroModelId;
   autoRotate: boolean;
   onPointerHoverChange?: (hovering: boolean) => void;
   /** 可选：读取实时环境音频归一化能量 [0, 1]，用于声画联动光学呼吸 */
   getAudioEnergy?: () => number;
+  /** 可选：首屏 3D 光学参数微调（辉光/曝光/自转速率，热更新不重建 WebGL） */
+  tuning?: HeroOpticalTuning;
+  /** 可选：注册无 UI 高清 3D 壁纸截图回调 */
+  captureFnRef?: React.MutableRefObject<(() => string | null) | null>;
 }
 
 /** 渲染管线参数：阈值高于背景最高亮度（≈1.0），只让高光、光子环、发光节点产生柔光 */
@@ -59,11 +75,14 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
   autoRotate,
   onPointerHoverChange,
   getAudioEnergy,
+  tuning = DEFAULT_HERO_TUNING,
+  captureFnRef,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const autoRotateRef = useRef(autoRotate);
   const modelIdRef = useRef(modelId);
   const getAudioEnergyRef = useRef(getAudioEnergy);
+  const tuningRef = useRef<HeroOpticalTuning>(tuning);
   const switchModelFnRef = useRef<((id: HeroModelId) => void) | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
   const [loadStage, setLoadStage] = useState<'init' | 'compile' | 'ready'>('init');
@@ -72,6 +91,10 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
   useEffect(() => {
     getAudioEnergyRef.current = getAudioEnergy;
   }, [getAudioEnergy]);
+
+  useEffect(() => {
+    tuningRef.current = tuning;
+  }, [tuning]);
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -400,6 +423,17 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
     if (stageEl) resizeObserver.observe(stageEl);
 
     // ---- 渲染循环 ----
+    if (captureFnRef) {
+      captureFnRef.current = () => {
+        try {
+          composer.render(0);
+          return renderer.domElement.toDataURL('image/png');
+        } catch {
+          return null;
+        }
+      };
+    }
+
     const clock = new THREE.Clock();
     let rafId = 0;
     let perfTime = 0;
@@ -429,7 +463,10 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
         }
       }
 
-      // 声画联动：仅当环境音频开启时施加柔和光学呼吸与辉光增强，暂停时平滑归零
+      // 声画联动 + 实时光学参数调校（零 WebGL 重建）
+      const tune = tuningRef.current;
+      renderer.toneMappingExposure = tune.exposure;
+      backdropUniforms.uExposure.value = tune.exposure;
       const rawAudio = !reducedMotion && getAudioEnergyRef.current ? getAudioEnergyRef.current() : 0;
       audioSmooth += (rawAudio - audioSmooth) * 0.12;
       const targetScale = 1 + audioSmooth * 0.048;
@@ -443,7 +480,7 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
         velX *= 0.93;
         velY *= 0.93;
         if (autoRotateRef.current && !reducedMotion) {
-          rootModelGroup.rotation.y += 0.0032 + audioSmooth * 0.0035;
+          rootModelGroup.rotation.y += (0.0032 + audioSmooth * 0.0035) * tune.orbitSpeed;
         }
       }
 
@@ -464,10 +501,12 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
         lightBlue.intensity = 22 + audioSmooth * 18;
         lightViolet.intensity = 20 + audioSmooth * 15;
         lightMagenta.intensity = 12 + audioSmooth * 14;
-        bloomPass.strength = baseBloomStrength + audioSmooth * 0.24;
+        bloomPass.strength = Math.max(0, baseBloomStrength + tune.bloomBoost + audioSmooth * 0.24);
         lightBlue.position.set(Math.cos(t * 0.7) * 4.6, Math.sin(t * 0.5) * 2.5, 3.6);
         lightViolet.position.set(Math.sin(t * 0.6) * 4.6, Math.cos(t * 0.4) * 3.0, -2.2);
         lightMagenta.position.set(Math.cos(t * 0.45 + 1.5) * 3.8, -2.6, Math.sin(t * 0.55) * 3.6);
+      } else {
+        bloomPass.strength = Math.max(0, baseBloomStrength + tune.bloomBoost);
       }
 
       camera.updateMatrixWorld();
@@ -491,6 +530,7 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
 
     return () => {
       disposed = true;
+      if (captureFnRef) captureFnRef.current = null;
       window.clearTimeout(switchHintTimer);
       switchModelFnRef.current = null;
       window.cancelAnimationFrame(rafId);

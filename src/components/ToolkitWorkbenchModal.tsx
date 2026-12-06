@@ -37,6 +37,7 @@ interface ToolkitWorkbenchModalProps {
 
 const MOBILE_CHIP_LABELS: Record<string, { zh: string; en: string }> = {
   vault: { zh: '项目笔记', en: 'Vault' },
+  sketch: { zh: '架构画板', en: 'Sketch' },
   modbus: { zh: '工控报文', en: 'Modbus' },
   json: { zh: 'JSON 代码', en: 'JSON' },
   image: { zh: '图片压缩', en: 'Image' },

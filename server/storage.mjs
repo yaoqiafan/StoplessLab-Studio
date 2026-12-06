@@ -181,6 +181,15 @@ function createSqliteStorage(DatabaseSync, dbPath) {
       count INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS signals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nickname TEXT NOT NULL,
+      city TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#38BDF8',
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // 平滑迁移旧版 admins 表到新版多角色 users 表（保持已有管理员登录零中断）
@@ -240,6 +249,28 @@ function createSqliteStorage(DatabaseSync, dbPath) {
     DEFAULT_NOTES.forEach((n) => {
       insertNote.run(n.id, n.status || 'published', n.date, JSON.stringify(n), nowIso());
     });
+  }
+
+  const signalCount = db.prepare('SELECT COUNT(*) AS cnt FROM signals').get().cnt;
+  if (signalCount === 0) {
+    const insertSig = db.prepare(
+      'INSERT INTO signals (nickname, city, color, message, created_at) VALUES (?, ?, ?, ?, ?)',
+    );
+    const ts = nowIso();
+    insertSig.run(
+      'Ethen.Ge',
+      'SHANGHAI',
+      '#38BDF8',
+      '欢迎来到无限实验室深空电台，在这里留下一句给同行者的短信号。',
+      ts,
+    );
+    insertSig.run(
+      'Optical Core',
+      'ORBIT-01',
+      '#C084FC',
+      '按反引号 ` 可呼出极客下拉终端，试试 neofetch 或 open sketch。',
+      ts,
+    );
   }
 
   const store = {
@@ -604,6 +635,38 @@ function createSqliteStorage(DatabaseSync, dbPath) {
       const row = db.prepare('SELECT count FROM reactions WHERE target_key = ?').get(targetKey);
       return Number(row?.count || inc);
     },
+
+    listSignals(limit = 24) {
+      const cap = Math.max(1, Math.min(50, Math.round(Number(limit) || 24)));
+      return db
+        .prepare(
+          'SELECT id, nickname, city, color, message, created_at AS createdAt FROM signals ORDER BY id DESC LIMIT ?',
+        )
+        .all(cap)
+        .map((r) => ({ ...r, id: Number(r.id) }));
+    },
+
+    addSignal({ nickname, city, color, message }) {
+      const ts = nowIso();
+      const res = db
+        .prepare(
+          'INSERT INTO signals (nickname, city, color, message, created_at) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(nickname, city, color, message, ts);
+      return {
+        id: Number(res.lastInsertRowid),
+        nickname,
+        city,
+        color,
+        message,
+        createdAt: ts,
+      };
+    },
+
+    deleteSignal(id) {
+      const res = db.prepare('DELETE FROM signals WHERE id = ?').run(Number(id));
+      return res.changes > 0;
+    },
   };
 
   seedAdminFromEnv(store);
@@ -620,6 +683,16 @@ function createJsonFallbackStorage(filePath) {
     notes: [...DEFAULT_NOTES],
     media: [],
     reactions: {},
+    signals: [
+      {
+        id: 1,
+        nickname: 'Ethen.Ge',
+        city: 'SHANGHAI',
+        color: '#38BDF8',
+        message: '欢迎来到无限实验室深空电台，在这里留下一句给同行者的短信号。',
+        createdAt: nowIso(),
+      },
+    ],
   };
 
   if (fs.existsSync(filePath)) {
@@ -886,6 +959,25 @@ function createJsonFallbackStorage(filePath) {
       state.reactions[targetKey] = Number(state.reactions[targetKey] || 0) + inc;
       persist();
       return state.reactions[targetKey];
+    },
+    listSignals(limit = 24) {
+      return [...(state.signals || [])].slice(0, Math.max(1, Math.min(50, limit)));
+    },
+    addSignal({ nickname, city, color, message }) {
+      if (!Array.isArray(state.signals)) state.signals = [];
+      const id = state.signals.reduce((m, s) => Math.max(m, Number(s.id) || 0), 0) + 1;
+      const item = { id, nickname, city, color, message, createdAt: nowIso() };
+      state.signals.unshift(item);
+      state.signals = state.signals.slice(0, 80);
+      persist();
+      return item;
+    },
+    deleteSignal(id) {
+      if (!Array.isArray(state.signals)) return false;
+      const prev = state.signals.length;
+      state.signals = state.signals.filter((s) => Number(s.id) !== Number(id));
+      persist();
+      return state.signals.length < prev;
     },
   };
 

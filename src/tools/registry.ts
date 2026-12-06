@@ -30,6 +30,18 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
     component: lazy(() => import('./panels/ProjectVaultTool')),
   },
   {
+    id: 'sketch',
+    category: 'design',
+    icon: 'pen',
+    badge: 'Whiteboard · → Vault',
+    name: '深空架构手绘草图板',
+    nameEn: 'Architecture Sketchboard',
+    shortDesc: '极简黑曜石矢量白板（框图/菱形/箭头/自由笔迹/标注），支持高清导出或一键插图写入项目笔记',
+    shortDescEn: 'Obsidian vector diagramming board with HD PNG export & 1-click insert into Project Vault notes',
+    keywords: ['sketch', 'whiteboard', 'draw', 'diagram', 'architecture', 'flow', '白板', '画板', '草图', '架构图', '流程图'],
+    component: lazy(() => import('./panels/SketchboardTool')),
+  },
+  {
     id: 'modbus',
     category: 'industrial',
     icon: 'cpu',

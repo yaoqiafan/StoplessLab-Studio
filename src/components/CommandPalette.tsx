@@ -13,6 +13,7 @@ import {
   Search,
   Share2,
   Sparkles,
+  Terminal,
   UserPlus,
   Volume2,
   VolumeX,
@@ -45,6 +46,7 @@ interface CommandPaletteProps {
   onSelectProject: (project: ProjectItem) => void;
   onSelectNote: (note: LabNoteItem) => void;
   onInstallPwa?: () => void;
+  onOpenTerminal?: () => void;
 }
 
 interface ActionEntry {
@@ -74,6 +76,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSelectProject,
   onSelectNote,
   onInstallPwa,
+  onOpenTerminal,
 }) => {
   const { locale, toggleLocale, pick } = useLocale();
   const { profile, projects, notes } = useSiteContent();
@@ -211,6 +214,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
+      ...(onOpenTerminal
+        ? [
+            {
+              id: 'ctrl-terminal',
+              group: pick('交互控制', 'Controls'),
+              label: pick('打开深空极客下拉终端 (stopless@lab:~$)', 'Open Quake Geek Terminal (stopless@lab:~$)'),
+              hint: 'Key `',
+              keywords: 'terminal cli shell console neofetch ping 终端 命令行 极客 彩蛋',
+              icon: <Terminal className="h-4 w-4 text-emerald-300" />,
+              run: () => {
+                onClose();
+                onOpenTerminal();
+              },
+            },
+          ]
+        : []),
       ...(onInstallPwa
         ? [
             {
@@ -356,6 +375,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenAccount,
     onOpenAdmin,
     onOpenShareCard,
+    onOpenTerminal,
     onOpenTool,
     onSelectModel,
     onSelectNote,

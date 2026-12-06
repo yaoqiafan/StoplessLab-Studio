@@ -17,6 +17,7 @@ import type { GitHubRepoStats } from '../hooks/useGitHubStats';
 import { useLocale } from '../i18n/LocaleContext';
 import { DampedBottomSheet } from './DampedBottomSheet';
 import { FsmSandbox } from './FsmSandbox';
+import { PfUiPlayground } from './PfUiPlayground';
 import { ProjectVisual } from './ProjectVisual';
 import { PulseReactionButton } from './PulseReactionButton';
 import { sfx } from '../utils/sfx';
@@ -74,6 +75,8 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
   const showFsmSandbox =
     project?.id === 'pf-autoframework' || project?.visualPreset === 'pf-autofw';
+  const showPfUiPlayground =
+    project?.id === 'pf-ui' || project?.visualPreset === 'pf-ui';
 
   const live = project?.githubRepo ? githubStats[project.githubRepo] : undefined;
   const stars = live?.stars ?? project?.stars;
@@ -190,6 +193,9 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               )}
 
               {showFsmSandbox && <FsmSandbox />}
+              {showPfUiPlayground && (
+                <PfUiPlayground onCopy={() => onCopyCommand?.('PF.UI ResourceDictionary XAML')} />
+              )}
 
               {project.cloneCmd && (
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-sky-400/25 bg-black/55 px-4 py-3">

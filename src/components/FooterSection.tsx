@@ -1,15 +1,18 @@
 import React, { useRef } from 'react';
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
-import { ArrowUpRight, Check, Copy, Lock, Mail, Share2, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Lock, Mail, Share2, ShieldCheck, Terminal } from 'lucide-react';
 import { siteConfig } from '../data/site';
 import { useSiteContent } from '../cms/ContentContext';
 import { useLocale } from '../i18n/LocaleContext';
+import { RadioSignalWall } from './RadioSignalWall';
 
 interface FooterSectionProps {
   onCopyEmail: () => void;
   emailCopied: boolean;
   onOpenShareCard: () => void;
   onOpenAdmin: () => void;
+  onOpenTerminal?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export const FooterSection: React.FC<FooterSectionProps> = ({
@@ -17,6 +20,8 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
   emailCopied,
   onOpenShareCard,
   onOpenAdmin,
+  onOpenTerminal,
+  onNotify,
 }) => {
   const { pick } = useLocale();
   const { profile } = useSiteContent();
@@ -128,6 +133,9 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
           </div>
         </div>
 
+        {/* 深空访客电台信号墙 */}
+        <RadioSignalWall onNotify={onNotify} />
+
         {/* 巨型仪式感水印（视差上浮微放大） */}
         <div className="mt-8 sm:mt-10 select-none overflow-hidden text-center">
           <motion.p
@@ -160,6 +168,18 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
               <Lock className="h-2.5 w-2.5" />
               <span>{pick('管理', 'Admin')}</span>
             </button>
+
+            {onOpenTerminal && (
+              <button
+                type="button"
+                onClick={onOpenTerminal}
+                className="press-tactile inline-flex items-center gap-1 rounded-full border border-white/8 bg-white/[0.025] px-2.5 py-0.5 font-mono-tabular text-[11px] text-slate-500 hover:border-sky-400/40 hover:bg-sky-500/10 hover:text-sky-200 cursor-pointer"
+                title={pick('呼出深空极客下拉终端 (快捷键 ` )', 'Open Quake Terminal (press `)')}
+              >
+                <Terminal className="h-2.5 w-2.5" />
+                <span>~</span>
+              </button>
+            )}
           </div>
 
           {profile.icpNumber && (

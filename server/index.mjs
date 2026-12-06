@@ -65,6 +65,8 @@ const store = await createStorage(DATA_DIR);
 const loginLimiter = createRateLimiter({ maxAttempts: 8, windowMs: 15 * 60 * 1000 });
 const registerLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
 const reactionLimiter = createRateLimiter({ maxAttempts: 60, windowMs: 60 * 1000 });
+const signalLimiter = createRateLimiter({ maxAttempts: 6, windowMs: 10 * 60 * 1000 });
+const SIGNAL_COLORS = new Set(['#38BDF8', '#818CF8', '#34D399', '#FBBF24', '#C084FC', '#FB7185']);
 
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
@@ -293,6 +295,39 @@ const server = http.createServer(async (req, res) => {
       reactionLimiter.recordFailure(ip);
       const count = store.incrementReaction(key, 1);
       return sendJson(res, 200, { ok: true, key, count });
+    }
+
+    // 深空访客电台信号墙 API（公开读取 + 限流发送）
+    if (method === 'GET' && pathname === '/api/signals') {
+      return sendJson(res, 200, { signals: store.listSignals(24) });
+    }
+
+    if (method === 'POST' && pathname === '/api/signals') {
+      const ip = getClientIp(req);
+      const rate = signalLimiter.check(ip);
+      if (!rate.allowed) {
+        return sendJson(res, 429, {
+          error: `发射过于频繁，请 ${rate.retryAfterSec} 秒后再试 / Too many signals`,
+        });
+      }
+      const body = await readJsonBody(req);
+      const cleanStr = (v, max) =>
+        String(v || '')
+          .replace(/[\r\n\t]+/g, ' ')
+          .replace(/[<>]/g, '')
+          .trim()
+          .slice(0, max);
+      const message = cleanStr(body.message, 80);
+      if (message.length < 2) {
+        return sendJson(res, 400, { error: '信号内容需在 2–80 字之间 / Signal must be 2–80 chars' });
+      }
+      const nickname = cleanStr(body.nickname, 20) || '星际访客';
+      const city = cleanStr(body.city, 16);
+      const rawColor = String(body.color || '#38BDF8').toUpperCase();
+      const color = SIGNAL_COLORS.has(rawColor) ? rawColor : '#38BDF8';
+      signalLimiter.recordFailure(ip);
+      const signal = store.addSignal({ nickname, city, color, message });
+      return sendJson(res, 201, { ok: true, signal, signals: store.listSignals(24) });
     }
 
     // ---- 3. 认证 API (/api/auth/*) ----
@@ -870,6 +905,15 @@ const server = http.createServer(async (req, res) => {
           fs.unlinkSync(filePath);
         }
         return sendJson(res, 200, { ok: true, media: store.listMedia() });
+      }
+
+      if (method === 'DELETE' && pathname.startsWith('/api/admin/signals/')) {
+        const id = Number(pathname.slice('/api/admin/signals/'.length));
+        if (!Number.isInteger(id) || id <= 0) {
+          return sendJson(res, 400, { error: 'Invalid signal id' });
+        }
+        const deleted = store.deleteSignal(id);
+        return sendJson(res, deleted ? 200 : 404, { ok: deleted, signals: store.listSignals(24) });
       }
 
       return sendJson(res, 404, { error: 'Admin endpoint not found' });

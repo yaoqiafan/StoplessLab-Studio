@@ -1,6 +1,15 @@
-import React, { Suspense, lazy, useRef } from 'react';
-import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
-import { ArrowDownRight, ArrowUpRight, Move3d, Sparkles } from 'lucide-react';
+import React, { Suspense, lazy, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Camera,
+  Move3d,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import type { ProjectItem } from '../data/site';
 import { useSiteContent } from '../cms/ContentContext';
 import { ProjectVisual } from './ProjectVisual';
@@ -9,6 +18,7 @@ import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
 import { HeroLoader } from './HeroLoader';
 import { useLocale } from '../i18n/LocaleContext';
 import { sfx } from '../utils/sfx';
+import type { HeroOpticalTuning } from './LiquidSculptureCanvas';
 
 const LiquidSculptureCanvas = lazy(() =>
   import('./LiquidSculptureCanvas').then((m) => ({ default: m.LiquidSculptureCanvas })),
@@ -22,7 +32,10 @@ interface HeroSectionProps {
   getAudioEnergy?: () => number;
   onSelectProject: (project: ProjectItem) => void;
   onCursorModeChange: (mode: CursorMode) => void;
+  onNotify?: (msg: string) => void;
 }
+
+const INIT_TUNING: HeroOpticalTuning = { bloomBoost: 0, exposure: 1.1, orbitSpeed: 1 };
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
   modelId,
@@ -32,10 +45,33 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   getAudioEnergy,
   onSelectProject,
   onCursorModeChange,
+  onNotify,
 }) => {
   const { locale, pick } = useLocale();
   const { profile, projects } = useSiteContent();
   const sectionRef = useRef<HTMLElement>(null);
+  const captureFnRef = useRef<(() => string | null) | null>(null);
+  const [tunerOpen, setTunerOpen] = useState(false);
+  const [tuning, setTuning] = useState<HeroOpticalTuning>(INIT_TUNING);
+
+  const handleExportWallpaper = () => {
+    const dataUrl = captureFnRef.current?.();
+    if (!dataUrl) {
+      onNotify?.(pick('3D 引擎尚未渲染就绪，请稍候再试', '3D canvas not ready yet'));
+      return;
+    }
+    sfx.success();
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `stoplesslab-3d-${modelId}-wallpaper.png`;
+    a.click();
+    onNotify?.(
+      pick(
+        `已导出无 UI 高清 3D 光学壁纸 (${modelId})`,
+        `Exported clean HD 3D wallpaper (${modelId})`,
+      ),
+    );
+  };
   const reduced = useReducedMotion();
   const { scrollYProgress } = useScroll({
     target: sectionRef,
@@ -90,6 +126,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             modelId={modelId}
             autoRotate={autoRotate}
             getAudioEnergy={getAudioEnergy}
+            tuning={tuning}
+            captureFnRef={captureFnRef}
             onPointerHoverChange={(hovering) =>
               onCursorModeChange(hovering ? 'drag3d' : 'default')
             }
@@ -106,17 +144,146 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            sfx.switch();
-            onToggleAutoRotate();
-          }}
-          className="press-tactile pointer-events-auto hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.12em] text-slate-300 hover:border-indigo-400/40 hover:text-white cursor-pointer backdrop-blur-md"
-        >
-          <Move3d className="h-3.5 w-3.5 text-indigo-300" />
-          <span>{autoRotate ? '3D AUTO-ORBIT: ON' : '3D AUTO-ORBIT: PAUSED'}</span>
-        </button>
+        <div className="pointer-events-auto relative hidden sm:flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              sfx.switch();
+              onToggleAutoRotate();
+            }}
+            className="press-tactile inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-medium tracking-[0.12em] text-slate-300 hover:border-indigo-400/40 hover:text-white cursor-pointer backdrop-blur-md"
+          >
+            <Move3d className="h-3.5 w-3.5 text-indigo-300" />
+            <span>{autoRotate ? '3D AUTO-ORBIT: ON' : '3D AUTO-ORBIT: PAUSED'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              sfx.pop();
+              setTunerOpen((v) => !v);
+            }}
+            aria-expanded={tunerOpen}
+            className={`press-tactile inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium cursor-pointer backdrop-blur-md ${
+              tunerOpen
+                ? 'border-sky-300/50 bg-sky-500/18 text-sky-100 shadow-[0_0_20px_rgba(56,189,248,0.25)]'
+                : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-sky-400/40 hover:text-white'
+            }`}
+            title={pick('打开 3D 光学调参台与高清壁纸导出', 'Open 3D Optical Tuner & Wallpaper Export')}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-sky-300" />
+            <span>{pick('光学调参 / 壁纸', 'Lab Tuner')}</span>
+          </button>
+
+          <AnimatePresence>
+            {tunerOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                className="absolute right-0 top-11 z-40 w-68 rounded-2xl border border-white/14 bg-[#070b17]/92 p-4 text-left shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono-tabular text-[11px] font-semibold uppercase tracking-wider text-sky-200">
+                    3D Optical Studio
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.tap();
+                        setTuning(INIT_TUNING);
+                      }}
+                      title={pick('重置光学参数', 'Reset optical tuning')}
+                      className="press-tactile flex h-6 w-6 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTunerOpen(false)}
+                      className="press-tactile flex h-6 w-6 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 text-[11px]">
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-slate-300">
+                      <span>{pick('辉光强度 (Bloom)', 'Bloom Glow')}</span>
+                      <span className="font-mono-tabular text-sky-300">
+                        {tuning.bloomBoost >= 0 ? `+${tuning.bloomBoost.toFixed(2)}` : tuning.bloomBoost.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-0.35}
+                      max={0.75}
+                      step={0.05}
+                      value={tuning.bloomBoost}
+                      onChange={(e) =>
+                        setTuning((prev) => ({ ...prev, bloomBoost: Number(e.target.value) }))
+                      }
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-slate-300">
+                      <span>{pick('曝光亮度 (Exposure)', 'Exposure')}</span>
+                      <span className="font-mono-tabular text-indigo-300">
+                        {tuning.exposure.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.6}
+                      step={0.05}
+                      value={tuning.exposure}
+                      onChange={(e) =>
+                        setTuning((prev) => ({ ...prev, exposure: Number(e.target.value) }))
+                      }
+                      className="w-full accent-indigo-400 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-slate-300">
+                      <span>{pick('自转速率 (Orbit)', 'Orbit Speed')}</span>
+                      <span className="font-mono-tabular text-violet-300">
+                        {tuning.orbitSpeed.toFixed(1)}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={3.0}
+                      step={0.2}
+                      value={tuning.orbitSpeed}
+                      onChange={(e) =>
+                        setTuning((prev) => ({ ...prev, orbitSpeed: Number(e.target.value) }))
+                      }
+                      className="w-full accent-violet-400 cursor-pointer"
+                    />
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleExportWallpaper}
+                  className="press-tactile flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-3 py-2 text-xs font-semibold text-[#05060B] shadow-[0_0_24px_rgba(129,140,248,0.35)] cursor-pointer"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>{pick('导出当前帧高清壁纸 PNG', 'Export HD 3D Wallpaper')}</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
       </div>
 
       {/* 全宽 3D 半透明折射舞台：背景 STOPLESSLAB 与极光在 WebGL 中被前方 3D 玻璃真实折射 */}

@@ -2,7 +2,7 @@ import type React from 'react';
 
 export type ToolCategory = 'industrial' | 'dev' | 'design' | 'focus';
 
-export type ToolIconId = 'cpu' | 'braces' | 'image' | 'palette' | 'clock' | 'timer' | 'book';
+export type ToolIconId = 'cpu' | 'braces' | 'image' | 'palette' | 'clock' | 'timer' | 'book' | 'pen';
 
 export interface ToolPanelProps {
   onNotify: (msg: string) => void;

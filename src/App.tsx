@@ -16,6 +16,7 @@ import { ShareCardModal } from './components/ShareCardModal';
 import { ToolkitWorkbenchModal } from './components/ToolkitWorkbenchModal';
 import { AccountModal, type AccountModalMode } from './components/AccountModal';
 import { CommandPalette } from './components/CommandPalette';
+import { GeekTerminal } from './components/GeekTerminal';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import { BackToTop } from './components/BackToTop';
 import { ParallaxBackdrop } from './components/ParallaxBackdrop';
@@ -79,6 +80,7 @@ function AppShell() {
   });
   const [shareOpen, setShareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [heroModel, setHeroModel] = useState<HeroModelId>('mobius');
   const [autoRotate, setAutoRotate] = useState(true);
   const [cursorMode, setCursorMode] = useState<CursorMode>('default');
@@ -249,12 +251,27 @@ function AppShell() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // 全局 Cmd/Ctrl + K 打开命令面板
+  // 全局 Cmd/Ctrl + K 打开命令面板；反引号 ` 呼出 Quake 极客下拉终端
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === '`' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        const isEditable =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          Boolean(target?.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          sfx.pop();
+          setTerminalOpen((prev) => !prev);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -337,6 +354,7 @@ function AppShell() {
             setSelectedProject(p);
           }}
           onCursorModeChange={setCursorMode}
+          onNotify={showToast}
         />
 
         {/* 暗黑旗舰 Bento 个人空间 */}
@@ -381,12 +399,17 @@ function AppShell() {
         <TimelineSection />
       </main>
 
-      {/* 仪式感页脚 + 工信部合规 ICP 备案号 + 隐蔽后台入口 */}
+      {/* 仪式感页脚 + 深空访客电台 + 工信部合规 ICP 备案号 + 隐蔽后台入口 */}
       <FooterSection
         onCopyEmail={handleCopyEmail}
         emailCopied={emailCopied}
         onOpenShareCard={() => setShareOpen(true)}
         onOpenAdmin={handleOpenAdmin}
+        onOpenTerminal={() => {
+          sfx.pop();
+          setTerminalOpen(true);
+        }}
+        onNotify={showToast}
       />
 
       {/* 沉浸式工程级作品详情弹窗 */}
@@ -468,6 +491,27 @@ function AppShell() {
         onSelectProject={setSelectedProject}
         onSelectNote={setSelectedNote}
         onInstallPwa={() => void handleInstallPwa()}
+        onOpenTerminal={() => {
+          sfx.pop();
+          setTerminalOpen(true);
+        }}
+      />
+
+      {/* Quake 风格深空极客下拉终端（快捷键 ` ） */}
+      <GeekTerminal
+        open={terminalOpen}
+        onClose={() => setTerminalOpen(false)}
+        modelId={heroModel}
+        onSelectModel={setHeroModel}
+        autoRotate={autoRotate}
+        onToggleAutoRotate={() => setAutoRotate((v) => !v)}
+        audioPlaying={audioPlaying}
+        onToggleAudio={toggleAudio}
+        onOpenTool={handleOpenTool}
+        onSelectProject={setSelectedProject}
+        onSelectNote={setSelectedNote}
+        onOpenShareCard={() => setShareOpen(true)}
+        onOpenAdmin={handleOpenAdmin}
       />
 
       {/* 轻量 Fluid Morph 灵动胶囊 Toast 提示 */}

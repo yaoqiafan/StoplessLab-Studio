@@ -1,7 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Pause, Play, Plus, RotateCcw, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import {
+  Check,
+  Clock,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { OdometerText } from '../../components/OdometerText';
 import { useLocale } from '../../i18n/LocaleContext';
+import { sfx } from '../../utils/sfx';
 import type { ToolPanelProps } from '../types';
 
 type NoiseMode = 'off' | 'pink' | 'brown';
@@ -230,6 +244,65 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const ringCircumference = 2 * Math.PI * ringRadius;
 
   const doneCount = useMemo(() => todos.filter((t) => t.done).length, [todos]);
+  const nextOpenTodo = useMemo(() => todos.find((t) => !t.done) ?? null, [todos]);
+
+  // 副屏 Zen 屏保模式（支持巨幅番茄倒计时 / 实时数字时钟切换 + 原生 Fullscreen）
+  const [zenOpen, setZenOpen] = useState(false);
+  const [zenDisplay, setZenDisplay] = useState<'pomodoro' | 'clock'>('pomodoro');
+  const [liveClock, setLiveClock] = useState({ hhmm: '00:00', sec: '00', date: '' });
+
+  useEffect(() => {
+    if (!zenOpen) return;
+    const updateNow = () => {
+      const d = new Date();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mmNow = String(d.getMinutes()).padStart(2, '0');
+      const ssNow = String(d.getSeconds()).padStart(2, '0');
+      const dateStr = new Intl.DateTimeFormat('zh-CN', {
+        month: 'long',
+        day: 'numeric',
+        weekday: 'long',
+      }).format(d);
+      setLiveClock({ hhmm: `${hh}:${mmNow}`, sec: ssNow, date: dateStr });
+    };
+    updateNow();
+    const t = window.setInterval(updateNow, 1000);
+
+    // 捕获 Escape 键优先退出 Zen 屏保，不关闭底层工具箱
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        e.preventDefault();
+        setZenOpen(false);
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [zenOpen]);
+
+  const enterZen = () => {
+    sfx.pop();
+    setZenOpen(true);
+    try {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    } catch {
+      // ignore if browser blocks fullscreen
+    }
+  };
+
+  const exitZen = () => {
+    sfx.tap();
+    setZenOpen(false);
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  };
 
   const addTodo = (e: React.FormEvent) => {
     e.preventDefault();
@@ -268,9 +341,20 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                 );
               })}
             </div>
-            <span className="self-start sm:self-auto font-mono-tabular rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-200">
-              {pick(`今日 ${sessionsToday} 轮`, `${sessionsToday} today`)}
-            </span>
+            <div className="flex items-center gap-1.5 self-start sm:self-auto">
+              <span className="font-mono-tabular rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-200">
+                {pick(`今日 ${sessionsToday} 轮`, `${sessionsToday} today`)}
+              </span>
+              <button
+                type="button"
+                onClick={enterZen}
+                title={pick('进入副屏 Zen 全屏时钟屏保', 'Enter Zen Fullscreen Screensaver')}
+                className="press-tactile inline-flex items-center gap-1 rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-medium text-indigo-100 hover:bg-indigo-500/25 cursor-pointer"
+              >
+                <Maximize2 className="h-3 w-3 text-sky-300" />
+                <span>{pick('副屏 Zen 屏保', 'Zen Screen')}</span>
+              </button>
+            </div>
           </div>
 
           {/* 环形计时器（手机端紧凑防滚屏） */}
@@ -486,6 +570,177 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           </div>
         )}
       </div>
+
+      {/* 副屏 Zen 全屏屏保浮层（Portal 至 body 彻底隔离父级剪裁） */}
+      {zenOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={pick('无限实验室 Zen 全屏屏保', 'StoplessLab Zen Screensaver')}
+            className="fixed inset-0 z-[80] flex flex-col items-center justify-center overflow-hidden bg-[#03040A] text-white select-none"
+          >
+            {/* 呼吸极光深空背景 */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(640px circle at 32% 38%, rgba(99,102,241,0.22), transparent 65%), radial-gradient(560px circle at 70% 66%, rgba(56,189,248,0.18), transparent 62%)',
+              }}
+            />
+
+            {/* 顶部微标语 */}
+            <div className="absolute top-6 inset-x-0 flex items-center justify-center">
+              <span className="font-mono-tabular inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1 text-[11px] tracking-[0.2em] text-slate-400 backdrop-blur-md">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>STOPLESSLAB · ZEN MODE</span>
+                {liveClock.date && <span className="text-slate-500">· {liveClock.date}</span>}
+              </span>
+            </div>
+
+            {/* 巨幅呼吸极光环 + 滚筒数字码表 */}
+            <div className="relative flex h-72 w-72 sm:h-[420px] sm:w-[420px] items-center justify-center">
+              <svg className="h-full w-full -rotate-90" viewBox="0 0 240 240">
+                <circle
+                  cx="120"
+                  cy="120"
+                  r="106"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.06)"
+                  strokeWidth="3.5"
+                />
+                <circle
+                  cx="120"
+                  cy="120"
+                  r="106"
+                  fill="none"
+                  stroke="url(#zenRingGrad)"
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                  strokeDasharray={2 * Math.PI * 106}
+                  strokeDashoffset={
+                    zenDisplay === 'pomodoro'
+                      ? 2 * Math.PI * 106 * (1 - progress)
+                      : 2 * Math.PI * 106 * (1 - Number(liveClock.sec) / 60)
+                  }
+                  className="transition-[stroke-dashoffset] duration-700 ease-linear"
+                />
+                <defs>
+                  <linearGradient id="zenRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#818CF8" />
+                    <stop offset="50%" stopColor="#38BDF8" />
+                    <stop offset="100%" stopColor="#C084FC" />
+                  </linearGradient>
+                </defs>
+              </svg>
+
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+                {zenDisplay === 'pomodoro' ? (
+                  <>
+                    <OdometerText
+                      value={`${mm}:${ss}`}
+                      className="font-display text-6xl sm:text-8xl font-bold tracking-tight text-white drop-shadow-[0_0_32px_rgba(129,140,248,0.45)]"
+                    />
+                    <span className="mt-3 font-mono-tabular text-xs uppercase tracking-[0.28em] text-sky-300/90">
+                      {running ? pick('深度心流中', 'DEEP FLOW ACTIVE') : pick('点击下方开始专注', 'READY TO FOCUS')}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-baseline justify-center gap-1.5">
+                      <OdometerText
+                        value={liveClock.hhmm}
+                        className="font-display text-6xl sm:text-8xl font-bold tracking-tight text-white drop-shadow-[0_0_32px_rgba(56,189,248,0.45)]"
+                      />
+                      <OdometerText
+                        value={`:${liveClock.sec}`}
+                        className="font-mono-tabular text-2xl sm:text-3xl font-medium text-indigo-300/80"
+                      />
+                    </div>
+                    <span className="mt-3 font-mono-tabular text-xs uppercase tracking-[0.26em] text-slate-400">
+                      {pick('实时深空时钟', 'LIVE AMBIENT CLOCK')}
+                    </span>
+                  </>
+                )}
+
+                {nextOpenTodo && (
+                  <p className="mt-4 max-w-[260px] truncate rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-slate-300">
+                    {pick('当前目标：', 'Focus: ')}
+                    {nextOpenTodo.text}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* 底部克制悬停控制坞 */}
+            <div className="absolute bottom-7 flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/12 bg-[#080c18]/78 px-3 py-2 opacity-65 hover:opacity-100 transition-opacity backdrop-blur-xl shadow-[0_16px_50px_rgba(0,0,0,0.8)]">
+              {zenDisplay === 'pomodoro' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sfx.switch();
+                    if (secondsLeft === 0) setSecondsLeft(presetMinutes * 60);
+                    setRunning((r) => !r);
+                  }}
+                  className="press-tactile inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-200 via-white to-sky-200 px-4 py-1.5 text-xs font-semibold text-[#05060B] cursor-pointer"
+                >
+                  {running ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  <span>{running ? pick('暂停', 'Pause') : pick('开始', 'Start')}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  sfx.switch();
+                  setZenDisplay((d) => (d === 'pomodoro' ? 'clock' : 'pomodoro'));
+                }}
+                className="press-tactile inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/12 cursor-pointer"
+              >
+                <Clock className="h-3.5 w-3.5 text-sky-300" />
+                <span>
+                  {zenDisplay === 'pomodoro'
+                    ? pick('切至实时时钟', 'Live Clock')
+                    : pick('切至番茄倒计时', 'Pomodoro')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  sfx.tap();
+                  setNoiseMode((m) => (m === 'off' ? 'pink' : m === 'pink' ? 'brown' : 'off'));
+                }}
+                className="press-tactile inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/12 cursor-pointer"
+              >
+                {noiseMode === 'off' ? (
+                  <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 text-sky-300" />
+                )}
+                <span>
+                  {noiseMode === 'off'
+                    ? pick('白噪音：关', 'Noise: Off')
+                    : noiseMode === 'pink'
+                      ? pick('细雨粉噪', 'Pink Rain')
+                      : pick('深空棕噪', 'Brown Deep')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={exitZen}
+                className="press-tactile inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/12 hover:text-white cursor-pointer"
+              >
+                <Minimize2 className="h-3.5 w-3.5" />
+                <span>{pick('退出 (ESC)', 'Exit (ESC)')}</span>
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };
