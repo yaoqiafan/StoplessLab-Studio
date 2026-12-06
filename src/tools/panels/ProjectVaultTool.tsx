@@ -1477,7 +1477,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* 左侧：项目分类树 + 模板库 + 笔记列表 */}
           <div
-            className={`lg:col-span-4 space-y-3 ${
+            className={`lg:col-span-4 xl:col-span-3 space-y-3 ${
               mobilePane === 'editor' ? 'hidden lg:block' : 'block'
             }`}
           >
@@ -1731,7 +1731,7 @@ const ProjectVaultTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
 
           {/* 右侧：Markdown 笔记编辑器、实时分屏预览与反向引用 */}
           <div
-            className={`lg:col-span-8 ${
+            className={`lg:col-span-8 xl:col-span-9 ${
               mobilePane === 'list' ? 'hidden lg:block' : 'block'
             }`}
           >

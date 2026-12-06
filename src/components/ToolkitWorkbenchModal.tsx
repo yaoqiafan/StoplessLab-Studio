@@ -53,7 +53,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
 }) => {
   const { locale, pick } = useLocale();
   const [sidebarQuery, setSidebarQuery] = useState('');
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(loadSidebarCollapsed);
   const mobileChipRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -134,12 +134,14 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/82 p-0 sm:p-6 backdrop-blur-lg"
+          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/82 backdrop-blur-lg transition-[padding] duration-200 ${
+            expanded ? 'p-0 sm:p-1.5' : 'p-0 sm:p-6'
+          }`}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.98, y: 18 }}
+            initial={{ opacity: 0, scale: 0.985, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: 12 }}
+            exit={{ opacity: 0, scale: 0.985, y: 10 }}
             transition={{ duration: 0.2 }}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
@@ -147,12 +149,12 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
             aria-label={locale === 'zh' ? activeTool.name : activeTool.nameEn}
             className={`toolkit-workbench flex flex-col overflow-hidden bg-[#090c17]/98 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)] transition-all ${
               expanded
-                ? 'h-[100dvh] w-full rounded-none border-0 sm:h-[96vh] sm:w-[98vw] sm:max-w-none sm:rounded-3xl sm:border sm:border-white/15'
-                : 'h-[100dvh] w-full rounded-none border-0 sm:h-[90vh] sm:w-full sm:max-w-6xl sm:rounded-3xl sm:border sm:border-white/15'
+                ? 'h-[100dvh] w-full rounded-none border-0 sm:h-[calc(100dvh-12px)] sm:w-[calc(100vw-12px)] sm:max-w-none sm:rounded-2xl sm:border sm:border-white/15'
+                : 'h-[100dvh] w-full rounded-none border-0 sm:h-[88vh] sm:w-full sm:max-w-6xl sm:rounded-3xl sm:border sm:border-white/15'
             }`}
           >
-            {/* 顶部工作台标题栏（手机端紧凑全屏原生质感） */}
-            <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-white/[0.025] px-3.5 py-2.5 sm:px-6 sm:py-3.5">
+            {/* 顶部工作台标题栏（默认全屏高效留白，手机端紧凑原生质感） */}
+            <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-white/[0.025] px-3.5 py-2.5 sm:px-5 sm:py-2.5">
               <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                 <div
                   className={`flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border ${activeAccent.iconBox}`}

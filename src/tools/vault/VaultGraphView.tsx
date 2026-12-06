@@ -652,10 +652,10 @@ export const VaultGraphView: React.FC<VaultGraphViewProps> = ({
         </div>
       </div>
 
-      {/* 星空双链画布舞台 */}
+      {/* 星空双链画布舞台（随全屏工作台自适应铺满） */}
       <div
         ref={wrapRef}
-        className="relative h-[430px] sm:h-[520px] w-full overflow-hidden rounded-2xl border border-white/12 bg-[radial-gradient(circle_at_50%_45%,rgba(99,102,241,0.14),rgba(5,7,15,0.98)_70%)]"
+        className="relative h-[52vh] min-h-[420px] sm:h-[calc(100dvh-230px)] sm:min-h-[540px] w-full overflow-hidden rounded-2xl border border-white/12 bg-[radial-gradient(circle_at_50%_45%,rgba(99,102,241,0.14),rgba(5,7,15,0.98)_70%)]"
       >
         <canvas
           ref={canvasRef}
