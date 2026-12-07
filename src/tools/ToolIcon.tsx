@@ -1,5 +1,15 @@
 import React from 'react';
-import { BookMarked, Braces, Clock, Cpu, Image as ImageIcon, Palette, PenTool, Timer } from 'lucide-react';
+import {
+  BookMarked,
+  Braces,
+  Clock,
+  Cpu,
+  FileCode2,
+  Image as ImageIcon,
+  Palette,
+  PenTool,
+  Timer,
+} from 'lucide-react';
 import type { ToolCategory, ToolIconId } from './types';
 
 export const ToolIcon: React.FC<{ icon: ToolIconId; className?: string }> = ({
@@ -23,6 +33,8 @@ export const ToolIcon: React.FC<{ icon: ToolIconId; className?: string }> = ({
       return <BookMarked className={className} />;
     case 'pen':
       return <PenTool className={className} />;
+    case 'reader':
+      return <FileCode2 className={className} />;
   }
 };
 

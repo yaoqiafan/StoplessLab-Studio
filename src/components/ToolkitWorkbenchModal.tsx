@@ -17,6 +17,7 @@ import { TOOL_REGISTRY } from '../tools/registry';
 import { getCategoryAccent, ToolIcon } from '../tools/ToolIcon';
 import { useLocale } from '../i18n/LocaleContext';
 import { loadUserPrefs, saveUserPrefs } from '../utils/userPrefs';
+import { WorkbenchChromeContext, type WorkbenchChrome } from './workbenchChrome';
 
 const SIDEBAR_COLLAPSED_KEY = 'stopless_toolkit_sidebar_collapsed_v1';
 
@@ -29,6 +30,7 @@ interface ToolkitWorkbenchModalProps {
 
 const MOBILE_CHIP_LABELS: Record<string, { zh: string; en: string }> = {
   vault: { zh: '项目笔记', en: 'Vault' },
+  reader: { zh: '万能阅读', en: 'Reader' },
   sketch: { zh: '架构画板', en: 'Sketch' },
   modbus: { zh: '工控报文', en: 'Modbus' },
   json: { zh: 'JSON 代码', en: 'JSON' },
@@ -52,6 +54,14 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
     () => loadUserPrefs().sidebarCollapsed,
   );
   const mobileChipRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  // 专注模式：由工具发起（如阅读器），隐藏标题栏 / 右侧列表 / 四周留白；切换或关闭工具时自动退出
+  const [focus, setFocus] = useState<boolean>(false);
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+  useEffect(() => {
+    setFocus(false);
+  }, [activeToolId]);
+  const chrome = useMemo<WorkbenchChrome>(() => ({ focus, setFocus }), [focus]);
 
   const toggleExpanded = () => {
     setExpandedState((prev) => {
@@ -108,7 +118,11 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // 中文输入法组字时按 Esc 是取消候选词，不应关闭工作台
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      // 专注模式下 Esc 先退出专注，再按一次才关闭工作台
+      if (focusRef.current) setFocus(false);
+      else onClose();
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -139,7 +153,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
           exit={{ opacity: 0 }}
           onClick={onClose}
           className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/82 backdrop-blur-lg transition-[padding] duration-200 ${
-            expanded ? 'p-0 sm:p-1.5' : 'p-0 sm:p-6'
+            focus ? 'p-0' : expanded ? 'p-0 sm:p-1.5' : 'p-0 sm:p-6'
           }`}
         >
           <motion.div
@@ -152,13 +166,15 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
             aria-modal="true"
             aria-label={locale === 'zh' ? activeTool.name : activeTool.nameEn}
             className={`toolkit-workbench flex flex-col overflow-hidden bg-[#090c17]/98 shadow-[0_32px_100px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.1)] transition-all ${
-              expanded
+              focus
+                ? 'h-[100dvh] w-full max-w-none rounded-none border-0'
+                : expanded
                 ? 'h-[100dvh] w-full rounded-none border-0 sm:h-[calc(100dvh-12px)] sm:w-[calc(100vw-12px)] sm:max-w-none sm:rounded-2xl sm:border sm:border-white/15'
                 : 'h-[100dvh] w-full rounded-none border-0 sm:h-[88vh] sm:w-full sm:max-w-6xl sm:rounded-3xl sm:border sm:border-white/15'
             }`}
           >
             {/* 顶部工作台标题栏（默认全屏高效留白，手机端紧凑原生质感） */}
-            <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-white/[0.025] px-3.5 py-2.5 sm:px-5 sm:py-2.5">
+            <div className={`${focus ? 'hidden' : 'flex'} shrink-0 items-center justify-between gap-2.5 border-b border-white/10 bg-white/[0.025] px-3.5 py-2.5 sm:px-5 sm:py-2.5`}>
               <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                 <div
                   className={`flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border ${activeAccent.iconBox}`}
@@ -255,7 +271,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
             </div>
 
             {/* 手机端横向工具快速切换条（选中项自动居中滚入视野） */}
-            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/10 bg-black/30 px-3 py-2 md:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className={`${focus ? 'hidden' : 'flex'} shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/10 bg-black/30 px-3 py-2 md:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}>
               {TOOL_REGISTRY.map((tool) => {
                 const isActive = tool.id === activeTool.id;
                 const chip = MOBILE_CHIP_LABELS[tool.id];
@@ -291,7 +307,15 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
             {/* 主工作区：左侧活跃工具画布 + 右侧可向右收起折叠的工具列表（桌面端） */}
             <div className="relative flex min-h-0 flex-1 overflow-hidden">
               {/* 活跃工具渲染区（手机端防背景联动滚动 + 底部安全区留白） */}
-              <div className="flex-1 min-w-0 overflow-y-auto overscroll-contain p-3.5 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:p-6">
+              <div
+                className={`flex-1 min-w-0 overflow-y-auto overscroll-contain ${
+                  focus
+                    ? 'p-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] sm:p-2'
+                    : activeTool.dense
+                      ? 'p-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-3'
+                      : 'p-3.5 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:p-6'
+                }`}
+              >
                 <Suspense
                   fallback={
                     <div className="flex h-64 flex-col items-center justify-center gap-3 text-slate-400">
@@ -302,12 +326,14 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
                     </div>
                   }
                 >
-                  <ActiveComponent key={activeTool.id} onNotify={onNotify} />
+                  <WorkbenchChromeContext.Provider value={chrome}>
+                    <ActiveComponent key={activeTool.id} onNotify={onNotify} />
+                  </WorkbenchChromeContext.Provider>
                 </Suspense>
               </div>
 
               {/* 桌面端右侧边栏折叠把手（贴边微悬浮，一键向右收起 / 向左展开） */}
-              <div className="hidden md:flex shrink-0 items-center">
+              <div className={`hidden shrink-0 items-center ${focus ? '' : 'md:flex'}`}>
                 <button
                   type="button"
                   onClick={toggleSidebarCollapsed}
@@ -334,7 +360,7 @@ export const ToolkitWorkbenchModal: React.FC<ToolkitWorkbenchModalProps> = ({
               {/* 右侧工具列表抽屉（平滑向右收起至 0px，释放完整写作宽度） */}
               <aside
                 aria-hidden={sidebarCollapsed}
-                className={`hidden md:flex shrink-0 flex-col overflow-hidden bg-black/30 transition-[width,opacity,border-color] duration-200 ease-out ${
+                className={`hidden ${focus ? '' : 'md:flex'} shrink-0 flex-col overflow-hidden bg-black/30 transition-[width,opacity,border-color] duration-200 ease-out ${
                   sidebarCollapsed
                     ? 'w-0 border-l-0 opacity-0 pointer-events-none'
                     : 'w-64 border-l border-white/10 opacity-100'

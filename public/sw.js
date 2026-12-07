@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stoplesslab-pwa-v1';
+const CACHE_NAME = 'stoplesslab-pwa-v2';
 const CORE_SHELL = [
   '/',
   '/index.html',

@@ -19,6 +19,7 @@ import { buildSingularityRig } from './hero3d/singularityModel';
 import { buildGyroscopeRig } from './hero3d/gyroscopeModel';
 import { buildPrismRig } from './hero3d/prismModel';
 import { buildMobiusRig } from './hero3d/mobiusModel';
+import { isScenePaused, onScenePauseChange } from '../utils/scenePause';
 
 export interface HeroOpticalTuning {
   bloomBoost: number;
@@ -439,7 +440,22 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
     let perfTime = 0;
     let perfFrames = 0;
 
+    // 全屏弹窗（工具工作台等）盖住页面时完全停掉渲染循环，关闭后从暂停处继续（动画时间不跳变）
+    let scenePaused = isScenePaused();
+    const offScenePause = onScenePauseChange((paused) => {
+      scenePaused = paused;
+      if (!paused && rafId === 0 && !disposed) {
+        clock.elapsedTime -= clock.getDelta();
+        perfWarmup = PERF_WARMUP_FRAMES;
+        animate();
+      }
+    });
+
     const animate = () => {
+      if (scenePaused || disposed) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.1);
       if (!isVisible) return;
@@ -534,6 +550,7 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
       window.clearTimeout(switchHintTimer);
       switchModelFnRef.current = null;
       window.cancelAnimationFrame(rafId);
+      offScenePause();
       window.clearTimeout(backdropTimer);
       observer.disconnect();
       resizeObserver.disconnect();

@@ -471,3 +471,10 @@
   }
 }
 
+
+/* 全屏弹窗（工具工作台等）盖住页面时，暂停页面里的循环动画，减少弹窗毛玻璃背后的重绘 */
+html[data-scene-paused] body *:not([role="dialog"], [role="dialog"] *),
+html[data-scene-paused] body *:not([role="dialog"], [role="dialog"] *)::before,
+html[data-scene-paused] body *:not([role="dialog"], [role="dialog"] *)::after {
+  animation-play-state: paused !important;
+}

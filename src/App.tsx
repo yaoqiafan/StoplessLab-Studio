@@ -20,6 +20,7 @@ import { GeekTerminal } from './components/GeekTerminal';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import { BackToTop } from './components/BackToTop';
 import { ParallaxBackdrop } from './components/ParallaxBackdrop';
+import { useScenePause } from './utils/scenePause';
 import type { HeroModelId } from './data/heroModels';
 import { TOOL_REGISTRY } from './tools/registry';
 import { AuthProvider } from './cms/AuthContext';
@@ -31,6 +32,7 @@ import { useReactions } from './hooks/useReactions';
 import { LocaleProvider, useLocale } from './i18n/LocaleContext';
 import { sfx } from './utils/sfx';
 import { loadUserPrefs, saveUserPrefs } from './utils/userPrefs';
+import { initPwaFileLaunchBridge } from './tools/reader/launchBridge';
 
 const AdminModal = lazy(() => import('./components/admin/AdminModal'));
 
@@ -58,15 +60,24 @@ function parseAccountHash(hash: string): { mode: AccountModalMode; code?: string
   return null;
 }
 
+function parseInitialToolId(): string | null {
+  if (typeof window === 'undefined') return null;
+  const fromHash = parseToolIdFromHash(window.location.hash);
+  if (fromHash) return fromHash;
+  const openParam = new URLSearchParams(window.location.search).get('open')?.trim().toLowerCase();
+  if (openParam && TOOL_REGISTRY.some((t) => t.id === openParam)) {
+    return openParam;
+  }
+  return null;
+}
+
 function AppShell() {
   const { pick } = useLocale();
   const { profile, projects, notes } = useSiteContent();
   const [activeSection, setActiveSection] = useState<NavSectionId>('hero');
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [selectedNote, setSelectedNote] = useState<LabNoteItem | null>(null);
-  const [activeToolId, setActiveToolId] = useState<string | null>(() =>
-    typeof window !== 'undefined' ? parseToolIdFromHash(window.location.hash) : null,
-  );
+  const [activeToolId, setActiveToolId] = useState<string | null>(parseInitialToolId);
   const [adminOpen, setAdminOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isAdminHash(window.location.hash) : false,
   );
@@ -199,12 +210,12 @@ function AppShell() {
 
   const handleCloseTool = useCallback(() => {
     setActiveToolId(null);
-    if (window.location.hash.startsWith('#tool/')) {
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${window.location.search}`,
-      );
+    const params = new URLSearchParams(window.location.search);
+    const hadOpen = params.has('open');
+    if (hadOpen) params.delete('open');
+    const nextSearch = params.toString() ? `?${params.toString()}` : '';
+    if (window.location.hash.startsWith('#tool/') || hadOpen) {
+      window.history.replaceState(null, '', `${window.location.pathname}${nextSearch}`);
     }
   }, []);
 
@@ -249,6 +260,11 @@ function AppShell() {
     }
   }, []);
 
+  // 注册 PWA File Handling (window.launchQueue)：双击本地文件直接唤起万能阅读编辑器
+  useEffect(() => {
+    initPwaFileLaunchBridge(() => handleOpenTool('reader'));
+  }, [handleOpenTool]);
+
   // 监听 #tool/<id>、#admin、#login、#register?code= 书签与邀请直达
   useEffect(() => {
     const onHashChange = () => {
@@ -279,7 +295,15 @@ function AppShell() {
   // 全局 Cmd/Ctrl + K 打开命令面板；反引号 ` 呼出 Quake 极客下拉终端
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      // 只认纯 Ctrl/Cmd+K：编辑器已处理的组合键（如 Ctrl+Shift+K 删除行）不再冒泡触发命令面板
+      if (
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 'k'
+      ) {
         e.preventDefault();
         setCommandOpen((prev) => !prev);
         return;
@@ -333,6 +357,11 @@ function AppShell() {
     elements.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
   }, []);
+
+  // 全屏弹窗盖住页面时暂停首页 3D 与页面循环动画，把 GPU 让给前台
+  useScenePause(
+    !!activeToolId || !!selectedProject || !!selectedNote || shareOpen || accountState.open || adminOpen,
+  );
 
   return (
     <div className="relative min-h-screen bg-[#05060B] text-white">

@@ -5,6 +5,9 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  },
   "orientation": "any",
   "background_color": "#05060B",
   "theme_color": "#05060B",
@@ -38,6 +41,12 @@
       "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
     },
     {
+      "name": "万能极速阅读编辑器",
+      "short_name": "万能阅读",
+      "url": "/#tool/reader",
+      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+    },
+    {
       "name": "番茄专注心流",
       "short_name": "番茄钟",
       "url": "/#tool/focus",
@@ -48,6 +57,28 @@
       "short_name": "工具箱",
       "url": "/#tools",
       "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "/?open=reader",
+      "accept": {
+        "text/plain": [".txt", ".log", ".ini", ".conf", ".toml", ".sql", ".cs", ".ts", ".tsx", ".cpp", ".h", ".java", ".go", ".rs"],
+        "text/markdown": [".md", ".markdown"],
+        "text/csv": [".csv", ".tsv"],
+        "application/json": [".json", ".jsonc"],
+        "text/yaml": [".yaml", ".yml"],
+        "application/xml": [".xml", ".xaml"],
+        "text/css": [".css"],
+        "image/png": [".png"],
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/webp": [".webp"],
+        "image/gif": [".gif"],
+        "image/svg+xml": [".svg"],
+        "image/avif": [".avif"],
+        "image/bmp": [".bmp"],
+        "image/x-icon": [".ico"]
+      }
     }
   ]
 }

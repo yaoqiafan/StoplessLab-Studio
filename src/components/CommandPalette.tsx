@@ -28,6 +28,7 @@ import { TOOL_REGISTRY } from '../tools/registry';
 import { ToolIcon } from '../tools/ToolIcon';
 import { useLocale } from '../i18n/LocaleContext';
 import { toggleSfx, useSfxEnabled } from '../utils/sfx';
+import { useEscapeLayer } from '../utils/useEscapeLayer';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -91,14 +92,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  // Esc 只关闭命令面板本身，不穿透关闭下面的工作台
+  useEscapeLayer(open, onClose);
 
   const actions = useMemo<ActionEntry[]>(() => {
     const scrollTo = (id: string) => {
