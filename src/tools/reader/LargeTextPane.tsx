@@ -21,6 +21,7 @@ import {
   Table2,
   Trash2,
   WrapText,
+  MoreHorizontal,
   X,
 } from 'lucide-react';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
@@ -86,6 +87,8 @@ export interface LargeTextPaneProps {
   /** 紧凑模式：工具条挂到顶部细栏；状态条变成右下角角标 */
   toolbarSlot?: HTMLElement | null;
   statusOverlay?: boolean;
+  /** 编辑器里没被用掉的 Esc（专注模式下用来退出专注） */
+  onEditorEscape?: () => void;
 }
 
 // CodeMirror 按需加载：只看图片 / 流式大日志时不下载编辑器内核
@@ -131,6 +134,7 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
   gotoLine = null,
   toolbarSlot = null,
   statusOverlay = false,
+  onEditorEscape,
 }) => {
   const { pick, locale } = useLocale();
   const initialDraftRef = useRef<TextDraft | null>(isTextDraft(draft) ? draft : null);
@@ -165,8 +169,56 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
   const [subView, setSubView] = useState<SubViewMode>(() => defaultSubView(kind, file.size));
   const [previewFull, setPreviewFull] = useState<boolean>(false);
   const [cursor, setCursor] = useState<CursorInfo | null>(null);
+  // 状态角标：光标正好在角标下面时几乎透明且不挡点击
+  const paneRootRef = useRef<HTMLDivElement>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
+  const [badgeGhost, setBadgeGhost] = useState<boolean>(false);
+  const badgeCheckRef = useRef<number | null>(null);
+  const checkBadgeNow = useCallback(() => {
+    const badge = statusRef.current;
+    const root = paneRootRef.current;
+    if (!badge || !root) return;
+    const caret = root.querySelector('.cm-cursor-primary') ?? root.querySelector('.cm-cursor');
+    const c = caret?.getBoundingClientRect();
+    if (!c || (c.width === 0 && c.height === 0)) {
+      setBadgeGhost(false);
+      return;
+    }
+    const b = badge.getBoundingClientRect();
+    const pad = 6;
+    setBadgeGhost(c.right > b.left - pad && c.left < b.right + pad && c.bottom > b.top - pad && c.top < b.bottom + pad);
+  }, []);
+  // 滚动 / 光标变化：下一帧判断一次（合并同一帧内的多次请求）
+  const scheduleBadgeCheck = useCallback(() => {
+    if (badgeCheckRef.current !== null) return;
+    badgeCheckRef.current = window.requestAnimationFrame(() => {
+      badgeCheckRef.current = null;
+      checkBadgeNow();
+    });
+  }, [checkBadgeNow]);
+  // CodeMirror 在自己的测量阶段才把光标画到新位置（时机不固定）：光标图层一变就立刻再判断
+  useEffect(() => {
+    const root = paneRootRef.current;
+    if (!statusOverlay || !root) {
+      setBadgeGhost(false);
+      return;
+    }
+    const isCursorNode = (n: Node) =>
+      n instanceof HTMLElement && (n.classList.contains('cm-cursorLayer') || n.classList.contains('cm-cursor'));
+    const mo = new MutationObserver((list) => {
+      if (list.some((m) => isCursorNode(m.target))) checkBadgeNow();
+    });
+    mo.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+    return () => {
+      mo.disconnect();
+      if (badgeCheckRef.current !== null) window.cancelAnimationFrame(badgeCheckRef.current);
+      badgeCheckRef.current = null;
+    };
+  }, [checkBadgeNow, statusOverlay]);
   const [convertOpen, setConvertOpen] = useState<boolean>(false);
   const [lineOpsOpen, setLineOpsOpen] = useState<boolean>(false);
+  const [moreOpen, setMoreOpen] = useState<boolean>(false);
+  useEscapeLayer(moreOpen, () => setMoreOpen(false));
   // 菜单打开时 Esc 只关菜单
   useEscapeLayer(convertOpen, () => setConvertOpen(false));
   useEscapeLayer(lineOpsOpen, () => setLineOpsOpen(false));
@@ -258,6 +310,30 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
     }
   }, [tabId]);
 
+  // 「干净」时的文本（刚读盘 / 刚保存）。编辑后内容又变回和它一样（比如 Ctrl+Z 撤销回去）时自动清除未保存标记。
+  // null 表示不知道磁盘内容（从草稿恢复），此时不自动清除。
+  const cleanTextRef = useRef<string | null>(null);
+  // 编码 / 换行符 / BOM 转换只改保存格式，文本相同也算有修改
+  const formatDirtyRef = useRef(false);
+  const markClean = useCallback(() => {
+    readerSession.staleDrafts.delete(tabId);
+    if (dirtyRef.current) {
+      dirtyRef.current = false;
+      setDirty(false);
+      onDirtyChangeRef.current(false);
+      // 之前防抖存下的草稿已经过时：删掉，否则刷新后会恢复成改过的内容
+      onStashDraftRef.current(null);
+    }
+  }, [tabId]);
+  const syncDirtyWith = useCallback(
+    (next: string) => {
+      const clean = cleanTextRef.current;
+      if (clean !== null && !formatDirtyRef.current && next.length === clean.length && next === clean) markClean();
+      else markDirty();
+    },
+    [markClean, markDirty],
+  );
+
   // 初始探测编码 + 恢复上次阅读进度
   useEffect(() => {
     if (initialDraftRef.current || srcFile === noReloadFileRef.current) return;
@@ -307,6 +383,7 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
       // 从草稿恢复：不读磁盘，保留未保存的修改
       initialDraftRef.current = null;
       setText(restored.text);
+      cleanTextRef.current = null;
       dirtyRef.current = true;
       setDirty(true);
       onDirtyChangeRef.current(true);
@@ -324,7 +401,10 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
         // 统一用 \n 编辑，保存时还原为原换行符
         const eol: Eol = decoded.includes('\r\n') ? '\r\n' : '\n';
         setFmt({ eol, bom: hasBom(bytes, encoding) });
-        setText(eol === '\r\n' ? decoded.replace(/\r\n/g, '\n') : decoded);
+        const normalized = eol === '\r\n' ? decoded.replace(/\r\n/g, '\n') : decoded;
+        setText(normalized);
+        cleanTextRef.current = normalized;
+        formatDirtyRef.current = false;
         dirtyRef.current = false;
         setDirty(false);
         readerSession.staleDrafts.delete(tabId);
@@ -827,6 +907,9 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
         noReloadFileRef.current = nextFile;
         // 保存期间又有输入时保持「未保存」状态
         const stillDirty = textRef.current !== savedText;
+        // 磁盘上现在就是 savedText
+        cleanTextRef.current = savedText;
+        formatDirtyRef.current = false;
         dirtyRef.current = stillDirty;
         setDirty(stillDirty);
         if (!stillDirty) readerSession.staleDrafts.delete(tabId);
@@ -909,9 +992,11 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
   const handleEditorChange = useCallback(
     (next: string, external: boolean) => {
       setText(next);
-      if (!external) markDirty();
+      if (!external) syncDirtyWith(next);
+      // 日志跟踪追加的是磁盘新内容：没有未保存修改时，干净基线跟着更新
+      else cleanTextRef.current = dirtyRef.current ? null : next;
     },
-    [markDirty],
+    [syncDirtyWith],
   );
 
   const handleLineOp = (op: LineOpId, label: string) => {
@@ -942,7 +1027,7 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
 
   const updateEditableText = (next: string) => {
     setText(next);
-    markDirty();
+    syncDirtyWith(next);
   };
 
   // JSON 校验与美化/压缩
@@ -1029,6 +1114,7 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
     noReloadFileRef.current = srcFile;
     if (patch.encoding) setEncoding(patch.encoding);
     setFmt((f) => ({ eol: patch.eol ?? f.eol, bom: patch.bom ?? f.bom }));
+    formatDirtyRef.current = true;
     markDirty();
     onNotify(pick(`已转换为 ${label}，保存后生效`, `Converted to ${label}; save to apply`));
   };
@@ -1045,8 +1131,42 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
         : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'
     }`;
 
+  // 编码下拉框与字号调节：平时在工具条上；紧凑模式收进「⋯」菜单，保证顶部只占一行
+  const encodingSelect = (
+    <select
+      value={encoding}
+      disabled={!streamingMode && dirty}
+      onChange={(e) => handleReinterpret(e.target.value as TextEncodingId)}
+      title={
+        !streamingMode && dirty
+          ? pick('有未保存修改时不能重新解读；要改保存编码请用状态栏「转换」', 'Use "Convert" in the status bar while editing')
+          : pick('按此编码重新解读文件（解决中文乱码）', 'Reinterpret file with this encoding')
+      }
+      className="rounded-lg border border-white/10 bg-black/55 px-2 py-1 font-mono-tabular text-[11px] text-slate-200 outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <option value="utf-8">UTF-8</option>
+      <option value="gb18030">GBK / GB18030</option>
+      <option value="utf-16le">UTF-16 LE</option>
+    </select>
+  );
+  const fontSizeCtl = (
+    <div className="flex items-center rounded-lg border border-white/10 bg-black/40 text-[11px]">
+      <button type="button" onClick={() => setFontSize((s) => Math.max(11, s - 1))} className="px-1.5 py-1 text-slate-300 hover:text-white cursor-pointer">
+        A-
+      </button>
+      <span className="font-mono-tabular px-1 text-[10px] text-slate-400">{fontSize}</span>
+      <button type="button" onClick={() => setFontSize((s) => Math.min(22, s + 1))} className="px-1.5 py-1 text-slate-300 hover:text-white cursor-pointer">
+        A+
+      </button>
+    </div>
+  );
+
   return (
-    <div className="relative flex min-h-[420px] flex-1 flex-col gap-2.5">
+    <div
+      ref={paneRootRef}
+      onScrollCapture={statusOverlay ? scheduleBadgeCheck : undefined}
+      className={`relative flex min-h-[420px] flex-1 flex-col gap-2.5 ${statusOverlay ? '[&_.cm-content]:pb-10!' : ''}`}
+    >
       {/* 工具条（紧凑模式下搬到顶部细栏） */}
       <ToolbarHost slot={toolbarSlot}>
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
@@ -1137,21 +1257,7 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
           )}
 
           {/* 编码：按另一种编码重新解读（解决乱码）。有修改时请用状态栏「转换」 */}
-          <select
-            value={encoding}
-            disabled={!streamingMode && dirty}
-            onChange={(e) => handleReinterpret(e.target.value as TextEncodingId)}
-            title={
-              !streamingMode && dirty
-                ? pick('有未保存修改时不能重新解读；要改保存编码请用状态栏「转换」', 'Use "Convert" in the status bar while editing')
-                : pick('按此编码重新解读文件（解决中文乱码）', 'Reinterpret file with this encoding')
-            }
-            className="rounded-lg border border-white/10 bg-black/55 px-2 py-1 font-mono-tabular text-[11px] text-slate-200 outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <option value="utf-8">UTF-8</option>
-            <option value="gb18030">GBK / GB18030</option>
-            <option value="utf-16le">UTF-16 LE</option>
-          </select>
+          {!toolbarSlot && encodingSelect}
 
           <button type="button" onClick={() => setWordWrap((v) => !v)} title={pick('自动换行', 'Word wrap')} className={toolBtn(wordWrap)}>
             <WrapText className="h-3 w-3" />
@@ -1235,15 +1341,38 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
             </div>
           )}
 
-          <div className="flex items-center rounded-lg border border-white/10 bg-black/40 text-[11px]">
-            <button type="button" onClick={() => setFontSize((s) => Math.max(11, s - 1))} className="px-1.5 py-1 text-slate-300 hover:text-white cursor-pointer">
-              A-
-            </button>
-            <span className="font-mono-tabular px-1 text-[10px] text-slate-400">{fontSize}</span>
-            <button type="button" onClick={() => setFontSize((s) => Math.min(22, s + 1))} className="px-1.5 py-1 text-slate-300 hover:text-white cursor-pointer">
-              A+
-            </button>
-          </div>
+          {!toolbarSlot && fontSizeCtl}
+          {toolbarSlot && (
+            <div className="relative">
+              <button
+                type="button"
+                data-more-menu-button=""
+                onClick={() => setMoreOpen((v) => !v)}
+                title={pick('更多：编码、字号', 'More: encoding, font size')}
+                className={toolBtn(moreOpen)}
+              >
+                <MoreHorizontal className="h-3 w-3" />
+              </button>
+              {moreOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setMoreOpen(false)} />
+                  <div
+                    data-more-menu=""
+                    className="absolute left-0 top-8 z-40 flex w-56 flex-col gap-2 rounded-xl border border-white/12 bg-[#0a0f1f]/98 p-2.5 text-[11px] text-slate-300 shadow-2xl backdrop-blur-xl"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{pick('编码', 'Encoding')}</span>
+                      {encodingSelect}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{pick('字号', 'Font size')}</span>
+                      {fontSizeCtl}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
@@ -1748,13 +1877,17 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
                   ref={editorRef}
                   value={text}
                   onChange={handleEditorChange}
-                  onCursor={setCursor}
+                  onCursor={(c) => {
+                    setCursor(c);
+                    if (statusOverlay) scheduleBadgeCheck();
+                  }}
                   language={langKey}
                   wordWrap={wordWrap}
                   fontSize={fontSize}
                   showWhitespace={showWhitespace}
                   zh={locale === 'zh'}
                   initialLine={pendingGotoRef.current ?? undefined}
+                  onUnhandledEscape={onEditorEscape}
                   className={`${EDITOR_HEIGHT} w-full overflow-hidden`}
                 />
                 </React.Suspense>
@@ -1810,7 +1943,14 @@ export const LargeTextPane: React.FC<LargeTextPaneProps> = ({
       </div>
 
       {/* 底部状态条（紧凑模式下是编辑区右下角的半透明角标） */}
-      <div data-status-bar={statusOverlay ? 'overlay' : 'bar'} className={statusOverlay ? STATUS_OVERLAY_CLASS : STATUS_BAR_CLASS}>
+      <div
+        ref={statusRef}
+        data-status-bar={statusOverlay ? 'overlay' : 'bar'}
+        data-ghost={statusOverlay && badgeGhost ? '' : undefined}
+        className={
+          statusOverlay ? `${STATUS_OVERLAY_CLASS} ${badgeGhost ? 'pointer-events-none opacity-10!' : ''}` : STATUS_BAR_CLASS
+        }
+      >
         <div className="flex flex-wrap items-center gap-3">
           <span>{formatBytes(srcFile.size)}</span>
           <span>{lineCountEdit.toLocaleString()} {pick('行', 'lines')}</span>

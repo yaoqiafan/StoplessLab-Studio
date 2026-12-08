@@ -43,6 +43,8 @@ const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB 原始二进制上限
 const MIME_MAP = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',

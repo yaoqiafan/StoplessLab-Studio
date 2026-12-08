@@ -124,6 +124,8 @@ interface CodeEditorProps {
   className?: string;
   /** 挂载后跳到这一行（在文件夹搜索结果里点开文件时用） */
   initialLine?: number;
+  /** 编辑器自己没有用到的 Esc（没有查找框 / 多光标等要关）：交给外层，例如退出专注模式 */
+  onUnhandledEscape?: () => void;
 }
 
 const ZH_PHRASES: Record<string, string> = {
@@ -213,7 +215,7 @@ export const baseTheme = EditorView.theme(
 const fontTheme = (px: number) => EditorView.theme({ '&': { fontSize: `${px}px` } });
 
 export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
-  { value, onChange, onCursor, language, wordWrap, fontSize, showWhitespace, zh, className, initialLine },
+  { value, onChange, onCursor, language, wordWrap, fontSize, showWhitespace, zh, className, initialLine, onUnhandledEscape },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -223,6 +225,8 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(fu
   onChangeRef.current = onChange;
   const onCursorRef = useRef(onCursor);
   onCursorRef.current = onCursor;
+  const onUnhandledEscapeRef = useRef(onUnhandledEscape);
+  onUnhandledEscapeRef.current = onUnhandledEscape;
 
   const compartments = useRef({
     language: new Compartment(),
@@ -239,7 +243,10 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(fu
     const host = hostRef.current;
     if (!host) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') e.stopPropagation();
+      if (e.key !== 'Escape') return;
+      // 编辑器里的 Esc 不冒泡到工作台（避免误关）；CodeMirror 没处理的交给外层
+      e.stopPropagation();
+      if (!e.defaultPrevented && !e.isComposing) onUnhandledEscapeRef.current?.();
     };
     host.addEventListener('keydown', onKey);
     return () => host.removeEventListener('keydown', onKey);

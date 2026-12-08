@@ -5,7 +5,7 @@
  * - 拖拽 / 缩放只在 requestAnimationFrame 里画现成的 ImageBitmap，不触发 React 重渲染
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Crop, Loader2, Maximize, Scan, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crop, Loader2, Maximize, Scan, ScanText, ZoomIn, ZoomOut } from 'lucide-react';
 import { useLocale } from '../../i18n/LocaleContext';
 import { sfx } from '../../utils/sfx';
 import { formatBytes, getExtension, saveBlobInPlaceOrAs } from './fileEngine';
@@ -489,6 +489,16 @@ export const HugeImageViewer: React.FC<Props> = ({
           <button type="button" disabled={!ready || exporting} onClick={() => void exportVisible()} className={btn} title={pick('把当前看到的区域按原始分辨率另存为 PNG', 'Save visible region at native resolution')}>
             <Crop className="h-3 w-3" />
             {exporting ? pick('导出中…', 'Exporting…') : pick('导出当前区域（原始分辨率）', 'Export region')}
+          </button>
+          <button
+            type="button"
+            disabled
+            data-ocr-disabled-huge=""
+            title={pick('超大图识字将在后续版本支持', 'OCR for huge images is planned for Phase 2')}
+            className={`${btn} cursor-not-allowed opacity-45`}
+          >
+            <ScanText className="h-3 w-3" />
+            <span>{pick('识字', 'OCR')}</span>
           </button>
         </div>
         <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-[10px] text-amber-100">

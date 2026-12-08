@@ -14,11 +14,19 @@ export default defineConfig({
     target: 'es2020',
     cssCodeSplit: true,
     rollupOptions: {
+      // 两个页面：网站首页 + 轻量阅读器（系统默认打开方式直达）
+      input: {
+        main: 'index.html',
+        reader: 'reader.html',
+      },
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-motion': ['framer-motion'],
-          'vendor-three': ['three'],
+        // 按包路径分组（对象写法会把 React 的共享运行时塞进 vendor-motion，导致只用 React 的阅读器页面也被迫加载动画库）
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[/]node_modules[/](react|react-dom|scheduler)[/]/.test(id)) return 'vendor-react';
+          if (/[/]node_modules[/](framer-motion|motion-dom|motion-utils)[/]/.test(id)) return 'vendor-motion';
+          if (/[/]node_modules[/]three[/]/.test(id)) return 'vendor-three';
+          return undefined;
         },
       },
     },

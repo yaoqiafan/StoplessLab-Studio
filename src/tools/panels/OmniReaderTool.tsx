@@ -43,6 +43,7 @@ import {
 import { ImageEditorPane, type ImageGalleryThumb } from '../reader/ImageEditorPane';
 import { FindInFilesPanel, type FindHitSource } from '../reader/FindInFilesPanel';
 import { LargeTextPane } from '../reader/LargeTextPane';
+import { terminateOcrWorker } from '../reader/ocrEngine';
 import {
   isFileSystemPickerSupported,
   isPwaFileHandlingSupported,
@@ -203,7 +204,12 @@ function tabIcon(kind: ReaderFileKind) {
   return FileText;
 }
 
-const OmniReaderTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
+interface OmniReaderToolProps extends ToolPanelProps {
+  /** 独立页面 reader.html：整个窗口就是阅读器（没有工作台），默认紧凑排版，窗口标题跟随当前文件 */
+  standalone?: boolean;
+}
+
+const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = false }) => {
   const { pick, locale } = useLocale();
   // 标签页与草稿来自模块级会话：关闭工作台再打开不会丢失未保存修改
   const [tabs, setTabs] = useState<ReaderTab[]>(() => readerSession.tabs);
@@ -238,9 +244,11 @@ const OmniReaderTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   // 紧凑模式：工具栏收成一行图标 + 当前文件切换器，标签栏隐藏，把高度让给编辑区
   const [chromeCollapsed, setChromeCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(CHROME_COLLAPSED_KEY) === '1';
+      const stored = localStorage.getItem(CHROME_COLLAPSED_KEY);
+      // 独立页面第一次打开默认紧凑（之后记住用户的选择）
+      return stored === null ? standalone : stored === '1';
     } catch {
-      return false;
+      return standalone;
     }
   });
   useEffect(() => {
@@ -278,6 +286,7 @@ const OmniReaderTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   launchFocusRef.current = launchFocus;
   const workbenchRef = useRef(workbench);
   workbenchRef.current = workbench;
+  const exitFocus = useCallback(() => workbenchRef.current?.setFocus(false), []);
   useEffect(() => {
     if (!workbench) return;
     const onKey = (e: KeyboardEvent) => {
@@ -436,13 +445,14 @@ const OmniReaderTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     ensureReaderUnloadGuard();
   }, []);
 
-  // 卸载（关闭工作台 / 切到其它工具）时，若有未保存修改提示已暂存
+  // 卸载（关闭工作台 / 切到其它工具）时，终止后台 OCR Worker 回收内存；若有未保存修改提示已暂存
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
   const pickRef = useRef(pick);
   pickRef.current = pick;
   useEffect(
     () => () => {
+      terminateOcrWorker();
       // 等子面板卸载时把草稿写回会话后再检查
       window.setTimeout(() => {
         if (hasUnsavedReaderTabs()) {
@@ -802,6 +812,13 @@ const OmniReaderTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
     [activeId, tabs],
   );
 
+  // 独立页面：窗口 / 任务栏标题显示当前文件
+  useEffect(() => {
+    if (!standalone) return;
+    const app = pick('万能阅读', 'Omni Reader');
+    document.title = activeTab ? `${activeTab.dirty ? '● ' : ''}${activeTab.name} · ${app}` : app;
+  }, [activeTab, pick, standalone]);
+
   const imageGallery: ImageGalleryThumb[] = useMemo(
     () =>
       tabs
@@ -858,7 +875,7 @@ const OmniReaderTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
         if (!next || !e.currentTarget.contains(next)) setDragActive(false);
       }}
       onDrop={(e) => void handleDrop(e)}
-      className={`relative flex h-full min-h-[600px] flex-col ${compact ? 'gap-2' : 'gap-3'}`}
+      className={`relative flex h-full ${standalone ? 'min-h-0' : 'min-h-[600px]'} flex-col ${compact ? 'gap-2' : 'gap-3'}`}
     >
       {/* 隐藏原生文件回退选择器 */}
       <input
@@ -1499,12 +1516,16 @@ const OmniReaderTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
           onStashDraft={(d) => stashDraft(activeTab.id, d)}
           onDirtyChange={(d) => handleTabDirty(activeTab.id, d)}
           onSaved={(h, n, f) => handleTabSaved(activeTab.id, h, n, f)}
+          onOpenTextTab={(name, text) =>
+            openEntries([{ file: new File([text], name, { type: 'text/plain;charset=utf-8' }), handle: null }])
+          }
           onNotify={onNotify}
         />
       ) : (
         <LargeTextPane
           toolbarSlot={compact ? toolbarSlot : null}
           statusOverlay={compact}
+          onEditorEscape={focus ? exitFocus : undefined}
           key={activeTab.id}
           tabId={activeTab.id}
           file={activeTab.file}

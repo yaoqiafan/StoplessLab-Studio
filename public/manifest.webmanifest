@@ -43,7 +43,7 @@
     {
       "name": "万能极速阅读编辑器",
       "short_name": "万能阅读",
-      "url": "/#tool/reader",
+      "url": "/reader.html",
       "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
     },
     {
@@ -61,7 +61,7 @@
   ],
   "file_handlers": [
     {
-      "action": "/?open=reader",
+      "action": "/reader.html",
       "accept": {
         "text/plain": [".txt", ".log", ".ini", ".conf", ".toml", ".sql", ".cs", ".ts", ".tsx", ".cpp", ".h", ".java", ".go", ".rs"],
         "text/markdown": [".md", ".markdown"],
