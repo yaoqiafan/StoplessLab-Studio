@@ -1,0 +1,232 @@
+/**
+ * Canvas 驱动引擎（基于 ascii-deepsea MIT License © 2026 Alex Lou / drewdi）：
+ * - 固定步长 60Hz 物理与状态机模拟
+ * - 支持中英双语 HUD、昼夜时段手动/自动倍速、暂停、离屏自动停帧、prefers-reduced-motion
+ */
+import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
+import { AsciiRenderer } from './renderer';
+import { World } from './world';
+
+const STEP = 1 / 60;
+const MAX_STEPS = 4;
+
+export interface OceanEngineOptions {
+  only?: string[];
+  locale?: OceanLocale;
+  timeMode?: OceanTimeMode;
+  daySpeed?: number;
+  paused?: boolean;
+  showHud?: boolean;
+  showHoverLabel?: boolean;
+  interactive?: boolean;
+  onPhaseChange?: (phase: OceanPhase) => void;
+}
+
+export class OceanEngine {
+  private world: World;
+  private renderer: AsciiRenderer;
+  private raf = 0;
+  private last = 0;
+  private acc = 0;
+  private visible = true;
+  private paused = false;
+  private interactive = true;
+  private lastPhase: OceanPhase | null = null;
+  private onPhaseChange?: (phase: OceanPhase) => void;
+  private reducedMotion: MediaQueryList;
+  private resizeObserver: ResizeObserver;
+  private intersectionObserver: IntersectionObserver;
+  private disposed = false;
+
+  constructor(private canvas: HTMLCanvasElement, opts: OceanEngineOptions = {}) {
+    this.world = new World(opts.only);
+    this.renderer = new AsciiRenderer(canvas);
+    this.renderer.setFontFamily(getComputedStyle(canvas).fontFamily);
+    this.renderer.setLocale(opts.locale ?? 'zh');
+    this.renderer.setShowHud(opts.showHud ?? true);
+    this.renderer.setShowHoverLabel(opts.showHoverLabel ?? true);
+    if (opts.timeMode) this.world.setTimeMode(opts.timeMode);
+    if (typeof opts.daySpeed === 'number') this.world.daySpeed = opts.daySpeed;
+    this.paused = Boolean(opts.paused);
+    this.interactive = opts.interactive ?? true;
+    this.onPhaseChange = opts.onPhaseChange;
+    this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(canvas);
+    this.intersectionObserver = new IntersectionObserver(([entry]) => {
+      this.visible = entry.isIntersecting;
+      this.schedule();
+    });
+    this.intersectionObserver.observe(canvas);
+
+    this.reducedMotion.addEventListener('change', this.onMotionPreference);
+    window.addEventListener('pointermove', this.onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', this.onPointerDown, { passive: true });
+    document.documentElement.addEventListener('pointerleave', this.onPointerLeave);
+    window.addEventListener('blur', this.onPointerLeave);
+
+    this.resize();
+    document.fonts?.load(`600 16px ${getComputedStyle(canvas).fontFamily}`).then(() => {
+      if (!this.disposed && (this.reducedMotion.matches || this.paused)) {
+        this.drawStill();
+      }
+    });
+    this.emitPhaseIfChanged();
+    this.schedule();
+  }
+
+  setLocale(locale: OceanLocale) {
+    this.renderer.setLocale(locale);
+    this.repaintIfIdle();
+  }
+
+  setTimeMode(mode: OceanTimeMode) {
+    this.world.setTimeMode(mode);
+    this.emitPhaseIfChanged();
+    this.repaintIfIdle();
+  }
+
+  setDaySpeed(speed: number) {
+    this.world.daySpeed = Math.max(0.25, Math.min(20, speed));
+  }
+
+  setPaused(paused: boolean) {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this.renderer.render(this.world, 0);
+    } else {
+      this.schedule();
+    }
+  }
+
+  setShowHud(show: boolean) {
+    this.renderer.setShowHud(show);
+    this.repaintIfIdle();
+  }
+
+  setShowHoverLabel(show: boolean) {
+    this.renderer.setShowHoverLabel(show);
+    this.repaintIfIdle();
+  }
+
+  setInteractive(interactive: boolean) {
+    this.interactive = interactive;
+    if (!interactive) this.world.pointer.active = false;
+  }
+
+  setOnPhaseChange(cb?: (phase: OceanPhase) => void) {
+    this.onPhaseChange = cb;
+  }
+
+  destroy() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.resizeObserver.disconnect();
+    this.intersectionObserver.disconnect();
+    this.reducedMotion.removeEventListener('change', this.onMotionPreference);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerdown', this.onPointerDown);
+    document.documentElement.removeEventListener('pointerleave', this.onPointerLeave);
+    window.removeEventListener('blur', this.onPointerLeave);
+  }
+
+  private emitPhaseIfChanged() {
+    const p = this.world.phase;
+    if (p !== this.lastPhase) {
+      this.lastPhase = p;
+      this.onPhaseChange?.(p);
+    }
+  }
+
+  private repaintIfIdle() {
+    if (this.disposed || this.world.width < 1 || this.world.height < 1) return;
+    if (this.paused || this.reducedMotion.matches) {
+      this.renderer.render(this.world, 0);
+    }
+  }
+
+  private resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.resize(rect.width, rect.height, dpr);
+    this.world.resize(rect.width, rect.height, this.renderer.cellWidth, this.renderer.cellHeight);
+    if (this.reducedMotion.matches || this.paused) this.drawStill();
+  }
+
+  private schedule() {
+    cancelAnimationFrame(this.raf);
+    if (this.disposed || !this.visible || this.paused || this.reducedMotion.matches) return;
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  private frame = (now: number) => {
+    const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    this.acc += dt;
+    let steps = 0;
+    while (this.acc >= STEP && steps < MAX_STEPS) {
+      this.world.step(STEP);
+      this.acc -= STEP;
+      steps++;
+    }
+    if (steps === MAX_STEPS) this.acc = 0;
+    this.emitPhaseIfChanged();
+    this.renderer.render(this.world, dt);
+    this.raf = requestAnimationFrame(this.frame);
+  };
+
+  /** 降级动画或初始暂停时先推进 4 秒生态，避免初始空屏 */
+  private drawStill() {
+    if (this.world.time < 4) {
+      for (let i = 0; i < 240; i++) this.world.step(STEP);
+    }
+    this.emitPhaseIfChanged();
+    this.renderer.render(this.world, STEP);
+  }
+
+  private onMotionPreference = () => {
+    if (this.reducedMotion.matches) {
+      cancelAnimationFrame(this.raf);
+      this.drawStill();
+    } else {
+      this.schedule();
+    }
+  };
+
+  private toLocal(e: PointerEvent) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
+    return { x, y, inside };
+  }
+
+  private onPointerMove = (e: PointerEvent) => {
+    if (!this.interactive) return;
+    const { x, y, inside } = this.toLocal(e);
+    const p = this.world.pointer;
+    p.x = x;
+    p.y = y;
+    p.active = inside && e.pointerType !== 'touch';
+    if (this.paused && inside) this.renderer.render(this.world, 0);
+  };
+
+  private onPointerDown = (e: PointerEvent) => {
+    if (!this.interactive || this.paused) return;
+    // 点击盖在画布上的工具条按钮时不惊散鱼群
+    if (e.target !== this.canvas) return;
+    const { x, y, inside } = this.toLocal(e);
+    if (inside && !this.reducedMotion.matches) this.world.splash(x, y);
+  };
+
+  private onPointerLeave = () => {
+    this.world.pointer.active = false;
+    if (this.paused) this.repaintIfIdle();
+  };
+}

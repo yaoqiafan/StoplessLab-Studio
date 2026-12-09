@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
@@ -12,6 +12,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Waves,
 } from 'lucide-react';
 import { OdometerText } from '../../components/OdometerText';
 import { useLocale } from '../../i18n/LocaleContext';
@@ -19,7 +20,10 @@ import { sfx } from '../../utils/sfx';
 import { loadUserPrefs, saveUserPrefs } from '../../utils/userPrefs';
 import type { ToolPanelProps } from '../types';
 
+const AsciiDeepSeaCanvas = React.lazy(() => import('../deepsea/AsciiDeepSeaCanvas'));
+
 type NoiseMode = 'off' | 'pink' | 'brown';
+type ZenBackdrop = 'aurora' | 'deepsea';
 
 interface TodoItem {
   id: string;
@@ -29,6 +33,7 @@ interface TodoItem {
 
 const TODO_STORAGE_KEY = 'stoplesslab_daily_todos_v1';
 const FOCUS_COUNT_KEY = 'stoplesslab_focus_sessions_v1';
+const ZEN_BG_STORAGE_KEY = 'stoplesslab_zen_bg_v1';
 
 const PRESETS = [
   { id: 'focus25', minutes: 25, label: '25m 专注', labelEn: '25m Focus' },
@@ -91,7 +96,7 @@ function playCompletionChime() {
 }
 
 const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
-  const { pick } = useLocale();
+  const { locale, pick } = useLocale();
   const [presetMinutes, setPresetMinutesState] = useState<number>(
     () => loadUserPrefs().focusPresetMinutes,
   );
@@ -261,9 +266,28 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
   const doneCount = useMemo(() => todos.filter((t) => t.done).length, [todos]);
   const nextOpenTodo = useMemo(() => todos.find((t) => !t.done) ?? null, [todos]);
 
-  // 副屏 Zen 屏保模式（支持巨幅番茄倒计时 / 实时数字时钟切换 + 原生 Fullscreen）
+  // 副屏 Zen 屏保模式（支持巨幅番茄倒计时 / 实时数字时钟切换 + 可选 ASCII 深海生态背景 + 原生 Fullscreen）
   const [zenOpen, setZenOpen] = useState(false);
   const [zenDisplay, setZenDisplay] = useState<'pomodoro' | 'clock'>('pomodoro');
+  const [zenBackdrop, setZenBackdrop] = useState<ZenBackdrop>(() => {
+    try {
+      return window.localStorage.getItem(ZEN_BG_STORAGE_KEY) === 'deepsea' ? 'deepsea' : 'aurora';
+    } catch {
+      return 'aurora';
+    }
+  });
+  const toggleZenBackdrop = () => {
+    sfx.switch();
+    setZenBackdrop((prev) => {
+      const next: ZenBackdrop = prev === 'aurora' ? 'deepsea' : 'aurora';
+      try {
+        window.localStorage.setItem(ZEN_BG_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
   const [liveClock, setLiveClock] = useState({ hhmm: '00:00', sec: '00', date: '' });
 
   useEffect(() => {
@@ -596,27 +620,56 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             aria-label={pick('无限实验室 Zen 全屏屏保', 'StoplessLab Zen Screensaver')}
             className="fixed inset-0 z-[80] flex flex-col items-center justify-center overflow-hidden bg-[#03040A] text-white select-none"
           >
-            {/* 呼吸极光深空背景 */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0"
-              style={{
-                background:
-                  'radial-gradient(640px circle at 32% 38%, rgba(99,102,241,0.22), transparent 65%), radial-gradient(560px circle at 70% 66%, rgba(56,189,248,0.18), transparent 62%)',
-              }}
-            />
+            {/* 呼吸极光深空背景 / ASCII 深海生态背景 */}
+            {zenBackdrop === 'deepsea' ? (
+              <>
+                <div className="absolute inset-0 z-0" data-zen-deepsea-bg="">
+                  <Suspense fallback={null}>
+                    <AsciiDeepSeaCanvas
+                      locale={locale}
+                      timeMode="night"
+                      showHud={false}
+                      showHoverLabel
+                      interactive
+                      className="opacity-80"
+                    />
+                  </Suspense>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-[1]"
+                  style={{
+                    background:
+                      'radial-gradient(320px circle at 50% 50%, rgba(3,4,10,0.72), rgba(3,4,10,0.22) 68%, rgba(3,4,10,0.45) 100%)',
+                  }}
+                />
+              </>
+            ) : (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(640px circle at 32% 38%, rgba(99,102,241,0.22), transparent 65%), radial-gradient(560px circle at 70% 66%, rgba(56,189,248,0.18), transparent 62%)',
+                }}
+              />
+            )}
 
             {/* 顶部微标语 */}
-            <div className="absolute top-6 inset-x-0 flex items-center justify-center">
-              <span className="font-mono-tabular inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1 text-[11px] tracking-[0.2em] text-slate-400 backdrop-blur-md">
+            <div className="pointer-events-none absolute top-6 inset-x-0 z-10 flex items-center justify-center">
+              <span className="font-mono-tabular inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#050812]/55 px-3.5 py-1 text-[11px] tracking-[0.2em] text-slate-300 backdrop-blur-md">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span>STOPLESSLAB · ZEN MODE</span>
-                {liveClock.date && <span className="text-slate-500">· {liveClock.date}</span>}
+                <span>
+                  {zenBackdrop === 'deepsea'
+                    ? 'STOPLESSLAB · ZEN DEEPSEA'
+                    : 'STOPLESSLAB · ZEN MODE'}
+                </span>
+                {liveClock.date && <span className="text-slate-400">· {liveClock.date}</span>}
               </span>
             </div>
 
             {/* 巨幅呼吸极光环 + 滚筒数字码表 */}
-            <div className="relative flex h-72 w-72 sm:h-[420px] sm:w-[420px] items-center justify-center">
+            <div className="pointer-events-none relative z-10 flex h-72 w-72 sm:h-[420px] sm:w-[420px] items-center justify-center">
               <svg className="h-full w-full -rotate-90" viewBox="0 0 240 240">
                 <circle
                   cx="120"
@@ -690,7 +743,7 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
             </div>
 
             {/* 底部克制悬停控制坞 */}
-            <div className="absolute bottom-7 flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/12 bg-[#080c18]/78 px-3 py-2 opacity-65 hover:opacity-100 transition-opacity backdrop-blur-xl shadow-[0_16px_50px_rgba(0,0,0,0.8)]">
+            <div className="absolute bottom-7 z-20 flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/12 bg-[#080c18]/78 px-3 py-2 opacity-65 hover:opacity-100 transition-opacity backdrop-blur-xl shadow-[0_16px_50px_rgba(0,0,0,0.8)]">
               {zenDisplay === 'pomodoro' && (
                 <button
                   type="button"
@@ -741,6 +794,24 @@ const FocusFlowTool: React.FC<ToolPanelProps> = ({ onNotify }) => {
                     : noiseMode === 'pink'
                       ? pick('细雨粉噪', 'Pink Rain')
                       : pick('深空棕噪', 'Brown Deep')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-zen-bg-toggle=""
+                onClick={toggleZenBackdrop}
+                className={`press-tactile inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors cursor-pointer ${
+                  zenBackdrop === 'deepsea'
+                    ? 'border-cyan-400/45 bg-cyan-500/18 text-cyan-100'
+                    : 'border-white/12 bg-white/5 text-slate-200 hover:bg-white/12'
+                }`}
+              >
+                <Waves className="h-3.5 w-3.5 text-cyan-300" />
+                <span>
+                  {zenBackdrop === 'deepsea'
+                    ? pick('背景：ASCII 深海', 'BG: ASCII Deep Sea')
+                    : pick('背景：深空极光', 'BG: Deep Aurora')}
                 </span>
               </button>
 

@@ -11,7 +11,8 @@ export type ToolIconId =
   | 'timer'
   | 'book'
   | 'pen'
-  | 'reader';
+  | 'reader'
+  | 'waves';
 
 export interface ToolPanelProps {
   onNotify: (msg: string) => void;

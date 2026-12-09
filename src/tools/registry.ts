@@ -126,4 +126,17 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
     keywords: ['pomodoro', 'timer', 'todo', 'focus', 'noise', '番茄钟', '待办', '白噪音'],
     component: lazy(() => import('./panels/FocusFlowTool')),
   },
+  {
+    id: 'deepsea',
+    category: 'focus',
+    icon: 'waves',
+    badge: 'ASCII · 20 Species',
+    name: 'ASCII 深海生态水族箱',
+    nameEn: 'ASCII Deep-Sea Aquarium',
+    shortDesc: '纯字符实时渲染的 20 物种深海生态状态机（鲸鱼气泡网/声呐/水母发光/海豚追鼠标），支持物种筛选、昼夜切换与全屏屏保',
+    shortDescEn: 'Living ASCII deep-ocean ecosystem with 20 state-machine species, day/night cycle, species filter & fullscreen screensaver',
+    keywords: ['ascii', 'deepsea', 'ocean', 'aquarium', 'whale', 'fish', 'zen', 'screensaver', '深海', '水族箱', '摸鱼', '屏保', '鲸鱼', '水母'],
+    dense: true,
+    component: lazy(() => import('./panels/DeepSeaTool')),
+  },
 ];

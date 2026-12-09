@@ -9,6 +9,7 @@ import {
   Palette,
   PenTool,
   Timer,
+  Waves,
 } from 'lucide-react';
 import type { ToolCategory, ToolIconId } from './types';
 
@@ -35,6 +36,8 @@ export const ToolIcon: React.FC<{ icon: ToolIconId; className?: string }> = ({
       return <PenTool className={className} />;
     case 'reader':
       return <FileCode2 className={className} />;
+    case 'waves':
+      return <Waves className={className} />;
   }
 };
 
