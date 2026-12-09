@@ -1,4 +1,11 @@
-const CACHE_NAME = 'stoplesslab-pwa-v5';
+// StoplessLab Studio PWA Service Worker
+// - 页面导航（/reader.html 与 /index.html）：缓存优先（0ms 秒开，弱网不黑屏）+ 后台原子更新
+// - 带内容哈希的 /assets/*：纯缓存优先（零冗余后台请求）+ 构建期注入阅读器核心预缓存清单
+// - 严格保留独立缓存命名空间（如 stopless-ocr-v1 的 15MB 本地识字模型，版本升级绝不误删）
+
+const SHELL_CACHE = 'stoplesslab-pwa-v6';
+const ASSET_CACHE = 'stoplesslab-pwa-assets-v1';
+const BUILD_ID = '__STOPLESS_BUILD_ID__';
 const CORE_SHELL = [
   '/',
   '/index.html',
@@ -8,25 +15,177 @@ const CORE_SHELL = [
   '/avatar.svg',
   '/apple-touch-icon.png',
 ];
+const READER_PRECACHE = /* __STOPLESS_READER_PRECACHE__ */ [];
+
+const MAX_ASSET_CACHE_ENTRIES = 300;
+const SHELL_REVALIDATE_COOLDOWN_MS = 15_000;
+
+const inflightRevalidate = new Map();
+const lastRevalidateAt = new Map();
+
+function isValidShellHtml(shell, html) {
+  if (typeof html !== 'string' || !html) return false;
+  if (shell === '/reader.html') return html.includes('data-stopless-shell="reader"');
+  return html.includes('data-stopless-shell="main"');
+}
+
+function extractHtmlAssetUrls(html) {
+  const urls = new Set();
+  const re = /(?:src|href)=["'](\/assets\/[^"'?#]+(?:\?[^"']*)?)["']/g;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    if (!m[1].endsWith('.wasm')) urls.add(m[1]);
+  }
+  return Array.from(urls);
+}
+
+async function ensureAssetCached(assetCache, assetUrl) {
+  const existing = await assetCache.match(assetUrl);
+  if (existing) return;
+  const res = await fetch(assetUrl, { cache: 'no-cache' });
+  if (!res || !res.ok || res.status !== 200) {
+    throw new Error(`Asset precache failed: ${assetUrl} (${res ? res.status : 'no-response'})`);
+  }
+  await assetCache.put(assetUrl, res);
+}
+
+async function ensureAssetsCached(assetCache, urls) {
+  await Promise.all(urls.map((u) => ensureAssetCached(assetCache, u)));
+}
+
+/**
+ * 原子更新页面外壳：
+ * 1. 拉取最新 HTML 并校验壳标记（防止公共 Wi-Fi 认证页或回退页污染缓存）；
+ * 2. 先把新版 HTML 引用的全部 /assets/* 写入 ASSET_CACHE；
+ * 3. 全部依赖就绪后才替换 SHELL_CACHE，绝不出现「新版 HTML + 缺失新 JS」的半更新状态。
+ */
+async function fetchAndCommitShell(shell, requestUrl) {
+  const res = await fetch(requestUrl || shell, { cache: 'no-cache' });
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok || !contentType.includes('text/html')) {
+    return { response: res, committed: false };
+  }
+
+  const html = await res.text();
+  if (!isValidShellHtml(shell, html)) {
+    return {
+      response: new Response(html, {
+        status: res.status,
+        statusText: res.statusText,
+        headers: { 'Content-Type': contentType || 'text/html; charset=utf-8' },
+      }),
+      committed: false,
+    };
+  }
+
+  const assetCache = await caches.open(ASSET_CACHE);
+  const assetUrls = extractHtmlAssetUrls(html);
+  await ensureAssetsCached(assetCache, assetUrls);
+
+  const shellCache = await caches.open(SHELL_CACHE);
+  const existing = await shellCache.match(shell);
+  const existingHtml = existing ? await existing.text().catch(() => '') : '';
+  const headers = { 'Content-Type': 'text/html; charset=utf-8' };
+
+  if (existingHtml !== html) {
+    await shellCache.put(shell, new Response(html, { status: 200, headers }));
+    if (shell === '/index.html') {
+      await shellCache.put('/', new Response(html, { status: 200, headers }));
+    }
+  }
+
+  return {
+    response: new Response(html, { status: 200, headers }),
+    committed: true,
+  };
+}
+
+function revalidateShell(shell) {
+  const now = Date.now();
+  const prev = inflightRevalidate.get(shell);
+  if (prev) return prev;
+  const last = lastRevalidateAt.get(shell) || 0;
+  if (now - last < SHELL_REVALIDATE_COOLDOWN_MS) return Promise.resolve();
+
+  lastRevalidateAt.set(shell, now);
+  const job = fetchAndCommitShell(shell, shell)
+    .catch(() => {
+      // 弱网 / 断网 / 认证劫持时保持旧缓存不动，等下次联网再静默重试
+      lastRevalidateAt.delete(shell);
+    })
+    .finally(() => {
+      inflightRevalidate.delete(shell);
+    });
+  inflightRevalidate.set(shell, job);
+  return job;
+}
+
+async function trimAssetCache() {
+  const assetCache = await caches.open(ASSET_CACHE);
+  const keys = await assetCache.keys();
+  if (keys.length <= MAX_ASSET_CACHE_ENTRIES) return;
+  const protectedPaths = new Set(READER_PRECACHE);
+  const excess = keys.length - MAX_ASSET_CACHE_ENTRIES;
+  let removed = 0;
+  for (const req of keys) {
+    if (removed >= excess) break;
+    const p = new URL(req.url).pathname;
+    if (protectedPaths.has(p) || p.endsWith('.wasm')) continue;
+    await assetCache.delete(req);
+    removed++;
+  }
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(CORE_SHELL))
-      .catch(() => {})
-      .then(() => self.skipWaiting()),
+    (async () => {
+      const [shellCache, assetCache] = await Promise.all([
+        caches.open(SHELL_CACHE),
+        caches.open(ASSET_CACHE),
+      ]);
+
+      // 1. 预缓存阅读器核心静态产物（已命中的带哈希文件零流量跳过）
+      if (Array.isArray(READER_PRECACHE) && READER_PRECACHE.length > 0) {
+        await Promise.allSettled(
+          READER_PRECACHE.map((url) => ensureAssetCached(assetCache, url)),
+        );
+      }
+
+      // 2. 原子写入双页面外壳（确保每个外壳所引用的 JS/CSS 已全部落盘）
+      await Promise.allSettled([
+        fetchAndCommitShell('/reader.html', '/reader.html'),
+        fetchAndCommitShell('/index.html', '/index.html'),
+      ]);
+
+      // 3. 预缓存清单与图标等非 HTML 外壳资源
+      const miscShell = CORE_SHELL.filter((u) => u !== '/' && u !== '/index.html' && u !== '/reader.html');
+      await Promise.allSettled(
+        miscShell.map(async (u) => {
+          const res = await fetch(u, { cache: 'no-cache' });
+          if (res && res.ok && res.status === 200) {
+            await shellCache.put(u, res);
+          }
+        }),
+      );
+
+      await self.skipWaiting();
+    })(),
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
-      )
-      .then(() => self.clients.claim()),
+    (async () => {
+      const keys = await caches.keys();
+      // 仅清理本应用的旧 PWA 外壳缓存，绝不删除 stopless-ocr-v1 等独立功能缓存
+      await Promise.all(
+        keys
+          .filter((k) => k.startsWith('stoplesslab-pwa-') && k !== SHELL_CACHE && k !== ASSET_CACHE)
+          .map((k) => caches.delete(k)),
+      );
+      await trimAssetCache().catch(() => {});
+      await self.clients.claim();
+    })(),
   );
 });
 
@@ -37,52 +196,84 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // API、动态上传媒体与 OCR 模型目录直连网络（OCR 模型由独立 stopless-ocr-v1 缓存管理，避免存两份）
+  // API、动态上传媒体、OCR 模型目录与开发期模块直连网络
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/uploads/') ||
-    url.pathname.startsWith('/ocr/')
+    url.pathname.startsWith('/ocr/') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/')
   ) {
     return;
   }
 
-  // 页面导航：网络优先，离线回退缓存外壳（阅读器页面和首页各自缓存，互不覆盖）
+  // 页面导航：缓存优先（0ms 秒开）+ 后台原子更新；未命中缓存时再走网络并回退缓存
   if (request.mode === 'navigate') {
     // 只认真实文件 /reader.html：其它路径（如 /reader）服务器会回退成首页，不能存进阅读器的位置
     const shell = url.pathname === '/reader.html' ? '/reader.html' : '/index.html';
     event.respondWith(
-      fetch(request)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(shell, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() =>
-          caches
-            .match(shell)
-            .then((cached) => cached || caches.match('/index.html'))
-            .then((cached) => cached || caches.match('/'))
-            .then((cached) => cached || Response.error()),
-        ),
+      (async () => {
+        const shellCache = await caches.open(SHELL_CACHE);
+        const cached = await shellCache.match(shell);
+        if (cached) {
+          event.waitUntil(revalidateShell(shell));
+          return cached;
+        }
+        try {
+          const { response } = await fetchAndCommitShell(shell, request.url);
+          return response;
+        } catch {
+          return (
+            (await shellCache.match(shell)) ||
+            (await shellCache.match('/index.html')) ||
+            (await shellCache.match('/')) ||
+            Response.error()
+          );
+        }
+      })(),
     );
     return;
   }
 
-  // 静态产物与图标：缓存优先 + 后台静默刷新 (Stale-While-Revalidate)
+  // Vite 带内容哈希的静态产物（/assets/*）：纯缓存优先，命中即零网络请求
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      (async () => {
+        const assetCache = await caches.open(ASSET_CACHE);
+        const cached = await assetCache.match(request);
+        if (cached) return cached;
+        const res = await fetch(request);
+        if (res && res.status === 200 && res.type === 'basic') {
+          await assetCache.put(request, res.clone()).catch(() => {});
+        }
+        return res;
+      })(),
+    );
+    return;
+  }
+
+  // 其它同源静态文件（图标 / manifest）：缓存优先 + 后台静默刷新
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request)
+    (async () => {
+      const shellCache = await caches.open(SHELL_CACHE);
+      const cached = await shellCache.match(request);
+      const networkUpdate = fetch(request)
         .then((res) => {
           if (res && res.status === 200 && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(request, copy)).catch(() => {});
+            return shellCache.put(request, res.clone()).then(() => res);
           }
           return res;
         })
         .catch(() => cached);
-      return cached || fetchPromise;
-    }),
+      if (cached) {
+        event.waitUntil(networkUpdate);
+        return cached;
+      }
+      return (await networkUpdate) || Response.error();
+    })(),
   );
 });
+
+// 保留构建版本号引用，避免压缩/静态检查误报未使用
+void BUILD_ID;
