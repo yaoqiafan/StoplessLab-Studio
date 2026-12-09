@@ -3,7 +3,7 @@
 // - 带内容哈希的 /assets/*：纯缓存优先（零冗余后台请求）+ 构建期注入阅读器核心预缓存清单
 // - 严格保留独立缓存命名空间（如 stopless-ocr-v1 的 15MB 本地识字模型，版本升级绝不误删）
 
-const SHELL_CACHE = 'stoplesslab-pwa-v6';
+const SHELL_CACHE = 'stoplesslab-pwa-v7';
 const ASSET_CACHE = 'stoplesslab-pwa-assets-v1';
 const BUILD_ID = '__STOPLESS_BUILD_ID__';
 const CORE_SHELL = [
@@ -11,9 +11,15 @@ const CORE_SHELL = [
   '/index.html',
   '/reader.html',
   '/manifest.webmanifest',
+  '/favicon.ico',
   '/favicon.svg',
   '/avatar.svg',
   '/apple-touch-icon.png',
+  '/icons/icon-48.png',
+  '/icons/icon-128.png',
+  '/icons/icon-192.png',
+  '/icons/icon-256.png',
+  '/icons/icon-512.png',
 ];
 const READER_PRECACHE = /* __STOPLESS_READER_PRECACHE__ */ [];
 
@@ -208,8 +214,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 页面导航：缓存优先（0ms 秒开）+ 后台原子更新；未命中缓存时再走网络并回退缓存
-  if (request.mode === 'navigate') {
+  // 页面导航：仅针对无后缀 SPA 路由或 /index.html、/reader.html；直接打开 .png / .ico / .webmanifest 等文件不劫持为首页
+  const isHtmlNavigation =
+    request.mode === 'navigate' &&
+    (url.pathname === '/' ||
+      url.pathname === '/index.html' ||
+      url.pathname === '/reader.html' ||
+      !/\.[a-z0-9]{1,12}$/i.test(url.pathname));
+
+  if (isHtmlNavigation) {
     // 只认真实文件 /reader.html：其它路径（如 /reader）服务器会回退成首页，不能存进阅读器的位置
     const shell = url.pathname === '/reader.html' ? '/reader.html' : '/index.html';
     event.respondWith(

@@ -50,6 +50,7 @@ import {
   subscribeLaunchedFiles,
   type ReaderFileHandle,
 } from '../reader/launchBridge';
+import { findMatchingFileIndex, isSameFileHandle } from '../reader/tabDedup';
 import {
   ensureReaderUnloadGuard,
   hasUnsavedReaderTabs,
@@ -84,20 +85,6 @@ function makeThumbUrl(kind: ReaderFileKind, file: File): string | undefined {
   if (kind !== 'image' && kind !== 'svg') return undefined;
   if (file.size > MAX_THUMB_BYTES) return undefined;
   return URL.createObjectURL(file);
-}
-
-type SameEntryHandle = ReaderFileHandle & { isSameEntry?: (other: ReaderFileHandle) => Promise<boolean> };
-
-async function isSameFileHandle(a: ReaderFileHandle, b: ReaderFileHandle): Promise<boolean> {
-  if (a === b) return true;
-  if (a.name !== b.name) return false;
-  const fn = (a as SameEntryHandle).isSameEntry;
-  if (typeof fn !== 'function') return false;
-  try {
-    return await fn.call(a, b);
-  } catch {
-    return false;
-  }
 }
 
 function timeAgo(ts: number, zh: boolean): string {
@@ -336,18 +323,41 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
     schedulePersist();
   }, [pendingRestore]);
 
+  // 串行化标签页打开与会话恢复操作，避免系统双击（launchQueue）与 IndexedDB 恢复并发产生重复标签
+  const tabOpQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const enqueueTabOp = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const next = tabOpQueueRef.current.then(task, task);
+    tabOpQueueRef.current = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }, []);
+
   useEffect(() => {
     if (readerSession.restoreAttempted) return;
     readerSession.restoreAttempted = true;
     let alive = true;
-    void (async () => {
+    void enqueueTabOp(async () => {
       const saved = await loadPersistedSession();
       if (!alive || !saved || saved.tabs.length === 0) return;
       const restored: ReaderTab[] = [];
       const pending: PendingRestoreTab[] = [];
       for (const t of saved.tabs) {
-        // 已经打开着的（例如系统双击刚传进来的）不重复恢复
+        // 已经打开着的（按 id 或按真实文件句柄/元数据比对，避免系统双击刚打开的文件被重复恢复）
         if (readerSession.tabs.some((x) => x.id === t.id)) continue;
+        const alreadyOpenIdx = await findMatchingFileIndex(readerSession.tabs, {
+          file: t.file ?? null,
+          handle: t.handle ?? null,
+        });
+        if (alreadyOpenIdx >= 0) continue;
+        // 旧会话里若曾留下重复条目，恢复时一并去重
+        if (
+          (await findMatchingFileIndex(restored, { file: t.file ?? null, handle: t.handle ?? null })) >= 0 ||
+          (t.handle && (await findMatchingFileIndex(pending, { handle: t.handle })) >= 0)
+        ) {
+          continue;
+        }
         let file: File | null = t.file ?? null;
         if (!file && t.handle) {
           try {
@@ -362,6 +372,13 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
         // 待授权的文件也先把草稿放回内存，授权后打开即可继续编辑
         if (isTextDraft(draft)) readerSession.drafts.set(t.id, draft);
         if (!file) continue;
+        // 再次核对（无句柄文件读取出 File 后可按 name/size/lastModified 兜底去重）
+        if (
+          (await findMatchingFileIndex(readerSession.tabs, { file, handle: t.handle ?? null })) >= 0 ||
+          (await findMatchingFileIndex(restored, { file, handle: t.handle ?? null })) >= 0
+        ) {
+          continue;
+        }
         restored.push({
           id: t.id,
           name: t.name,
@@ -374,10 +391,19 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
       }
       if (!alive) return;
       if (restored.length > 0) {
-        setTabs((prev) => [...restored, ...prev]);
-        setActiveId((prev) => prev ?? (restored.some((t) => t.id === saved.activeId) ? saved.activeId : restored[0].id));
+        const nextTabs = [...restored, ...readerSession.tabs];
+        readerSession.tabs = nextTabs;
+        setTabs(nextTabs);
+        setActiveId((prev) => {
+          const nextActive = prev ?? (restored.some((t) => t.id === saved.activeId) ? saved.activeId : restored[0].id);
+          readerSession.activeId = nextActive;
+          return nextActive;
+        });
       }
-      if (pending.length > 0) setPendingRestore(pending);
+      if (pending.length > 0) {
+        readerSession.pendingRestore = pending;
+        setPendingRestore(pending);
+      }
       if (restored.length > 0) {
         const drafts = restored.filter((t) => t.dirty).length;
         onNotify(
@@ -387,7 +413,7 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
           ),
         );
       }
-    })();
+    });
     return () => {
       alive = false;
     };
@@ -397,7 +423,7 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
   // 浏览器要求用户点击后才能重新授予文件读取权限；一次点击可能只能授权一个，剩下的保留待下次点击
   const handleRestoreAccess = async () => {
     setRestoringAccess(true);
-    const remaining = [...pendingRestore];
+    const remaining = [...readerSession.pendingRestore];
     const opened: Array<{ file: File; handle: ReaderFileHandle; id: string }> = [];
     try {
       while (remaining.length > 0) {
@@ -418,23 +444,43 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
       }
     } finally {
       setRestoringAccess(false);
+      readerSession.pendingRestore = remaining;
       setPendingRestore(remaining);
     }
     if (opened.length > 0) {
-      const restored: ReaderTab[] = opened.map(({ file, handle, id }) => {
-        const kind = detectFileKind(file.name, file.type);
-        return {
-          id,
-          name: file.name,
-          file,
-          handle,
-          kind,
-          dirty: isTextDraft(readerSession.drafts.get(id)),
-          thumbUrl: makeThumbUrl(kind, file),
-        };
+      await enqueueTabOp(async () => {
+        const working = [...readerSession.tabs];
+        let firstTargetId: string | null = null;
+        let changed = false;
+        for (const { file, handle, id } of opened) {
+          const hitIdx = await findMatchingFileIndex(working, { file, handle });
+          if (hitIdx >= 0) {
+            if (!firstTargetId) firstTargetId = working[hitIdx].id;
+            continue;
+          }
+          const kind = detectFileKind(file.name, file.type);
+          const tab: ReaderTab = {
+            id,
+            name: file.name,
+            file,
+            handle,
+            kind,
+            dirty: isTextDraft(readerSession.drafts.get(id)),
+            thumbUrl: makeThumbUrl(kind, file),
+          };
+          working.push(tab);
+          changed = true;
+          if (!firstTargetId) firstTargetId = tab.id;
+        }
+        if (changed) {
+          readerSession.tabs = working;
+          setTabs(working);
+        }
+        if (firstTargetId) {
+          readerSession.activeId = firstTargetId;
+          setActiveId(firstTargetId);
+        }
       });
-      setTabs((prev) => [...prev, ...restored]);
-      setActiveId(restored[0].id);
     }
     if (remaining.length > 0) {
       onNotify(pick(`还有 ${remaining.length} 个文件待授权，请再点一次「恢复访问」`, `${remaining.length} file(s) still need access`));
@@ -471,8 +517,11 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
   const stashDraft = useCallback((id: string, draft: unknown | null) => setDraft(id, draft), []);
 
   const openEntries = useCallback(
-    (entries: Array<{ file: File; handle: ReaderFileHandle | null; path?: string }>): ReaderTab[] => {
-      if (entries.length === 0) return [];
+    (
+      entries: Array<{ file: File; handle: ReaderFileHandle | null; path?: string }>,
+      opts?: { onNewOpened?: (createdCount: number) => void },
+    ): Promise<ReaderTab[]> => {
+      if (entries.length === 0) return Promise.resolve([]);
       const withHandle = entries.filter((e) => e.handle);
       if (withHandle.length > 0) {
         void addRecentFiles(
@@ -485,39 +534,129 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
           })),
         ).then(setRecent);
       }
-      const created: ReaderTab[] = entries.map(({ file, handle }) => {
-        const kind = detectFileKind(file.name, file.type);
-        const thumbUrl = makeThumbUrl(kind, file);
-        return {
-          id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name,
-          file,
-          handle,
-          kind,
-          dirty: false,
-          thumbUrl,
-        };
+
+      return enqueueTabOp(async () => {
+        const workingTabs = [...readerSession.tabs];
+        let workingPending = [...readerSession.pendingRestore];
+        let tabsChanged = false;
+        let pendingChanged = false;
+        const created: ReaderTab[] = [];
+        const resolved: ReaderTab[] = [];
+
+        for (const entry of entries) {
+          const { file, handle } = entry;
+          // 1. 已有相同文件的标签：直接切换过去，绝不重复新建标签
+          const hitIdx = await findMatchingFileIndex(workingTabs, entry);
+          if (hitIdx >= 0) {
+            let existing = workingTabs[hitIdx];
+            let updated = false;
+            const nextHandle = handle ?? existing.handle;
+            if (nextHandle !== existing.handle) {
+              existing = { ...existing, handle: nextHandle };
+              updated = true;
+            }
+            // 无未保存修改且磁盘文件已更新时，刷新该标签的文件对象
+            if (
+              !existing.dirty &&
+              (file.lastModified !== existing.file.lastModified || file.size !== existing.file.size)
+            ) {
+              let thumbUrl = existing.thumbUrl;
+              if (existing.kind === 'image' || existing.kind === 'svg') {
+                if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+                thumbUrl = makeThumbUrl(existing.kind, file);
+              }
+              existing = { ...existing, name: file.name, file, thumbUrl };
+              updated = true;
+            }
+            if (updated) {
+              workingTabs[hitIdx] = existing;
+              tabsChanged = true;
+            }
+            if (!resolved.some((t) => t.id === existing.id)) resolved.push(existing);
+
+            // 若待授权列表里也有该文件，顺手移除
+            const pendDupIdx = await findMatchingFileIndex(workingPending, entry);
+            if (pendDupIdx >= 0) {
+              workingPending = workingPending.filter((_, idx) => idx !== pendDupIdx);
+              pendingChanged = true;
+            }
+            continue;
+          }
+
+          // 2. 若在待授权恢复列表中，沿用原 id（保留未保存草稿）并移出待授权列表
+          let reuseId: string | null = null;
+          const pendIdx = await findMatchingFileIndex(workingPending, entry);
+          if (pendIdx >= 0) {
+            reuseId = workingPending[pendIdx].id;
+            workingPending = workingPending.filter((_, idx) => idx !== pendIdx);
+            pendingChanged = true;
+          }
+
+          const kind = detectFileKind(file.name, file.type);
+          const thumbUrl = makeThumbUrl(kind, file);
+          const id = reuseId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+          const newTab: ReaderTab = {
+            id,
+            name: file.name,
+            file,
+            handle,
+            kind,
+            dirty: reuseId ? isTextDraft(readerSession.drafts.get(id)) : false,
+            thumbUrl,
+          };
+          workingTabs.push(newTab);
+          created.push(newTab);
+          resolved.push(newTab);
+          tabsChanged = true;
+        }
+
+        if (pendingChanged) {
+          readerSession.pendingRestore = workingPending;
+          setPendingRestore(workingPending);
+        }
+        if (tabsChanged) {
+          readerSession.tabs = workingTabs;
+          setTabs(workingTabs);
+        }
+        const targetId = resolved[0]?.id ?? null;
+        if (targetId) {
+          readerSession.activeId = targetId;
+          setActiveId(targetId);
+        }
+
+        if (created.length === 0 && resolved.length > 0) {
+          sfx.tap();
+          if (resolved.length === 1) {
+            onNotify(
+              pick(
+                `「${resolved[0].name}」已在标签页中打开，已切换过去`,
+                `"${resolved[0].name}" is already open — switched to it`,
+              ),
+            );
+          }
+        } else if (created.length > 0) {
+          sfx.pop();
+          if (opts?.onNewOpened) {
+            opts.onNewOpened(created.length);
+          } else {
+            const big = created.find((t) => t.kind !== 'image' && t.file.size > STREAM_THRESHOLD_BYTES);
+            if (big) {
+              onNotify(
+                pick(
+                  `已用流式分片引擎秒开 ${big.name} (${formatBytes(big.file.size)})`,
+                  `Opened ${big.name} via streaming engine`,
+                ),
+              );
+            } else if (created.length > 1) {
+              onNotify(pick(`已打开 ${created.length} 个本地文件`, `Opened ${created.length} local files`));
+            }
+          }
+        }
+        setCompareOpen(false);
+        return resolved;
       });
-
-      setTabs((prev) => [...prev, ...created]);
-      setActiveId(created[0].id);
-      sfx.pop();
-
-      const big = created.find((t) => t.kind !== 'image' && t.file.size > STREAM_THRESHOLD_BYTES);
-      if (big) {
-        onNotify(
-          pick(
-            `已用流式分片引擎秒开 ${big.name} (${formatBytes(big.file.size)})`,
-            `Opened ${big.name} via streaming engine`,
-          ),
-        );
-      } else if (created.length > 1) {
-        onNotify(pick(`已打开 ${created.length} 个本地文件`, `Opened ${created.length} local files`));
-      }
-      setCompareOpen(false);
-      return created;
     },
-    [onNotify, pick],
+    [enqueueTabOp, onNotify, pick],
   );
 
   const requestGoto = (tabId: string, line: number) => {
@@ -533,7 +672,7 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
       else onNotify(pick('该标签已关闭', 'That tab was closed'));
       return;
     }
-    for (const t of tabs) {
+    for (const t of readerSession.tabs) {
       if (t.handle && (await isSameFileHandle(t.handle, source.handle))) {
         requestGoto(t.id, line);
         return;
@@ -541,8 +680,8 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
     }
     try {
       const file = await source.handle.getFile();
-      const created = openEntries([{ file, handle: source.handle, path: source.path }]);
-      if (created[0]) requestGoto(created[0].id, line);
+      const opened = await openEntries([{ file, handle: source.handle, path: source.path }]);
+      if (opened[0]) requestGoto(opened[0].id, line);
     } catch {
       onNotify(pick(`无法打开 ${source.path}（可能已被删除）`, `Cannot open ${source.path}`));
     }
@@ -550,10 +689,13 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
 
   const openRecent = async (entry: RecentEntry) => {
     setRecentOpen(false);
-    const existing = tabs.find((t) => t.handle === entry.handle);
-    if (existing) {
+    const existingIdx = await findMatchingFileIndex(readerSession.tabs, { handle: entry.handle });
+    if (existingIdx >= 0) {
+      const existing = readerSession.tabs[existingIdx];
+      readerSession.activeId = existing.id;
       setActiveId(existing.id);
       setCompareOpen(false);
+      sfx.tap();
       return;
     }
     try {
@@ -564,7 +706,7 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
         return;
       }
       const file = await entry.handle.getFile();
-      openEntries([{ file, handle: entry.handle, path: entry.path }]);
+      await openEntries([{ file, handle: entry.handle, path: entry.path }]);
     } catch {
       onNotify(pick(`「${entry.name}」已不存在或无法读取，已从最近列表移除`, `${entry.name} is gone; removed from recent`));
       setRecent(await removeRecentFile(entry));
@@ -580,18 +722,19 @@ const OmniReaderTool: React.FC<OmniReaderToolProps> = ({ onNotify, standalone = 
           handle: h,
         })),
       )
-        .then((loaded) => {
-          openEntries(loaded);
+        .then(async (loaded) => {
+          await openEntries(loaded, {
+            onNewOpened: (count) => {
+              onNotify(
+                pick(
+                  `已从系统默认打开方式载入 ${count} 个文件`,
+                  `Opened ${count} file(s) from OS file handler`,
+                ),
+              );
+            },
+          });
           // 系统默认应用双击打开：直接进入专注模式（可在「设为系统默认打开应用」说明里关闭）
           if (loaded.length > 0 && launchFocusRef.current) workbenchRef.current?.setFocus(true);
-          if (loaded.length > 0) {
-            onNotify(
-              pick(
-                `已从系统默认打开方式载入 ${loaded.length} 个文件`,
-                `Opened ${loaded.length} file(s) from OS file handler`,
-              ),
-            );
-          }
         })
         .catch(() => {
           onNotify(pick('读取系统传入文件失败，请重试', 'Failed to read launched file'));

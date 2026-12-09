@@ -15,22 +15,40 @@
   "categories": ["productivity", "developer", "utilities"],
   "icons": [
     {
-      "src": "/apple-touch-icon.png",
-      "sizes": "180x180",
+      "src": "/icons/icon-48.png",
+      "sizes": "48x48",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/avatar-1024.png",
-      "sizes": "1024x1024",
+      "src": "/icons/icon-128.png",
+      "sizes": "128x128",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-256.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "shortcuts": [
@@ -38,30 +56,38 @@
       "name": "项目笔记 Vault",
       "short_name": "项目笔记",
       "url": "/#tool/vault",
-      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "万能极速阅读编辑器",
       "short_name": "万能阅读",
       "url": "/reader.html",
-      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "番茄专注心流",
       "short_name": "番茄钟",
       "url": "/#tool/focus",
-      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "每日工具箱",
       "short_name": "工具箱",
       "url": "/#tools",
-      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180" }]
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ],
   "file_handlers": [
     {
       "action": "/reader.html",
+      "name": "万能极速阅读编辑器",
+      "icons": [
+        { "src": "/icons/icon-48.png", "sizes": "48x48", "type": "image/png" },
+        { "src": "/icons/icon-128.png", "sizes": "128x128", "type": "image/png" },
+        { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+        { "src": "/icons/icon-256.png", "sizes": "256x256", "type": "image/png" },
+        { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+      ],
       "accept": {
         "text/plain": [".txt", ".log", ".ini", ".conf", ".toml", ".sql", ".cs", ".ts", ".tsx", ".cpp", ".h", ".java", ".go", ".rs"],
         "text/markdown": [".md", ".markdown"],
