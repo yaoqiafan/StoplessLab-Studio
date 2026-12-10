@@ -36,6 +36,7 @@
 将字符按用途分段排入 64 格（每格 `64×64` px，居中绘制白色粗体等宽字符）：
 - **槽位 `0..31`（32 阶灰度密度阶梯）**：按墨量由浅到深排列，例如：
   `' .,:;i1tfLCG08@#MW&%B$'` 补齐至 32 阶（确保槽位 `0` 为空格）。
+  > **【审核修订】** 上述示例仅 22 个字符，且手排顺序与实际字体墨量不一定一致。实现要求：准备 ≥32 个候选字符，在 `buildAsciiAtlasCanvas()` 内逐个绘制到离屏格后**实测 Alpha 覆盖率（墨量）并自动升序排序**，取 32 个（墨量相近时去重），槽位 `0` 强制为空格。这样换字体或换预设时阶梯始终单调。
 - **槽位 `32..35`（4 个方向边缘字符）**：`|`、`-`、`/`、`\`（供 Sobel 边缘梯度定向替换）。
 - **槽位 `36..45`（10 个水流/波纹标点）**：`.`、`,`、`:`、`'`、`~`、`-`、`_`、`=`、`(`、`)`（供深海洋流与实验室溪流使用）。
 - **槽位 `46..63`（保留扩展）**：区块字符或星尘/装饰符号（`·`、`+`、`*`、`x`、`o`、`░`、`▒`、`▓` 等）。
@@ -93,7 +94,12 @@ export function createThreeAsciiAtlasTexture(
 ### 2.3 核心技术实现
 
 #### Step 1：扩展 `HeroOpticalTuning` 与持久化
-在 `src/components/LiquidSculptureCanvas.tsx` 与 `src/utils/userPrefs.ts` 中向后兼容扩展字段（旧版缓存缺省时自动补默认值）：
+在 `src/components/LiquidSculptureCanvas.tsx` 与 `src/utils/userPrefs.ts` 中向后兼容扩展字段（旧版缓存缺省时自动补默认值）。
+
+> **【审核修订 · 必做】**
+> 1. **`DEFAULT_HERO_TUNING` 当前存在两份定义**：`LiquidSculptureCanvas.tsx:30` 与 `userPrefs.ts:27`（`HeroSection.tsx` 引用的是 `userPrefs` 版）。扩展前先收敛为**单一来源**（保留 `LiquidSculptureCanvas.tsx` 中的定义，`userPrefs.ts` 改为 re-export），避免新字段只加一处导致默认值不同步。
+> 2. **`sanitizePrefs()`（`userPrefs.ts:97-113`）会重建只含 3 个字段的 `heroTuning` 对象**，未逐项校验的新字段会在保存/加载时被静默丢弃。必须为 5 个新字段逐一补齐校验：`asciiMode` → `typeof boolean`；`asciiCellSize` → `clamp(5, 16)` 取整；`asciiPalette` → 白名单校验，非法值回退 `'original'`；`asciiEdgeBoost` → `boolean`；`asciiSurfaceMix` → `clamp(0, 0.6)` 保留 2 位小数。
+> 3. `saveUserPrefs()` 走 `sanitizePrefs(patch)` 后与 `current.heroTuning` 浅合并，因此第 2 点同时决定了「写入」与「读取」两条路径是否生效，验收时需刷新页面确认偏好恢复。
 ```ts
 export type HeroAsciiPalette = 'original' | 'cyber' | 'amber' | 'matrix' | 'mono';
 
@@ -118,6 +124,7 @@ export interface HeroOpticalTuning {
   - `tDiffuse`: 上一 Pass 输出
   - `uAtlas`: 512×512 字符图集纹理
   - `uResolution`: `vec2(width * dpr, height * dpr)`（在 `applySize()` 中同步更新）
+    > **【审核修订】** `animate()` 内存在**动态降分辨率**（`LiquidSculptureCanvas.tsx:472-475`：持续掉帧时 `dpr -= 0.25` 后调用 `applySize()`）。`uResolution` 与 `uCellPx` 必须**都在 `applySize()` 内**按最新 `dpr` 重算，不能只在初始化时赋值，否则降档后字符格会错位/缩放。另外 `asciiCellSize` 变化时也要更新 `uCellPx`（每帧从 `tuningRef` 读取即可）。
   - `uCellPx`: `asciiCellSize * dpr`
   - `uPaletteMode`: `int`（0=original, 1=cyber, 2=amber, 3=matrix, 4=mono）
   - `uEdgeBoost`: `float`（0.0 或 1.0）
@@ -139,7 +146,9 @@ export interface HeroOpticalTuning {
      - 否则按 `luma`（加轻微 `uAudioPulse * 0.08` 提亮）映射至 `0..31` 灰度字符槽位。
   4. **抗接缝图集采样**：
      - 计算连续格坐标 `vec2 contCell = fragPx / uCellPx;`
-     - WebGL2 环境下使用 `textureGrad(uAtlas, (tile + cellUv) / 8.0, dFdx(contCell) / 8.0, dFdy(contCell) / 8.0).a`；为防止极端设备兼容问题，可检测 `renderer.capabilities.isWebGL2`，非 WebGL2 时退回 `texture2D` 并关闭图集 mipmap。
+     - 使用 `textureGrad(uAtlas, (tile + cellUv) / 8.0, dFdx(contCell) / 8.0, dFdy(contCell) / 8.0).a`。
+     - > **【审核修订】** 项目使用 Three.js `^0.173.0`，WebGL1 支持已在 r163 移除，`WebGLRenderer` 只会创建 WebGL2 上下文，`textureGrad` 恒可用。**删除原「非 WebGL2 退回 `texture2D`」分支**，无需检测 `isWebGL2`；WebGL 创建失败时已由现有 `setWebglFailed(true)` 兜底。
+     - > **【审核修订 · 挂接说明】** Pass 挂在 `OutputPass` 之后可行：`EffectComposer` 会把 `renderToScreen` 自动交给**最后一个 `enabled` 的 Pass**，因此 `asciiPass.enabled = false` 时 `OutputPass` 仍直接上屏，零回退；开启时 `OutputPass` 输出到中间 HalfFloat 目标（已是 ACES + sRGB 编码值），ASCII Pass 在 gamma 空间计算亮度，再直接上屏，**不要**在 ASCII 着色器中再做一次色彩空间转换。
   5. **底色留底 + 色板映射**：
      - 先将 `centerCol` 按 `uPaletteMode` 映射为目标色调 `tinted`（如 `cyber` 在靛青 `#38bdf8` 与星紫 `#a78bfa` 间按亮度插值、`amber` 用暖琥珀 `#fbbf24`、`matrix` 用翡翠绿 `#34d399`、`mono` 用冷白灰）；
      - 结合当前像素原始颜色 `rawPixel = texture2D(tDiffuse, vUv).rgb` 的柔和底色留底：
@@ -193,6 +202,14 @@ export interface HeroOpticalTuning {
     - 主对角斜边（`TL` 单独、`BR` 单独、或 `TL+TR+BL` / `TR+BL+BR`）→ `/`
     - 副对角斜边（`TR` 单独、`BL` 单独、或 `TL+TR+BR` / `TL+BL+BR`）→ `\`
   - 同时在边缘格保留柔和的轮廓底色（`kb` 系数平滑过渡），让鲨鱼背鳍、蝠鲼翼尖、座头鲸尾鳍的曲线明显更顺滑。
+  > **【审核修订】**
+  > 1. **掩码映射已核验正确**，但 16 种组合中还有以下情况未定义，须给出回退规则：
+  >    - `TL+BR`、`TR+BL`（对角鞍点）→ 回退现有 `EDGE_LIGHT` / `EDGE_HEAVY` 随机字形（或按中心是否命中选 `x`）；
+  >    - `mask = 0`（仅中心命中、4 个子采样全未命中）→ 回退 `EDGE_LIGHT`；
+  >    - `mask = 15`（4 个全命中但中心未命中，凹形内缘）→ 回退 `EDGE_HEAVY`。
+  > 2. **掩码零额外采样成本**：`stampCreature()`（`renderer.ts:420-424`）的子采样循环里已逐个调用 `sample()`，只需在循环中按 `k / 2` 位写入 `mask`，无需新增采样。`cEdgeMask` 须在 `resize`（`renderer.ts:164` 附近 `cFlag = new Uint8Array(n)` 处）同步分配，并在每帧 `cFlag.fill(0)`（`:344`）时一并清零。
+  > 3. **遗漏分支**：带 `glowRgb` 的发光生物（水母、灯笼鱼等）的 `F_EDGE` 格在 `renderer.ts:695` 被发光分支提前处理并固定绘制 `"."`，**不会进入 `:716` 的普通边缘分支**。方向字形逻辑必须同时应用到该发光分支（`:704` 处的 `flag === F_EDGE ? "."` 改为按 `mask` 取方向字形）。
+  > 4. `drawGlyphs = cw >= 5`（`:647`）时才绘制字形，`cw < 5` 下方向字形不可见，属预期行为，无需额外处理。
 
 #### B. 鼠标随动「深海探照灯」（Underwater Spotlight）
 - **位置**：`src/tools/deepsea/renderer.ts`、`engine.ts`、`AsciiDeepSeaCanvas.tsx`、`src/tools/panels/DeepSeaTool.tsx`。
@@ -203,6 +220,11 @@ export interface HeroOpticalTuning {
     - **实体动态打光**：在绘制海底地形、海草、鱼群与大型生物时，按单元格到鼠标的距离计算二次衰减因子 `spot = Math.pow(Math.max(0, 1 - dist / radius), 2)`；
     - **夜间增益**：`night` 越大，探照灯提亮权重越高（例如 `lightBoost = spot * (0.45 + 0.95 * night)`），把黑夜里的鲸鱼皮肤纹理、章鱼触手与海底沉岩瞬间照出立体感！
     - **鼠标悬停与拖拽兼容**：不影响现有「悬停看物种状态」与「点击惊散鱼群」交互。
+  > **【审核修订】**
+  > 1. **`T` 快捷键需从零实现**：`DeepSeaTool.tsx` 当前没有任何 `keydown` 监听。新增时须：`input / textarea / select / [contenteditable]` 聚焦时忽略；带 `Ctrl / Meta / Alt` 修饰键时忽略；仅在工具面板挂载且可见时生效（含全屏屏保状态），卸载时移除监听。
+  > 2. **触屏设备**：`engine.ts:245` 中 `p.active = inside && e.pointerType !== 'touch'`，触屏下 `pointer.active` 恒为 `false`，探照灯不会显示。方案二选一并在 UI 说明：(a) 触屏时探照灯固定在画面中心偏上并缓慢漂移；(b) 触屏长按时临时点亮（须与点击惊散鱼群区分）。
+  > 3. **`FocusFlowTool` 复用同一 `AsciiDeepSeaCanvas`**：探照灯与洋流须通过 props 显式控制，`FocusFlowTool` 禅意背景下探照灯**默认关闭**，避免背景跟随鼠标干扰专注。
+  > 4. `world.pointer.x / y` 为画布局部 CSS 像素坐标（见 `engine.ts:241-244` 的 `toLocal`），按单元格计算距离时用 `col * cw + cw / 2` 对齐，不要混用 `dpr` 后的物理像素。
 
 #### C. 流线平流深海洋流（Advected Punctuation Currents）
 - **位置**：`src/tools/deepsea/renderer.ts` 新增 `drawCurrents(world, t)`，置于海底背景之后、鱼群之前。
@@ -210,6 +232,7 @@ export interface HeroOpticalTuning {
   - 定义 4–6 条覆盖全屏宽度的水平洋流泳道（分布在水深 `18%..78%` 之间），每条泳道有固定流速 `speed`、波长 `freq`、振幅 `amp` 与相位 `phase`；
   - 沿泳道按等距相位生成标点粒子（`~`、`-`、`,`、`.`、`_`），每个粒子拥有确定性 ID（保持字形身份不变地向右或向左平稳漂移，出界取模回绕）；
   - 当鼠标指针靠近洋流粒子时，给粒子施加平滑的垂直绕流偏转（模拟水流绕过障碍物），在探照灯光圈内略微提亮。
+  > **【审核修订】** `cw < 5` 时全局不绘制字形，洋流须同步退化为 `1×1`～`2×2` 的低透明度微点（`fillRect`），与现有微像素块风格一致；洋流粒子落在已被生物占据的格（`cFlag[i] !== 0`）时跳过绘制，避免盖住生物轮廓。`prefers-reduced-motion` 下洋流停止平流、仅保留静态淡纹理。
 
 ### 3.3 Phase 2B（进阶可选）：WebGL2 GPU 字符图集渲染后端
 
@@ -231,7 +254,9 @@ Canvas 2D 在 `1920×1080` + `3px` 像素格下总格子数高达 `640 × 240 �
 
 ### 3.4 验收标准
 - [ ] Phase 2A：所有 16 种生物边缘呈现清晰的方向字形；`T` 键与按钮切换探照灯在深夜模式下效果惊艳；背景洋流标点自然漂移；动态增删物种与 `3px–18px` 调节无任何报错（可用 `npm run build` + 浏览器实测验证）。
-- [ ] Phase 2B（若实施）：`3px` 下仍渲染清晰真字符且帧率 ≥ 55fps；中文 HUD 与悬停物种标签显示完好；`FocusFlowTool` 深海背景零报错。
+- [ ] Phase 2A 补充：发光生物（水母/灯笼鱼）边缘同样呈现方向字形；触屏设备探照灯按所选方案可用；`FocusFlowTool` 背景下探照灯默认关闭且无报错；输入框聚焦时按 `T` 不触发。
+- [ ] Phase 2B（若实施）：`≥ 4px` 像素格下字形清晰可辨；`3px` 下帧率 ≥ 55fps（3 CSS px 在 2× 屏仅 6 物理像素，不要求字形可读）；中文 HUD 与悬停物种标签显示完好；`FocusFlowTool` 深海背景零报错。
+  > **【审核修订】** 原「`3px` 下仍渲染清晰真字符」不现实，已按上条放宽。
 
 ---
 
@@ -281,10 +306,15 @@ src/tools/panels/
   - 对每个非透明字符格计算光照向量 `Lvec = normalize(lx - ux, ly - uy, lz)`；
   - 漫反射 `diff = Math.max(0, nx * Lvec.x + ny * Lvec.y + nz * Lvec.z)`；
   - 距离衰减 `atten = 1 / (1 + dist2 * falloff)`；
-  - 简单 Blinn-Phong 高光 `spec = Math.pow(Math.max(0, nz * 0.7 + diff * 0.3), 12) * specIntensity`；
+  - Blinn-Phong 高光：观察方向 `V = (0, 0, 1)`，半角向量 `H = normalize(Lvec + V)`，`spec = Math.pow(Math.max(0, dot(N, H)), shininess) * specIntensity`（`shininess` 默认 `24`，可调 `8–64`）；
+    > **【审核修订】** 原公式 `pow(nz * 0.7 + diff * 0.3, 12)` 并非 Blinn-Phong（未使用半角向量，高光不随光源位置移动），已替换为标准形式。
   - 最终色彩 = `baseColor * (ambient + diff * atten * lightIntensity) + lightColor * (diff * atten * 0.45 + spec * atten)`；
   - 可选叠加柔和底色留底（`surfaceMix`）提升识别度；
   - 支持「左右分屏对比滑杆（Split Compare）」直接拖拽对比原图与 2.5D ASCII 效果。
+- > **【审核修订 · 性能】** 网格上限 `220 × ~115 ≈ 2.5 万格`，每帧逐格 `ctx.fillText` 难以稳定 60fps（`fillText` 含字体整形开销）。实现要求二选一：
+  > 1. **Canvas 2D 精灵方案（推荐首版）**：复用 `asciiAtlas` 离屏图集，每格用 `drawImage(atlas, sx, sy, 64, 64, dx, dy, cw, ch)` 绘制白色字形，再用 `globalCompositeOperation = 'source-atop'` 或逐行分批着色；颜色按光照量化到 32 级做批次合并，减少 `fillStyle` 切换。
+  > 2. **WebGL2 方案**：直接复用方向 1 的 ASCII 片元着色器思路，把字形索引/法线/底色写入 `DataTexture`，光照在 GPU 计算。
+  > 重光照循环只在光源位置或参数变化时触发（静止光源模式下不重绘）。
 
 ### 4.4 工具注册与 UI 设计
 1. **注册文件**：
@@ -381,19 +411,18 @@ src/tools/panels/
 
 | 阶段 | 内容 | 预估体量 | 独立验收重点 |
 | :--- | :--- | :--- | :--- |
-| **Stage 0** | 抽出 `src/utils/asciiAtlas.ts` | 小（~100 行） | 单元测试 / 离屏预览确认 64 槽位排布与 Mipmap 正常 |
-| **Stage 1** | **方向 1**：首页 3D 光学雕塑实时 ASCII 模式 | 中（~300 行） | 5 款模型切换、关闭零回退、壁纸导出、偏好持久化 |
-| **Stage 2** | **方向 2A**：DeepSea 方向边缘 + 探照灯 + 流线洋流 | 中（~350 行） | 16 物种增删无报错、`T` 键探照灯、`3–18px` 切换顺畅 |
-| **Stage 3** | **方向 3**：`#tool/ascii-studio` 2.5D 光影 ASCII 工坊 | 中大（~700 行） | 内置示例秒开、拖图/粘贴 Worker 无卡顿、PNG/SVG/文本导出 |
-| **Stage 4** | **方向 2B**（可选）：DeepSea WebGL2 GPU 字符后端 | 中（~450 行） | `3px` 真字符 60fps、中文 HUD 完整、无 WebGL2 自动降级 |
+| **Stage 0** | 抽出 `src/utils/asciiAtlas.ts`（含墨量实测自动排序） | 小（~120 行） | 离屏预览页/控制台导出 dataURL 目测确认 64 槽位排布、阶梯单调、Mipmap 正常（项目当前无测试框架；如需单元测试须先引入 `vitest`） |
+| **Stage 1** | **方向 1**：首页 3D 光学雕塑实时 ASCII 模式 | 中（~300 行） | 收敛 `DEFAULT_HERO_TUNING` 单一来源、`sanitizePrefs` 新字段校验、动态降 dpr 后字符格正确；5 款模型切换、关闭零回退、壁纸导出、偏好持久化 |
+| **Stage 2** | **方向 2A**：DeepSea 方向边缘 + 探照灯 + 流线洋流 | 中（~400 行） | 16 物种（含发光生物）方向边缘、`T` 键（新建 keydown + 输入框防护）、触屏方案、`FocusFlowTool` 默认关闭、`3–18px` 切换顺畅 |
+| **Stage 3** | **方向 3**：`#tool/ascii-studio` 2.5D 光影 ASCII 工坊 | 中大（~750 行） | 内置示例秒开、精灵图集绘制稳 60fps、拖图/粘贴 Worker 无卡顿、PNG/SVG/文本导出 |
+| **Stage 4** | **方向 2B**（可选）：DeepSea WebGL2 GPU 字符后端 | 中（~450 行） | `≥4px` 字形清晰、`3px` ≥55fps、中文 HUD 完整、上下文丢失自动降级 Canvas 2D |
 | **Stage 5** | **方向 4**（远期彩蛋）：`#tool/lab-world` ASCII 实验室展厅 | 大（~1500 行） | 60fps、深度遮挡、数据溪流、地标联动、F2 编辑与保存 |
 
 ### 每阶段通用构建与验证命令
 ```powershell
 # 1. 类型检查与生产构建（注意大写盘符 F:）
 Set-Location 'F:\视频制作\StoplessLab-Studio'
-npx tsc --noEmit
-npm run build
+npm run build   # 已包含 tsc -b 类型检查，无需再单独执行 npx tsc --noEmit
 
 # 2. 检查构建日志中 PWA 阅读器预缓存清单数量（确认未混入 Three.js 或新工具 chunk）
 # 期望输出类似：[stopless-pwa] Injected 37 reader precache assets (build xxxxxxxxxxxx)
