@@ -20,18 +20,10 @@ import { buildGyroscopeRig } from './hero3d/gyroscopeModel';
 import { buildPrismRig } from './hero3d/prismModel';
 import { buildMobiusRig } from './hero3d/mobiusModel';
 import { isScenePaused, onScenePauseChange } from '../utils/scenePause';
+import { DEFAULT_HERO_TUNING, type HeroOpticalTuning } from '../utils/heroTuning';
+import { AsciiPostPass } from './hero3d/asciiPostPass';
 
-export interface HeroOpticalTuning {
-  bloomBoost: number;
-  exposure: number;
-  orbitSpeed: number;
-}
-
-export const DEFAULT_HERO_TUNING: HeroOpticalTuning = {
-  bloomBoost: 0,
-  exposure: 1.1,
-  orbitSpeed: 1,
-};
+export type { HeroOpticalTuning } from '../utils/heroTuning';
 
 interface LiquidSculptureCanvasProps {
   modelId: HeroModelId;
@@ -184,9 +176,12 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
       BLOOM.threshold,
     );
     const outputPass = new OutputPass();
+    // ASCII 着色器模式：置于 OutputPass 之后；关闭时 composer 跳过它，OutputPass 直接上屏
+    const asciiPass = new AsciiPostPass();
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
     composer.addPass(outputPass);
+    composer.addPass(asciiPass);
     composer.setPixelRatio(dpr);
     composer.setSize(width(), height());
 
@@ -427,6 +422,19 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
     if (captureFnRef) {
       captureFnRef.current = () => {
         try {
+          // 导出前按当前偏好同步 ASCII 状态，保证壁纸与所见一致
+          const tune = tuningRef.current;
+          asciiPass.enabled = tune.asciiMode;
+          if (tune.asciiMode) {
+            asciiPass.update({
+              cellSize: tune.asciiCellSize,
+              dpr,
+              palette: tune.asciiPalette,
+              edgeBoost: tune.asciiEdgeBoost,
+              surfaceMix: tune.asciiSurfaceMix,
+              audioPulse: 0,
+            });
+          }
           composer.render(0);
           return renderer.domElement.toDataURL('image/png');
         } catch {
@@ -525,6 +533,19 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
         bloomPass.strength = Math.max(0, baseBloomStrength + tune.bloomBoost);
       }
 
+      // ASCII 模式热切换：enabled 决定 composer 是否经过该 Pass；dpr 可能已被动态降档，每帧重算格尺寸
+      asciiPass.enabled = tune.asciiMode;
+      if (tune.asciiMode) {
+        asciiPass.update({
+          cellSize: tune.asciiCellSize,
+          dpr,
+          palette: tune.asciiPalette,
+          edgeBoost: tune.asciiEdgeBoost,
+          surfaceMix: tune.asciiSurfaceMix,
+          audioPulse: audioSmooth,
+        });
+      }
+
       camera.updateMatrixWorld();
       scene.updateMatrixWorld();
       let pointerRay: THREE.Ray | null = null;
@@ -569,6 +590,7 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
       renderPass.dispose();
       bloomPass.dispose();
       outputPass.dispose();
+      asciiPass.dispose();
       composer.dispose();
       renderer.dispose();
 

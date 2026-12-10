@@ -1,5 +1,14 @@
 import { HERO_MODELS, type HeroModelId } from '../data/heroModels';
-import type { HeroOpticalTuning } from '../components/LiquidSculptureCanvas';
+import {
+  DEFAULT_HERO_TUNING,
+  HERO_ASCII_CELL_RANGE,
+  HERO_ASCII_SURFACE_RANGE,
+  isHeroAsciiPalette,
+  type HeroOpticalTuning,
+} from './heroTuning';
+
+// 单一来源在 heroTuning.ts（不依赖 Three.js），此处仅转出以兼容既有引用
+export { DEFAULT_HERO_TUNING };
 
 export interface VaultGraphPrefs {
   showConstellations: boolean;
@@ -23,12 +32,6 @@ export interface UserPrefs {
 export const PREFS_STORAGE_KEY = 'stopless_user_prefs_v1';
 export const PREFS_COOKIE_NAME = 'stopless_prefs_v1';
 const COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60; // 1 年
-
-export const DEFAULT_HERO_TUNING: HeroOpticalTuning = {
-  bloomBoost: 0,
-  exposure: 1.1,
-  orbitSpeed: 1,
-};
 
 export const DEFAULT_USER_PREFS: UserPrefs = {
   heroModel: 'mobius',
@@ -109,6 +112,18 @@ function sanitizePrefs(raw: unknown): Partial<UserPrefs> {
         typeof t.orbitSpeed === 'number'
           ? Number(clamp(t.orbitSpeed, 0.2, 3.0).toFixed(1))
           : DEFAULT_HERO_TUNING.orbitSpeed,
+      asciiMode: typeof t.asciiMode === 'boolean' ? t.asciiMode : DEFAULT_HERO_TUNING.asciiMode,
+      asciiCellSize:
+        typeof t.asciiCellSize === 'number'
+          ? Math.round(clamp(t.asciiCellSize, HERO_ASCII_CELL_RANGE.min, HERO_ASCII_CELL_RANGE.max))
+          : DEFAULT_HERO_TUNING.asciiCellSize,
+      asciiPalette: isHeroAsciiPalette(t.asciiPalette) ? t.asciiPalette : DEFAULT_HERO_TUNING.asciiPalette,
+      asciiEdgeBoost:
+        typeof t.asciiEdgeBoost === 'boolean' ? t.asciiEdgeBoost : DEFAULT_HERO_TUNING.asciiEdgeBoost,
+      asciiSurfaceMix:
+        typeof t.asciiSurfaceMix === 'number'
+          ? Number(clamp(t.asciiSurfaceMix, HERO_ASCII_SURFACE_RANGE.min, HERO_ASCII_SURFACE_RANGE.max).toFixed(2))
+          : DEFAULT_HERO_TUNING.asciiSurfaceMix,
     };
   }
   if (typeof obj.toolkitExpanded === 'boolean') {

@@ -8,6 +8,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   X,
 } from 'lucide-react';
 import type { ProjectItem } from '../data/site';
@@ -19,7 +20,13 @@ import { HeroLoader } from './HeroLoader';
 import { useLocale } from '../i18n/LocaleContext';
 import { sfx } from '../utils/sfx';
 import { DEFAULT_HERO_TUNING, loadUserPrefs, saveUserPrefs } from '../utils/userPrefs';
-import type { HeroOpticalTuning } from './LiquidSculptureCanvas';
+import {
+  HERO_ASCII_CELL_RANGE,
+  HERO_ASCII_PALETTES,
+  HERO_ASCII_SURFACE_RANGE,
+  type HeroAsciiPalette,
+  type HeroOpticalTuning,
+} from '../utils/heroTuning';
 
 const LiquidSculptureCanvas = lazy(() =>
   import('./LiquidSculptureCanvas').then((m) => ({ default: m.LiquidSculptureCanvas })),
@@ -37,6 +44,14 @@ interface HeroSectionProps {
 }
 
 const INIT_TUNING: HeroOpticalTuning = DEFAULT_HERO_TUNING;
+
+const ASCII_PALETTE_LABELS: Record<HeroAsciiPalette, { zh: string; en: string; swatch: string }> = {
+  original: { zh: '原色', en: 'Original', swatch: 'linear-gradient(135deg,#f472b6,#818cf8,#38bdf8)' },
+  cyber: { zh: '极光', en: 'Aurora', swatch: 'linear-gradient(135deg,#38bdf8,#a78bfa)' },
+  amber: { zh: '琥珀', en: 'Amber', swatch: '#fbbf24' },
+  matrix: { zh: '矩阵', en: 'Matrix', swatch: '#34d399' },
+  mono: { zh: '单色', en: 'Mono', swatch: '#dbe4f5' },
+};
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
   modelId,
@@ -73,13 +88,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
     sfx.success();
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = `stoplesslab-3d-${modelId}-wallpaper.png`;
+    a.download = `stoplesslab-3d-${modelId}${tuning.asciiMode ? '-ascii' : ''}-wallpaper.png`;
     a.click();
     onNotify?.(
-      pick(
-        `已导出无 UI 高清 3D 光学壁纸 (${modelId})`,
-        `Exported clean HD 3D wallpaper (${modelId})`,
-      ),
+      tuning.asciiMode
+        ? pick(`已导出无 UI 高清 ASCII 壁纸 (${modelId})`, `Exported clean HD ASCII wallpaper (${modelId})`)
+        : pick(`已导出无 UI 高清 3D 光学壁纸 (${modelId})`, `Exported clean HD 3D wallpaper (${modelId})`),
     );
   };
   const reduced = useReducedMotion();
@@ -170,6 +184,24 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <button
             type="button"
             onClick={() => {
+              sfx.switch();
+              setTuning((prev) => ({ ...prev, asciiMode: !prev.asciiMode }));
+            }}
+            aria-pressed={tuning.asciiMode}
+            className={`press-tactile inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-mono-tabular text-[11px] font-semibold tracking-[0.14em] cursor-pointer backdrop-blur-md ${
+              tuning.asciiMode
+                ? 'border-violet-300/50 bg-gradient-to-r from-sky-500/18 to-violet-500/18 text-violet-100 shadow-[0_0_20px_rgba(167,139,250,0.35)]'
+                : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-violet-400/40 hover:text-white'
+            }`}
+            title={pick('切换实时 3D ASCII 着色器模式', 'Toggle real-time 3D ASCII shader mode')}
+          >
+            <Terminal className="h-3.5 w-3.5 text-violet-300" />
+            <span>ASCII</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               sfx.pop();
               setTunerOpen((v) => !v);
             }}
@@ -192,7 +224,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -8, scale: 0.96 }}
                 transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                className="absolute right-0 top-11 z-40 w-68 rounded-2xl border border-white/14 bg-[#070b17]/92 p-4 text-left shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl space-y-3"
+                className="absolute right-0 top-11 z-40 w-68 max-h-[calc(100vh-7rem)] overflow-y-auto overscroll-contain rounded-2xl border border-white/14 bg-[#070b17]/92 p-4 text-left shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <span className="font-mono-tabular text-[11px] font-semibold uppercase tracking-wider text-sky-200">
@@ -203,7 +235,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                       type="button"
                       onClick={() => {
                         sfx.tap();
-                        setTuning(INIT_TUNING);
+                        // 重置参数但保留 ASCII 模式开关本身
+                        setTuning((prev) => ({ ...INIT_TUNING, asciiMode: prev.asciiMode }));
                       }}
                       title={pick('重置光学参数', 'Reset optical tuning')}
                       className="press-tactile flex h-6 w-6 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-400 hover:text-white cursor-pointer"
@@ -280,6 +313,120 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                       className="w-full accent-violet-400 cursor-pointer"
                     />
                   </label>
+                </div>
+
+                <div className="space-y-2.5 border-t border-white/10 pt-3 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-tabular text-[11px] font-semibold uppercase tracking-wider text-violet-200">
+                      {pick('ASCII 字符着色器', 'ASCII Shader')}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={tuning.asciiMode}
+                      onClick={() => {
+                        sfx.switch();
+                        setTuning((prev) => ({ ...prev, asciiMode: !prev.asciiMode }));
+                      }}
+                      className={`press-tactile relative h-5 w-9 rounded-full border cursor-pointer transition-colors ${
+                        tuning.asciiMode ? 'border-violet-300/60 bg-violet-500/40' : 'border-white/15 bg-white/5'
+                      }`}
+                      title={pick('开关 ASCII 模式', 'Toggle ASCII mode')}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-[left] ${
+                          tuning.asciiMode ? 'left-[18px]' : 'left-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {tuning.asciiMode && (
+                    <>
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-slate-300">
+                          <span>{pick('字符精细度', 'Glyph Cell')}</span>
+                          <span className="font-mono-tabular text-violet-300">{tuning.asciiCellSize}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={HERO_ASCII_CELL_RANGE.min}
+                          max={HERO_ASCII_CELL_RANGE.max}
+                          step={1}
+                          value={tuning.asciiCellSize}
+                          onChange={(e) =>
+                            setTuning((prev) => ({ ...prev, asciiCellSize: Number(e.target.value) }))
+                          }
+                          className="w-full accent-violet-400 cursor-pointer"
+                        />
+                      </label>
+
+                      <div className="space-y-1">
+                        <span className="text-slate-300">{pick('色板', 'Palette')}</span>
+                        <div className="flex flex-wrap gap-1">
+                          {HERO_ASCII_PALETTES.map((id) => {
+                            const meta = ASCII_PALETTE_LABELS[id];
+                            const active = tuning.asciiPalette === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => {
+                                  sfx.tap();
+                                  setTuning((prev) => ({ ...prev, asciiPalette: id }));
+                                }}
+                                aria-pressed={active}
+                                className={`press-tactile inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] cursor-pointer ${
+                                  active
+                                    ? 'border-violet-300/60 bg-violet-500/20 text-white'
+                                    : 'border-white/10 bg-white/[0.04] text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                <span className="h-2 w-2 rounded-full" style={{ background: meta.swatch }} />
+                                {pick(meta.zh, meta.en)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <label className="flex cursor-pointer items-center justify-between text-slate-300">
+                        <span>
+                          {pick('方向边缘锐化', 'Edge Glyphs')}{' '}
+                          <span className="font-mono-tabular text-slate-500">| / - \</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={tuning.asciiEdgeBoost}
+                          onChange={(e) => {
+                            sfx.tap();
+                            setTuning((prev) => ({ ...prev, asciiEdgeBoost: e.target.checked }));
+                          }}
+                          className="h-3.5 w-3.5 accent-violet-400 cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-slate-300">
+                          <span>{pick('轮廓底色留底', 'Surface Underglow')}</span>
+                          <span className="font-mono-tabular text-sky-300">
+                            {Math.round(tuning.asciiSurfaceMix * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={HERO_ASCII_SURFACE_RANGE.min}
+                          max={HERO_ASCII_SURFACE_RANGE.max}
+                          step={0.05}
+                          value={tuning.asciiSurfaceMix}
+                          onChange={(e) =>
+                            setTuning((prev) => ({ ...prev, asciiSurfaceMix: Number(e.target.value) }))
+                          }
+                          className="w-full accent-sky-400 cursor-pointer"
+                        />
+                      </label>
+                    </>
+                  )}
                 </div>
 
                 <button

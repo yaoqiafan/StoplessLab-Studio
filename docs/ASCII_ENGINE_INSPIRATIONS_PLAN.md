@@ -97,7 +97,7 @@ export function createThreeAsciiAtlasTexture(
 在 `src/components/LiquidSculptureCanvas.tsx` 与 `src/utils/userPrefs.ts` 中向后兼容扩展字段（旧版缓存缺省时自动补默认值）。
 
 > **【审核修订 · 必做】**
-> 1. **`DEFAULT_HERO_TUNING` 当前存在两份定义**：`LiquidSculptureCanvas.tsx:30` 与 `userPrefs.ts:27`（`HeroSection.tsx` 引用的是 `userPrefs` 版）。扩展前先收敛为**单一来源**（保留 `LiquidSculptureCanvas.tsx` 中的定义，`userPrefs.ts` 改为 re-export），避免新字段只加一处导致默认值不同步。
+> 1. **`DEFAULT_HERO_TUNING` 当前存在两份定义**：`LiquidSculptureCanvas.tsx:30` 与 `userPrefs.ts:27`（`HeroSection.tsx` 引用的是 `userPrefs` 版）。扩展前先收敛为**单一来源**，避免新字段只加一处导致默认值不同步。**单一来源必须放在不依赖 Three.js 的轻量模块**（已实施：`src/utils/heroTuning.ts`）——`userPrefs.ts` 被 `sfx.ts`、`LocaleContext.tsx` 等阅读器链路静态引入，若从 `LiquidSculptureCanvas.tsx` 取值会把 Three.js 牵连进 reader 预缓存。
 > 2. **`sanitizePrefs()`（`userPrefs.ts:97-113`）会重建只含 3 个字段的 `heroTuning` 对象**，未逐项校验的新字段会在保存/加载时被静默丢弃。必须为 5 个新字段逐一补齐校验：`asciiMode` → `typeof boolean`；`asciiCellSize` → `clamp(5, 16)` 取整；`asciiPalette` → 白名单校验，非法值回退 `'original'`；`asciiEdgeBoost` → `boolean`；`asciiSurfaceMix` → `clamp(0, 0.6)` 保留 2 位小数。
 > 3. `saveUserPrefs()` 走 `sanitizePrefs(patch)` 后与 `current.heroTuning` 浅合并，因此第 2 点同时决定了「写入」与「读取」两条路径是否生效，验收时需刷新页面确认偏好恢复。
 ```ts
@@ -411,8 +411,8 @@ src/tools/panels/
 
 | 阶段 | 内容 | 预估体量 | 独立验收重点 |
 | :--- | :--- | :--- | :--- |
-| **Stage 0** | 抽出 `src/utils/asciiAtlas.ts`（含墨量实测自动排序） | 小（~120 行） | 离屏预览页/控制台导出 dataURL 目测确认 64 槽位排布、阶梯单调、Mipmap 正常（项目当前无测试框架；如需单元测试须先引入 `vitest`） |
-| **Stage 1** | **方向 1**：首页 3D 光学雕塑实时 ASCII 模式 | 中（~300 行） | 收敛 `DEFAULT_HERO_TUNING` 单一来源、`sanitizePrefs` 新字段校验、动态降 dpr 后字符格正确；5 款模型切换、关闭零回退、壁纸导出、偏好持久化 |
+| **Stage 0** ✅ | 抽出 `src/utils/asciiAtlas.ts`（含墨量实测自动排序） | 小（~120 行） | 离屏预览页/控制台导出 dataURL 目测确认 64 槽位排布、阶梯单调、Mipmap 正常（项目当前无测试框架；如需单元测试须先引入 `vitest`） |
+| **Stage 1** ✅ | **方向 1**：首页 3D 光学雕塑实时 ASCII 模式 | 中（~300 行） | 收敛 `DEFAULT_HERO_TUNING` 单一来源、`sanitizePrefs` 新字段校验、动态降 dpr 后字符格正确；5 款模型切换、关闭零回退、壁纸导出、偏好持久化 |
 | **Stage 2** | **方向 2A**：DeepSea 方向边缘 + 探照灯 + 流线洋流 | 中（~400 行） | 16 物种（含发光生物）方向边缘、`T` 键（新建 keydown + 输入框防护）、触屏方案、`FocusFlowTool` 默认关闭、`3–18px` 切换顺畅 |
 | **Stage 3** | **方向 3**：`#tool/ascii-studio` 2.5D 光影 ASCII 工坊 | 中大（~750 行） | 内置示例秒开、精灵图集绘制稳 60fps、拖图/粘贴 Worker 无卡顿、PNG/SVG/文本导出 |
 | **Stage 4** | **方向 2B**（可选）：DeepSea WebGL2 GPU 字符后端 | 中（~450 行） | `≥4px` 字形清晰、`3px` ≥55fps、中文 HUD 完整、上下文丢失自动降级 Canvas 2D |
