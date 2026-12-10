@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import type { Kind } from './creatures';
 import { OceanEngine } from './engine';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
+import type { SpotlightMode } from './renderer';
 
 export interface AsciiDeepSeaCanvasProps {
   /** 兼容模式：undefined 表示完整 20 物种；否则仅生成指定物种（当未传 speciesCounts 时生效） */
@@ -19,6 +20,10 @@ export interface AsciiDeepSeaCanvasProps {
   showHud?: boolean;
   showHoverLabel?: boolean;
   interactive?: boolean;
+  /** 深海探照灯：off（默认）/ cyan 冷青声呐 / amber 暖光手电 */
+  spotlight?: SpotlightMode;
+  /** 流线平流洋流层（默认关闭，禅意背景等复用场景不受影响） */
+  currents?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
   className?: string;
 }
@@ -35,6 +40,8 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   showHud = true,
   showHoverLabel = true,
   interactive = true,
+  spotlight = 'off',
+  currents = false,
   onPhaseChange,
   className = '',
 }) => {
@@ -65,6 +72,8 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       showHud,
       showHoverLabel,
       interactive,
+      spotlight,
+      currents,
       onPhaseChange: (p) => onPhaseRef.current?.(p),
     });
     engineRef.current = engine;
@@ -114,6 +123,14 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   useEffect(() => {
     engineRef.current?.setInteractive(interactive);
   }, [interactive]);
+
+  useEffect(() => {
+    engineRef.current?.setSpotlight(spotlight);
+  }, [spotlight]);
+
+  useEffect(() => {
+    engineRef.current?.setCurrents(currents);
+  }, [currents]);
 
   return (
     <canvas

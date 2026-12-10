@@ -5,7 +5,7 @@
  */
 import type { Kind } from './creatures';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
-import { AsciiRenderer } from './renderer';
+import { AsciiRenderer, type SpotlightMode } from './renderer';
 import { World } from './world';
 
 const STEP = 1 / 60;
@@ -23,6 +23,10 @@ export interface OceanEngineOptions {
   showHud?: boolean;
   showHoverLabel?: boolean;
   interactive?: boolean;
+  /** 鼠标随动深海探照灯（默认关闭） */
+  spotlight?: SpotlightMode;
+  /** 流线平流洋流层（默认关闭） */
+  currents?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
@@ -50,6 +54,10 @@ export class OceanEngine {
     this.renderer.setLocale(opts.locale ?? 'zh');
     this.renderer.setShowHud(opts.showHud ?? true);
     this.renderer.setShowHoverLabel(opts.showHoverLabel ?? true);
+    this.renderer.setSpotlight(opts.spotlight ?? 'off');
+    this.renderer.setCurrents(Boolean(opts.currents));
+    // 触屏等无悬停设备拿不到持续的指针位置：探照灯改为自动巡游
+    this.renderer.setSpotlightAuto(window.matchMedia('(hover: none)').matches);
     if (opts.timeMode) this.world.setTimeMode(opts.timeMode);
     if (typeof opts.daySpeed === 'number') this.world.daySpeed = opts.daySpeed;
     this.paused = Boolean(opts.paused);
@@ -139,6 +147,16 @@ export class OceanEngine {
 
   setShowHoverLabel(show: boolean) {
     this.renderer.setShowHoverLabel(show);
+    this.repaintIfIdle();
+  }
+
+  setSpotlight(mode: SpotlightMode) {
+    this.renderer.setSpotlight(mode);
+    this.repaintIfIdle();
+  }
+
+  setCurrents(on: boolean) {
+    this.renderer.setCurrents(on);
     this.repaintIfIdle();
   }
 

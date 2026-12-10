@@ -224,6 +224,7 @@ export interface HeroOpticalTuning {
   > 1. **`T` 快捷键需从零实现**：`DeepSeaTool.tsx` 当前没有任何 `keydown` 监听。新增时须：`input / textarea / select / [contenteditable]` 聚焦时忽略；带 `Ctrl / Meta / Alt` 修饰键时忽略；仅在工具面板挂载且可见时生效（含全屏屏保状态），卸载时移除监听。
   > 2. **触屏设备**：`engine.ts:245` 中 `p.active = inside && e.pointerType !== 'touch'`，触屏下 `pointer.active` 恒为 `false`，探照灯不会显示。方案二选一并在 UI 说明：(a) 触屏时探照灯固定在画面中心偏上并缓慢漂移；(b) 触屏长按时临时点亮（须与点击惊散鱼群区分）。
   > 3. **`FocusFlowTool` 复用同一 `AsciiDeepSeaCanvas`**：探照灯与洋流须通过 props 显式控制，`FocusFlowTool` 禅意背景下探照灯**默认关闭**，避免背景跟随鼠标干扰专注。
+  > **【实施记录】** 触屏采用方案 (a)：`matchMedia('(hover: none)')` 时探照灯沿缓慢轨迹自动巡游（不改写 `pointer.active`，避免影响鱼群避让逻辑）；`AsciiDeepSeaCanvas` 新增 `spotlight`（默认 `'off'`）与 `currents`（默认 `false`）props，`DeepSeaTool` 默认开启洋流，`FocusFlowTool` 不传参保持原样。
   > 4. `world.pointer.x / y` 为画布局部 CSS 像素坐标（见 `engine.ts:241-244` 的 `toLocal`），按单元格计算距离时用 `col * cw + cw / 2` 对齐，不要混用 `dpr` 后的物理像素。
 
 #### C. 流线平流深海洋流（Advected Punctuation Currents）
@@ -413,7 +414,7 @@ src/tools/panels/
 | :--- | :--- | :--- | :--- |
 | **Stage 0** ✅ | 抽出 `src/utils/asciiAtlas.ts`（含墨量实测自动排序） | 小（~120 行） | 离屏预览页/控制台导出 dataURL 目测确认 64 槽位排布、阶梯单调、Mipmap 正常（项目当前无测试框架；如需单元测试须先引入 `vitest`） |
 | **Stage 1** ✅ | **方向 1**：首页 3D 光学雕塑实时 ASCII 模式 | 中（~300 行） | 收敛 `DEFAULT_HERO_TUNING` 单一来源、`sanitizePrefs` 新字段校验、动态降 dpr 后字符格正确；5 款模型切换、关闭零回退、壁纸导出、偏好持久化 |
-| **Stage 2** | **方向 2A**：DeepSea 方向边缘 + 探照灯 + 流线洋流 | 中（~400 行） | 16 物种（含发光生物）方向边缘、`T` 键（新建 keydown + 输入框防护）、触屏方案、`FocusFlowTool` 默认关闭、`3–18px` 切换顺畅 |
+| **Stage 2** ✅ | **方向 2A**：DeepSea 方向边缘 + 探照灯 + 流线洋流 | 中（~400 行） | 16 物种（含发光生物）方向边缘、`T` 键（新建 keydown + 输入框防护）、触屏方案、`FocusFlowTool` 默认关闭、`3–18px` 切换顺畅 |
 | **Stage 3** | **方向 3**：`#tool/ascii-studio` 2.5D 光影 ASCII 工坊 | 中大（~750 行） | 内置示例秒开、精灵图集绘制稳 60fps、拖图/粘贴 Worker 无卡顿、PNG/SVG/文本导出 |
 | **Stage 4** | **方向 2B**（可选）：DeepSea WebGL2 GPU 字符后端 | 中（~450 行） | `≥4px` 字形清晰、`3px` ≥55fps、中文 HUD 完整、上下文丢失自动降级 Canvas 2D |
 | **Stage 5** | **方向 4**（远期彩蛋）：`#tool/lab-world` ASCII 实验室展厅 | 大（~1500 行） | 60fps、深度遮挡、数据溪流、地标联动、F2 编辑与保存 |

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ExternalLink,
   FastForward,
+  Flashlight,
   Grid3x3,
   Maximize2,
   Minimize2,
@@ -17,11 +18,13 @@ import {
   Sun,
   Sunrise,
   Sunset,
+  Waves,
 } from 'lucide-react';
 import { useLocale } from '../../i18n/LocaleContext';
 import { sfx } from '../../utils/sfx';
 import { useEscapeLayer } from '../../utils/useEscapeLayer';
 import type { Kind } from '../deepsea/creatures';
+import type { SpotlightMode } from '../deepsea/renderer';
 import { AsciiDeepSeaCanvas } from '../deepsea/AsciiDeepSeaCanvas';
 import {
   CREATURE_CATALOG,
@@ -48,6 +51,28 @@ const TIME_MODES: Array<{
   { id: 'dawn', labelZh: '黎明', labelEn: 'Dawn', icon: Sunrise },
 ];
 
+const SPOTLIGHT_CYCLE: SpotlightMode[] = ['off', 'cyan', 'amber'];
+
+const SPOTLIGHT_META: Record<SpotlightMode, { zh: string; en: string; cls: string }> = {
+  off: { zh: '探照灯', en: 'Spotlight', cls: 'border-white/10 bg-white/5 text-slate-300 hover:text-white' },
+  cyan: { zh: '声呐冷光', en: 'Sonar', cls: 'border-cyan-300/50 bg-cyan-500/20 text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.3)]' },
+  amber: { zh: '暖光手电', en: 'Torch', cls: 'border-amber-300/50 bg-amber-500/20 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.3)]' },
+};
+
+/** 输入控件聚焦时不响应单键快捷键 */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const type = (target as HTMLInputElement).type;
+    // 滑块/复选框聚焦时仍允许快捷键
+    return !['range', 'checkbox', 'radio', 'button'].includes(type);
+  }
+  return false;
+}
+
 const EMPTY_COUNTS: SpeciesCounts = Object.fromEntries(
   CREATURE_CATALOG.map((c) => [c.kind, 0]),
 ) as SpeciesCounts;
@@ -64,7 +89,27 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
   const [paused, setPaused] = useState<boolean>(false);
   const [speciesMenuOpen, setSpeciesMenuOpen] = useState<boolean>(false);
   const [fullscreen, setFullscreen] = useState<boolean>(false);
+  const [spotlight, setSpotlight] = useState<SpotlightMode>('off');
+  const [currents, setCurrents] = useState<boolean>(true);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const cycleSpotlight = () => {
+    sfx.switch();
+    setSpotlight((m) => SPOTLIGHT_CYCLE[(SPOTLIGHT_CYCLE.indexOf(m) + 1) % SPOTLIGHT_CYCLE.length]);
+  };
+
+  // T 键循环切换探照灯（关 → 声呐冷光 → 暖光手电）；仅本工具挂载时生效，含全屏屏保
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 't' && e.key !== 'T') return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (isTypingTarget(e.target)) return;
+      e.preventDefault();
+      cycleSpotlight();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Esc 优先关闭物种数量面板，其次退出全屏屏保，绝不误关外层工作台
   useEscapeLayer(speciesMenuOpen, () => setSpeciesMenuOpen(false));
@@ -408,6 +453,40 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
 
           <button
             type="button"
+            data-deepsea-spotlight={spotlight}
+            onClick={cycleSpotlight}
+            title={pick(
+              '深海探照灯（快捷键 T）：关 → 声呐冷光 → 暖光手电；深夜模式下效果最佳',
+              'Underwater spotlight (T): off → sonar → torch; best at night',
+            )}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer ${SPOTLIGHT_META[spotlight].cls}`}
+          >
+            <Flashlight className="h-3 w-3" />
+            <span>{pick(SPOTLIGHT_META[spotlight].zh, SPOTLIGHT_META[spotlight].en)}</span>
+            <kbd className="hidden sm:inline rounded border border-white/15 px-1 font-mono-tabular text-[9px] opacity-70">T</kbd>
+          </button>
+
+          <button
+            type="button"
+            data-deepsea-currents={currents ? 'on' : 'off'}
+            aria-pressed={currents}
+            onClick={() => {
+              sfx.tap();
+              setCurrents((v) => !v);
+            }}
+            title={pick('流线洋流层：标点粒子沿泳道平流漂移', 'Ocean currents: drifting punctuation streams')}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer ${
+              currents
+                ? 'border-sky-400/45 bg-sky-500/18 text-sky-100'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Waves className="h-3 w-3" />
+            <span>{pick('洋流', 'Currents')}</span>
+          </button>
+
+          <button
+            type="button"
             data-deepsea-pause=""
             onClick={() => {
               sfx.tap();
@@ -453,6 +532,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             showHud
             showHoverLabel
             interactive
+            spotlight={spotlight}
+            currents={currents}
             onPhaseChange={setLivePhase}
           />
         ) : (
@@ -531,6 +612,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               showHud
               showHoverLabel
               interactive
+              spotlight={spotlight}
+              currents={currents}
               onPhaseChange={setLivePhase}
             />
 
@@ -573,6 +656,16 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
                   {cellSize === null ? pick('自动', 'Auto') : `${cellSize}px`}
                 </span>
               </div>
+
+              <button
+                type="button"
+                onClick={cycleSpotlight}
+                title={pick('深海探照灯（T）', 'Spotlight (T)')}
+                className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] cursor-pointer ${SPOTLIGHT_META[spotlight].cls}`}
+              >
+                <Flashlight className="h-3 w-3" />
+                <span>{pick(SPOTLIGHT_META[spotlight].zh, SPOTLIGHT_META[spotlight].en)}</span>
+              </button>
 
               <button
                 type="button"

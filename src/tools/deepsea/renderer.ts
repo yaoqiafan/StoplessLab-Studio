@@ -29,6 +29,45 @@ const SUBSAMPLES = [0.25, 0.3, 0.75, 0.3, 0.25, 0.72, 0.75, 0.72];
 const MIRROR: Record<string, string> = { "(": ")", ")": "(", "/": "\\", "\\": "/", "<": ">", ">": "<", "{": "}", "}": "{", "[": "]", "]": "[", "`": "'", "'": "`" };
 const DEFAULT_PALE: [number, number, number] = [225, 230, 238];
 
+/**
+ * 方向感知边缘字形：按 4 个子采样点命中掩码（TL=1, TR=2, BL=4, BR=8，屏幕 Y 向下）
+ * 给出轮廓走向。null = 无明确走向（无命中 / 全命中 / 对角鞍点），回退原随机边缘字形。
+ */
+const EDGE_DIR: Array<string | null> = [
+  null, // 0  仅中心命中
+  "/", // 1  TL
+  "\\", // 2  TR
+  "-", // 3  TL+TR
+  "\\", // 4  BL
+  "|", // 5  TL+BL
+  null, // 6  TR+BL 鞍点
+  "/", // 7  TL+TR+BL
+  "/", // 8  BR
+  null, // 9  TL+BR 鞍点
+  "|", // 10 TR+BR
+  "\\", // 11 TL+TR+BR
+  "-", // 12 BL+BR
+  "\\", // 13 TL+BL+BR
+  "/", // 14 TR+BL+BR
+  null, // 15 四角全中、中心未中（凹形内缘）
+];
+
+export type SpotlightMode = "off" | "cyan" | "amber";
+const SPOT_RGB: Record<Exclude<SpotlightMode, "off">, [number, number, number]> = {
+  cyan: [110, 215, 255],
+  amber: [255, 196, 120],
+};
+
+/** 洋流泳道：深度比例、流速（px/s，正 = 向右）、波长系数、振幅（行高倍数）、相位 */
+const CURRENT_LANES = [
+  { y: 0.2, speed: 22, freq: 0.011, amp: 0.9, phase: 0.3 },
+  { y: 0.33, speed: -15, freq: 0.008, amp: 1.3, phase: 2.1 },
+  { y: 0.47, speed: 27, freq: 0.0135, amp: 0.8, phase: 4.0 },
+  { y: 0.61, speed: -19, freq: 0.0095, amp: 1.1, phase: 1.2 },
+  { y: 0.75, speed: 13, freq: 0.012, amp: 0.7, phase: 5.3 },
+];
+const CURRENT_GLYPHS = "~-,._~-";
+
 const rgb = (r: number, g: number, b: number) => `rgb(${Math.min(255, r) | 0},${Math.min(255, g) | 0},${Math.min(255, b) | 0})`;
 
 function mirrorLine(s: string) {
@@ -98,6 +137,14 @@ export class AsciiRenderer {
   private cKey = new Uint32Array(0);
   private cOwner = new Int16Array(0);
   private cChar = new Uint16Array(0);
+  /** 边缘格的 4-bit 子采样命中掩码（仅 F_EDGE 格有意义） */
+  private cEdgeMask = new Uint8Array(0);
+  private spotlight: SpotlightMode = "off";
+  private spotAuto = false;
+  private currents = false;
+  /** 本帧探照灯状态（CSS 像素坐标）；radius = 0 表示无探照灯 */
+  private spot = { x: 0, y: 0, radius: 0, gain: 0, rgb: [0, 0, 0] as [number, number, number] };
+  private spotCanvas: HTMLCanvasElement | null = null;
   private fishStamp = new Uint32Array(0);
   private fishOwner = new Int32Array(0);
   private frameId = 0;
@@ -166,6 +213,7 @@ export class AsciiRenderer {
     this.cKey = new Uint32Array(n);
     this.cOwner = new Int16Array(n);
     this.cChar = new Uint16Array(n);
+    this.cEdgeMask = new Uint8Array(n);
     this.fishStamp = new Uint32Array(n);
     this.fishOwner = new Int32Array(n);
     const g = this.grid.getContext("2d");
@@ -201,8 +249,10 @@ export class AsciiRenderer {
     this.depositWake(world);
     this.diffuse(dt);
 
+    this.updateSpot(world, t);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.paintWater(world, t);
+    this.paintSpotVolume();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.grid, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -211,10 +261,12 @@ export class AsciiRenderer {
     ctx.font = this.font;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    if (this.currents) this.drawCurrents(world, t);
     this.drawWake();
     this.drawKelp(world);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.floor, 0, 0);
+    this.paintSpotFloor();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawFish(world);
     this.drawCreatures(world, t);
@@ -419,11 +471,16 @@ export class AsciiRenderer {
         const s = this.hs;
         const wv = this.hw;
         let hits = centerHit ? 1 : 0;
+        let mask = 0;
         for (let k = 0; k < SUBSAMPLES.length; k += 2) {
-          if (sample(x + SUBSAMPLES[k] * cw, y + SUBSAMPLES[k + 1] * ch)) hits++;
+          if (sample(x + SUBSAMPLES[k] * cw, y + SUBSAMPLES[k + 1] * ch)) {
+            hits++;
+            mask |= 1 << (k >> 1);
+          }
         }
         if (hits === 0) continue;
         const i = r * cols + col;
+        this.cEdgeMask[i] = mask;
         // Body-anchored key so each glyph rides along with the skin.
         cKey[i] = (hash3(Math.round(s * 60), Math.round(wv * 45), c.id) * 4294967295) >>> 0;
         cOwner[i] = owner;
@@ -605,7 +662,11 @@ export class AsciiRenderer {
         const glyph = dx > cw * 0.35 ? "/" : dx < -cw * 0.35 ? "\\" : j % 2 ? "(" : ")";
         const col = Math.floor(p.x / cw);
         const row = Math.floor(p.y / ch);
-        ctx.fillStyle = `rgba(40,${(90 + 70 * (j / steps)) | 0},70,${alpha})`;
+        const lit = 1 + this.spotBoost(col * cw + cw / 2, row * ch + ch / 2) * 0.8;
+        ctx.fillStyle =
+          lit > 1
+            ? `rgba(${(40 * lit) | 0},${Math.min(255, (90 + 70 * (j / steps)) * lit) | 0},${(70 * lit) | 0},${Math.min(1, Number(alpha) * lit).toFixed(2)})`
+            : `rgba(40,${(90 + 70 * (j / steps)) | 0},70,${alpha})`;
         ctx.fillText(glyph, col * cw + cw / 2, row * ch + ch / 2 + 1);
         if (j % 3 === 1 && j < steps) {
           const side = ((j / 3) | 0) % 2 ? 1 : -1;
@@ -634,6 +695,7 @@ export class AsciiRenderer {
       let v = 0.35 + (0.4 * (f.depth - 0.55)) / 0.45 + 0.3 * Math.max(glint, f.alarm);
       if (sp.glow) v = (0.55 + 0.45 * Math.sin(t * 3 + f.phase)) * (0.6 + 0.6 * night);
       else v *= 1 - 0.35 * night;
+      v *= 1 + this.spotBoost((i % cols) * cw + cw / 2, ((i / cols) | 0) * ch + ch / 2);
       const [r, g, b] = sp.rgb;
       ctx.fillStyle = `rgba(${r},${g},${b},${clamp(v, 0.1, 1).toFixed(2)})`;
       ctx.fillText(sp.glyph, (i % cols) * cw + cw / 2, ((i / cols) | 0) * ch + ch / 2 + 1);
@@ -660,7 +722,9 @@ export class AsciiRenderer {
       const key = cKey[i];
       const shade = cShade[i];
       // Depth haze, the dark of night, and an octopus's camouflage all dim the skin.
-      const dim = (0.55 + 0.45 * c.depth) * (1 - 0.3 * night) * (1 - 0.82 * c.camo);
+      // 探照灯：按到光源中心的距离二次衰减提亮（夜间增益更高）
+      const lit = 1 + this.spotBoost(cx, cy);
+      const dim = (0.55 + 0.45 * c.depth) * (1 - 0.3 * night) * (1 - 0.82 * c.camo) * lit;
       const [tr, tg, tb] = def.tint;
       const glowRgb = def.glow?.[c.slot % def.glow.length];
 
@@ -679,7 +743,7 @@ export class AsciiRenderer {
           ctx.fillStyle = rgb(glowRgb[0] * pulse + 40, glowRgb[1] * pulse + 40, glowRgb[2] * pulse + 40);
         } else {
           const col = def.colors?.[chr];
-          const k = col ? 1 : dim;
+          const k = col ? Math.min(1.6, lit) : dim;
           const [r, g, b] = col ?? def.tint;
           ctx.fillStyle = rgb(r * k, g * k, b * k);
         }
@@ -696,12 +760,12 @@ export class AsciiRenderer {
         // Bioluminescence: no skin block, just light — brighter at night and on each pulse.
         const [gr, gg, gb] = glowRgb ?? def.tint;
         const pulse = 0.75 + 0.25 * Math.sin(t * 2 + c.id) + c.aux * 0.4;
-        const v = (flag === F_EDGE ? shade * 0.45 : 0.35 + shade * 0.75) * pulse * (0.95 + 0.4 * night) * (0.6 + 0.4 * c.depth);
+        const v = (flag === F_EDGE ? shade * 0.45 : 0.35 + shade * 0.75) * pulse * (0.95 + 0.4 * night) * (0.6 + 0.4 * c.depth) * (1 + (lit - 1) * 0.5);
         if (drawGlyphs) {
           ctx.fillStyle = `rgba(${gr},${gg},${gb},${Math.min(0.4, v * 0.22).toFixed(3)})`;
           ctx.fillRect(x, y, cw, ch);
           ctx.fillStyle = rgb(gr * v, gg * v, gb * v);
-          ctx.fillText(flag === F_EDGE ? "." : GLOW_RAMP[clamp(Math.floor(shade * 6.99), 0, 6)], cx, cy);
+          ctx.fillText(flag === F_EDGE ? (EDGE_DIR[this.cEdgeMask[i]] ?? ".") : GLOW_RAMP[clamp(Math.floor(shade * 6.99), 0, 6)], cx, cy);
         } else {
           const alpha = flag === F_EDGE ? Math.min(0.45, v * 0.45) : Math.min(0.92, 0.25 + v * 0.62);
           ctx.fillStyle = `rgba(${Math.min(255, gr * (0.7 + v * 0.5)) | 0},${Math.min(255, gg * (0.7 + v * 0.5)) | 0},${Math.min(255, gb * (0.7 + v * 0.5)) | 0},${alpha.toFixed(3)})`;
@@ -715,14 +779,18 @@ export class AsciiRenderer {
 
       if (flag === F_EDGE) {
         // Soft, anti-aliased silhouette: no block, just a light glyph.
-        const set = shade >= 0.5 ? EDGE_HEAVY : EDGE_LIGHT;
+        const mask = this.cEdgeMask[i];
+        const set = mask === 15 ? EDGE_HEAVY : mask === 0 ? EDGE_LIGHT : shade >= 0.5 ? EDGE_HEAVY : EDGE_LIGHT;
+        const dirGlyph = EDGE_DIR[mask];
         const k = (0.25 + shade * 0.35) * dim;
         const kb = shade * (drawGlyphs ? 0.32 : 0.48) * dim;
         ctx.fillStyle = rgb(tr * kb, tg * kb, tb * kb);
         ctx.fillRect(x + gap, y + gap, cw - gap, ch - gap);
         if (drawGlyphs) {
           ctx.fillStyle = roll < 0.05 ? ACCENTS[key % ACCENTS.length] : rgb(tr * k, tg * k, tb * k);
-          ctx.fillText(set[(key >>> 8) % set.length], cx, cy);
+          // 方向字形比随机点状字形更醒目：墨色略提亮
+          if (dirGlyph && roll >= 0.05) ctx.fillStyle = rgb(tr * k * 1.25, tg * k * 1.25, tb * k * 1.25);
+          ctx.fillText(dirGlyph ?? set[(key >>> 8) % set.length], cx, cy);
         }
         continue;
       }
@@ -803,6 +871,157 @@ export class AsciiRenderer {
 
   setLocale(locale: OceanLocale) {
     this.locale = locale;
+  }
+
+  setSpotlight(mode: SpotlightMode) {
+    this.spotlight = mode;
+  }
+
+  /** 无悬停指针的触屏设备：探照灯沿缓慢轨迹自动巡游 */
+  setSpotlightAuto(auto: boolean) {
+    this.spotAuto = auto;
+  }
+
+  setCurrents(on: boolean) {
+    this.currents = on;
+  }
+
+  // ── spotlight ───────────────────────────────────────────────────────
+
+  private updateSpot(world: World, t: number) {
+    const s = this.spot;
+    s.radius = 0;
+    if (this.spotlight === "off") return;
+    const p = world.pointer;
+    if (p.active) {
+      s.x = p.x;
+      s.y = p.y;
+    } else if (this.spotAuto) {
+      s.x = this.width * (0.5 + 0.3 * Math.sin(t * 0.13));
+      s.y = this.height * (0.45 + 0.2 * Math.sin(t * 0.21 + 1));
+    } else {
+      return;
+    }
+    s.radius = Math.max(60, Math.min(this.width, this.height) * 0.26);
+    s.gain = 0.6 + 1.3 * world.night;
+    s.rgb = SPOT_RGB[this.spotlight];
+  }
+
+  /** 当前帧某点的探照灯提亮量（0 = 无光） */
+  private spotBoost(x: number, y: number) {
+    const s = this.spot;
+    if (s.radius === 0) return 0;
+    const dx = x - s.x;
+    const dy = y - s.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= s.radius * s.radius) return 0;
+    const f = 1 - Math.sqrt(d2) / s.radius;
+    return f * f * s.gain;
+  }
+
+  /** 水体体积光晕：叠加在水体渐变之上，极低透明度避免过曝 */
+  private paintSpotVolume() {
+    const s = this.spot;
+    if (s.radius === 0) return;
+    const { ctx } = this;
+    const [r, g, b] = s.rgb;
+    const a = 0.1 + 0.1 * (s.gain - 0.6);
+    const grad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.radius);
+    grad.addColorStop(0, `rgba(${r},${g},${b},${a.toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(${r},${g},${b},${(a * 0.35).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = grad;
+    ctx.fillRect(s.x - s.radius, s.y - s.radius, s.radius * 2, s.radius * 2);
+    ctx.restore();
+  }
+
+  /**
+   * 海底打光：把缓存的海底图层在光圈范围内按径向衰减再叠加一次（lighter），并染上光色，
+   * 只处理光圈所在的小块区域，不重绘整张海底。调用时 transform 为单位矩阵（设备像素）。
+   */
+  private paintSpotFloor() {
+    const s = this.spot;
+    if (s.radius === 0) return;
+    const { ctx, dpr } = this;
+    const size = Math.ceil(s.radius * 2 * dpr);
+    if (!this.spotCanvas) this.spotCanvas = document.createElement("canvas");
+    const sc = this.spotCanvas;
+    if (sc.width !== size || sc.height !== size) {
+      sc.width = size;
+      sc.height = size;
+    }
+    const g = sc.getContext("2d");
+    if (!g) return;
+    const ox = Math.round((s.x - s.radius) * dpr);
+    const oy = Math.round((s.y - s.radius) * dpr);
+    g.globalCompositeOperation = "source-over";
+    g.clearRect(0, 0, size, size);
+    g.drawImage(this.floor, -ox, -oy);
+    const [r, gg, b] = s.rgb;
+    g.globalCompositeOperation = "source-atop";
+    g.fillStyle = `rgba(${r},${gg},${b},0.35)`;
+    g.fillRect(0, 0, size, size);
+    g.globalCompositeOperation = "destination-in";
+    const half = size / 2;
+    const grad = g.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, "rgba(0,0,0,1)");
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = Math.min(1, 0.7 * s.gain);
+    ctx.drawImage(sc, ox, oy);
+    ctx.restore();
+  }
+
+  // ── currents ────────────────────────────────────────────────────────
+
+  /**
+   * 流线平流洋流：几条水平泳道上按等距相位排布的标点粒子，各自保持固定字形平稳漂移、
+   * 出界回绕；指针附近产生垂直绕流偏转，探照灯光圈内提亮。每帧约 100–160 个字符。
+   */
+  private drawCurrents(world: World, t: number) {
+    const { ctx, width: W, height: H, cw, ch } = this;
+    const drawGlyphs = cw >= 5;
+    const spacing = Math.max(cw * 3, W / 30);
+    const span = W + spacing;
+    const night = world.night;
+    const p = world.pointer;
+    const R = ch * 5;
+    for (let L = 0; L < CURRENT_LANES.length; L++) {
+      const lane = CURRENT_LANES[L];
+      const baseY = H * lane.y;
+      const n = Math.ceil(span / spacing);
+      for (let k = 0; k < n; k++) {
+        const jitter = (hash3(L, k, 31) - 0.5) * spacing * 0.6;
+        let x = (((k * spacing + jitter + lane.speed * t) % span) + span) % span - spacing / 2;
+        let y = baseY + Math.sin(x * lane.freq + lane.phase + t * 0.35) * lane.amp * ch + (hash3(L, k, 47) - 0.5) * ch * 1.4;
+        if (y > world.floorAt(x) - ch * 0.5) continue;
+        if (p.active) {
+          const dx = x - p.x;
+          const dy = y - p.y;
+          if (Math.abs(dx) < R * 1.6 && Math.abs(dy) < R) {
+            const f = Math.exp(-(dx * dx) / (2 * R * R * 0.6)) * Math.exp(-(dy * dy) / (2 * R * R * 0.25));
+            y += (dy >= 0 ? 1 : -1) * f * ch * 2.2;
+            x += lane.speed > 0 ? f * cw * 0.6 : -f * cw * 0.6;
+          }
+        }
+        const ci = this.cellIndex(x, y);
+        if (ci < 0 || this.cFlag[ci]) continue;
+        const depthFade = 1 - Math.abs(lane.y - 0.47) * 0.8;
+        const lit = this.spotBoost(x, y);
+        const a = (0.1 + 0.14 * hash3(L, k, 59)) * depthFade * (1 - 0.35 * night) * (1 + lit * 2.2);
+        ctx.fillStyle = `rgba(${(120 + lit * 80) | 0},${(200 + lit * 40) | 0},235,${Math.min(0.7, a).toFixed(3)})`;
+        if (drawGlyphs) {
+          ctx.fillText(CURRENT_GLYPHS[(k + L * 3) % CURRENT_GLYPHS.length], x, y);
+        } else {
+          ctx.fillRect(x - 0.75, y - 0.75, 1.5, 1.5);
+        }
+      }
+    }
   }
 
   setShowHud(show: boolean) {
