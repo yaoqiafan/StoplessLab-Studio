@@ -1,19 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check,
   ExternalLink,
   FastForward,
+  Grid3x3,
   Maximize2,
   Minimize2,
+  Minus,
   Moon,
   Pause,
   Play,
+  Plus,
+  RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Sunrise,
   Sunset,
-  Sparkles,
 } from 'lucide-react';
 import { useLocale } from '../../i18n/LocaleContext';
 import { sfx } from '../../utils/sfx';
@@ -22,14 +25,15 @@ import type { Kind } from '../deepsea/creatures';
 import { AsciiDeepSeaCanvas } from '../deepsea/AsciiDeepSeaCanvas';
 import {
   CREATURE_CATALOG,
+  DEFAULT_SPECIES_COUNTS,
   OCEAN_PRESETS,
+  buildPresetCounts,
   translatePhase,
   type OceanPhase,
   type OceanTimeMode,
+  type SpeciesCounts,
 } from '../deepsea/i18n';
 import type { ToolPanelProps } from '../types';
-
-const ALL_KINDS: Kind[] = CREATURE_CATALOG.map((c) => c.kind);
 
 const TIME_MODES: Array<{
   id: OceanTimeMode;
@@ -44,10 +48,16 @@ const TIME_MODES: Array<{
   { id: 'dawn', labelZh: '黎明', labelEn: 'Dawn', icon: Sunrise },
 ];
 
+const EMPTY_COUNTS: SpeciesCounts = Object.fromEntries(
+  CREATURE_CATALOG.map((c) => [c.kind, 0]),
+) as SpeciesCounts;
+
 const DeepSeaTool: React.FC<ToolPanelProps> = () => {
   const { locale, pick } = useLocale();
   const [presetId, setPresetId] = useState<string>('full');
-  const [selectedKinds, setSelectedKinds] = useState<Kind[] | null>(null); // null = full 20 species
+  const [speciesCounts, setSpeciesCounts] = useState<SpeciesCounts>(() => ({ ...DEFAULT_SPECIES_COUNTS }));
+  const [fishCount, setFishCount] = useState<number | null>(null);
+  const [cellSize, setCellSize] = useState<number | null>(null); // null = auto (7-11px)
   const [timeMode, setTimeMode] = useState<OceanTimeMode>('auto');
   const [livePhase, setLivePhase] = useState<OceanPhase>('day');
   const [daySpeed, setDaySpeed] = useState<number>(1);
@@ -56,14 +66,13 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
   const [fullscreen, setFullscreen] = useState<boolean>(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Esc 优先关闭物种下拉，其次退出全屏屏保，绝不误关外层工作台
+  // Esc 优先关闭物种数量面板，其次退出全屏屏保，绝不误关外层工作台
   useEscapeLayer(speciesMenuOpen, () => setSpeciesMenuOpen(false));
   useEscapeLayer(fullscreen, () => {
     sfx.tap();
     setFullscreen(false);
   });
 
-  // 点击外部收起物种面板
   useEffect(() => {
     if (!speciesMenuOpen) return;
     const onDown = (e: MouseEvent) => {
@@ -75,17 +84,25 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
     return () => window.removeEventListener('mousedown', onDown);
   }, [speciesMenuOpen]);
 
-  const activeKindSet = useMemo(
-    () => new Set<Kind>(selectedKinds ?? ALL_KINDS),
-    [selectedKinds],
-  );
+  const { activeSpeciesTypes, totalCreatures } = useMemo(() => {
+    let types = 0;
+    let total = 0;
+    for (const item of CREATURE_CATALOG) {
+      const n = speciesCounts[item.kind] ?? 0;
+      if (n > 0) {
+        types++;
+        total += n;
+      }
+    }
+    return { activeSpeciesTypes: types, totalCreatures: total };
+  }, [speciesCounts]);
 
   const handleSelectPreset = (id: string) => {
     const preset = OCEAN_PRESETS.find((p) => p.id === id);
     if (!preset) return;
     sfx.switch();
     setPresetId(id);
-    setSelectedKinds(preset.only ? [...preset.only] : null);
+    setSpeciesCounts(buildPresetCounts(preset.only));
     if (preset.suggestedTime) {
       setTimeMode(preset.suggestedTime);
     } else if (id === 'full' && timeMode === 'night') {
@@ -93,34 +110,28 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
     }
   };
 
-  const toggleKind = (kind: Kind) => {
-    sfx.tap();
+  const setKindCount = (kind: Kind, nextRaw: number) => {
+    const meta = CREATURE_CATALOG.find((c) => c.kind === kind);
+    const max = meta?.maxCount ?? 12;
+    const next = Math.max(0, Math.min(max, Math.round(nextRaw)));
     setPresetId('custom');
-    setSelectedKinds((prev) => {
-      const current = new Set<Kind>(prev ?? ALL_KINDS);
-      if (current.has(kind)) {
-        // 至少保留 1 种大型生物
-        if (current.size <= 1) return Array.from(current);
-        current.delete(kind);
-      } else {
-        current.add(kind);
-      }
-      if (current.size === ALL_KINDS.length) {
-        setPresetId('full');
-        return null;
-      }
-      return Array.from(current);
-    });
+    setSpeciesCounts((prev) => (prev[kind] === next ? prev : { ...prev, [kind]: next }));
+  };
+
+  const toggleKindQuick = (kind: Kind) => {
+    sfx.tap();
+    const meta = CREATURE_CATALOG.find((c) => c.kind === kind);
+    const current = speciesCounts[kind] ?? 0;
+    setKindCount(kind, current > 0 ? 0 : (meta?.defaultCount ?? 1));
   };
 
   const phaseText = translatePhase(timeMode === 'auto' ? livePhase : timeMode, locale);
-  const activeCount = selectedKinds ? selectedKinds.length : ALL_KINDS.length;
 
   return (
     <div className="flex h-full min-h-[580px] flex-col gap-2.5" data-deepsea-tool="">
-      {/* 顶部控制栏：生态预设 + 自定义物种 + 昼夜时段 + 倍速/暂停/全屏 */}
+      {/* 顶部控制栏：生态预设 + 物种数量编辑 + 像素格调节 + 昼夜/暂停/全屏 */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
-        {/* 左侧：预设胶囊 + 自定义物种下拉 */}
+        {/* 左侧：预设胶囊 + 物种与数量编辑器 + 像素大小滑块 */}
         <div className="flex flex-wrap items-center gap-1.5">
           {OCEAN_PRESETS.map((p) => {
             const active = presetId === p.id;
@@ -142,7 +153,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             );
           })}
 
-          {/* 自定义物种筛选器 */}
+          {/* 物种与数量编辑弹层 */}
           <div ref={menuRef} className="relative">
             <button
               type="button"
@@ -158,72 +169,192 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               }`}
             >
               <SlidersHorizontal className="h-3 w-3" />
-              <span>
-                {pick(`物种 (${activeCount}/16)`, `Species (${activeCount}/16)`)}
+              <span className="font-mono-tabular">
+                {pick(
+                  `物种 (${activeSpeciesTypes}/16 · ${totalCreatures}只)`,
+                  `Species (${activeSpeciesTypes}/16 · ${totalCreatures})`,
+                )}
               </span>
             </button>
 
             {speciesMenuOpen && (
               <div
                 data-deepsea-species-menu=""
-                className="absolute left-0 top-full z-40 mt-2 w-[310px] sm:w-[360px] rounded-2xl border border-white/12 bg-[#080d1b]/98 p-3 text-xs text-slate-200 shadow-[0_24px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl"
+                className="absolute left-0 top-full z-40 mt-2 w-[340px] sm:w-[440px] rounded-2xl border border-white/12 bg-[#080d1b]/98 p-3 text-xs text-slate-200 shadow-[0_24px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl"
               >
                 <div className="mb-2 flex items-center justify-between border-b border-white/8 pb-2">
                   <span className="font-medium text-white">
-                    {pick('勾选要展示的海洋生物', 'Toggle Marine Creatures')}
+                    {pick('物种与数量配置（实时生效）', 'Species & Counts (Live)')}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => handleSelectPreset('full')}
+                      data-deepsea-reset-counts=""
+                      onClick={() => {
+                        sfx.tap();
+                        setPresetId('full');
+                        setSpeciesCounts({ ...DEFAULT_SPECIES_COUNTS });
+                        setFishCount(null);
+                      }}
                       className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white cursor-pointer"
                     >
-                      {pick('全选', 'All')}
+                      {pick('恢复默认', 'Reset')}
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleSelectPreset('biolum')}
-                      className="rounded-md border border-cyan-400/25 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+                      data-deepsea-clear-counts=""
+                      onClick={() => {
+                        sfx.tap();
+                        setPresetId('custom');
+                        setSpeciesCounts({ ...EMPTY_COUNTS });
+                      }}
+                      className="rounded-md border border-rose-400/25 bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/20 cursor-pointer"
                     >
-                      {pick('仅发光系', 'Glow')}
+                      {pick('清零', 'Clear')}
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-0.5">
+                {/* 16 种大型海洋生物：点击名称快速开关，-/+ 逐只增减 */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[270px] overflow-y-auto pr-0.5">
                   {CREATURE_CATALOG.map((item) => {
-                    const checked = activeKindSet.has(item.kind);
+                    const count = speciesCounts[item.kind] ?? 0;
+                    const active = count > 0;
                     return (
-                      <button
+                      <div
                         key={item.kind}
-                        type="button"
                         data-deepsea-kind={item.kind}
-                        onClick={() => toggleKind(item.kind)}
-                        className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors cursor-pointer ${
-                          checked
-                            ? 'border-sky-400/40 bg-sky-500/14 text-sky-100'
-                            : 'border-white/8 bg-white/[0.02] text-slate-500 hover:text-slate-300'
+                        className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition-colors ${
+                          active
+                            ? 'border-sky-400/35 bg-sky-500/12 text-sky-100'
+                            : 'border-white/8 bg-white/[0.02] text-slate-500'
                         }`}
                       >
-                        <span className="inline-flex items-center gap-1.5 truncate">
-                          <span>{item.emoji}</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleKindQuick(item.kind)}
+                          title={pick('点击快速开启/关闭该物种', 'Click to toggle species')}
+                          className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left truncate hover:text-white cursor-pointer"
+                        >
+                          <span className="shrink-0">{item.emoji}</span>
                           <span className="truncate">
                             {locale === 'zh' ? item.nameZh : item.nameEn}
                           </span>
-                        </span>
-                        {checked && <Check className="h-3 w-3 shrink-0 text-sky-300" />}
-                      </button>
+                        </button>
+
+                        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-white/10 bg-black/40 p-0.5">
+                          <button
+                            type="button"
+                            data-deepsea-dec={item.kind}
+                            disabled={count <= 0}
+                            onClick={() => {
+                              sfx.tap();
+                              setKindCount(item.kind, count - 1);
+                            }}
+                            aria-label={pick(`减少${item.nameZh}`, `Decrease ${item.nameEn}`)}
+                            className="flex h-5 w-5 items-center justify-center rounded text-slate-300 hover:bg-white/12 hover:text-white disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <Minus className="h-2.5 w-2.5" />
+                          </button>
+                          <span
+                            data-deepsea-count={item.kind}
+                            className="w-6 text-center font-mono-tabular text-[11px] font-semibold text-white"
+                          >
+                            {count}
+                          </span>
+                          <button
+                            type="button"
+                            data-deepsea-inc={item.kind}
+                            disabled={count >= item.maxCount}
+                            onClick={() => {
+                              sfx.tap();
+                              setKindCount(item.kind, count + 1);
+                            }}
+                            aria-label={pick(`增加${item.nameZh}`, `Increase ${item.nameEn}`)}
+                            className="flex h-5 w-5 items-center justify-center rounded text-slate-300 hover:bg-white/12 hover:text-white disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <Plus className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
 
-                <p className="mt-2 border-t border-white/8 pt-2 text-[10px] text-slate-400">
-                  {pick(
-                    '注：沙丁鱼、凤尾鱼、灯笼鱼与磷虾 4 种鱼群始终伴随游动以维持食物链。',
-                    'Note: Sardines, anchovies, lanternfish & krill schools always swim to sustain the ecosystem.',
-                  )}
-                </p>
+                {/* 鱼群总数量滑块（沙丁鱼/凤尾鱼/灯笼鱼/磷虾） */}
+                <div className="mt-2.5 border-t border-white/8 pt-2.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-300">
+                      {pick('鱼群数量（沙丁鱼 / 凤尾鱼 / 灯笼鱼 / 磷虾）', 'Fish schools (Sardine / Anchovy / Lantern / Krill)')}
+                    </span>
+                    <div className="inline-flex items-center gap-1.5 font-mono-tabular">
+                      <span data-deepsea-fish-label="" className="text-sky-200">
+                        {fishCount === null ? pick('自动', 'Auto') : `${fishCount}`}
+                      </span>
+                      {fishCount !== null && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sfx.tap();
+                            setFishCount(null);
+                          }}
+                          className="rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          {pick('自动', 'Auto')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    data-deepsea-fish-slider=""
+                    min={0}
+                    max={400}
+                    step={20}
+                    value={fishCount ?? 220}
+                    onChange={(e) => setFishCount(Number(e.target.value))}
+                    className="mt-1.5 h-1.5 w-full cursor-pointer accent-sky-400"
+                  />
+                </div>
               </div>
+            )}
+          </div>
+
+          {/* 像素格大小调节（3px 超细腻微像素 – 18px 大颗粒复古） */}
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/35 px-2 py-1 text-[11px] text-slate-300">
+            <Grid3x3 className="h-3 w-3 text-sky-300 shrink-0" />
+            <span className="hidden xl:inline">{pick('像素', 'Cell')}</span>
+            <input
+              type="range"
+              data-deepsea-cell-slider=""
+              aria-label={pick('调节 ASCII 像素格大小', 'Adjust ASCII pixel cell size')}
+              title={pick('3–4px 超细腻高精像素 · 5–11px 经典 ASCII · 12–18px 粗颗粒复古', '3-4px Ultra-fine HD · 5-11px Classic ASCII · 12-18px Retro chunky')}
+              min={3}
+              max={18}
+              step={1}
+              value={cellSize ?? 9}
+              onChange={(e) => setCellSize(Number(e.target.value))}
+              className="h-1.5 w-16 sm:w-20 cursor-pointer accent-sky-400"
+            />
+            <span
+              data-deepsea-cell-label=""
+              className="w-8 text-right font-mono-tabular text-[10px] text-sky-200"
+            >
+              {cellSize === null ? pick('自动', 'Auto') : `${cellSize}px`}
+            </span>
+            {cellSize !== null && (
+              <button
+                type="button"
+                data-deepsea-cell-reset=""
+                onClick={() => {
+                  sfx.tap();
+                  setCellSize(null);
+                }}
+                title={pick('恢复自动像素大小', 'Reset to auto pixel size')}
+                className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+              </button>
             )}
           </div>
         </div>
@@ -312,7 +443,9 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
       <div className="relative flex-1 min-h-[460px] overflow-hidden rounded-2xl border border-sky-400/15 bg-[#020810] shadow-[inset_0_0_60px_rgba(0,0,0,0.65)]">
         {!fullscreen ? (
           <AsciiDeepSeaCanvas
-            only={selectedKinds ?? undefined}
+            speciesCounts={speciesCounts}
+            fishCount={fishCount}
+            cellSize={cellSize}
             locale={locale}
             timeMode={timeMode}
             daySpeed={daySpeed}
@@ -340,17 +473,28 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
         <div className="flex flex-wrap items-center gap-2 font-mono-tabular">
           <span className="inline-flex items-center gap-1.5 text-sky-200">
             <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" />
-            <span>
-              {pick(`当前时段：${phaseText}`, `Phase: ${phaseText}`)}
-            </span>
+            <span>{pick(`当前时段：${phaseText}`, `Phase: ${phaseText}`)}</span>
           </span>
           <span>·</span>
           <span>
-            {pick(`${activeCount} 种大型生物 + 4 种鱼群`, `${activeCount} creatures + 4 schools`)}
+            {pick(
+              `像素 ${cellSize === null ? '自动' : `${cellSize}px`}`,
+              `Cell ${cellSize === null ? 'Auto' : `${cellSize}px`}`,
+            )}
           </span>
-          <span className="hidden md:inline">·</span>
-          <span className="hidden md:inline text-slate-500">
-            {pick('移动光标吸引海豚 · 点击惊散鱼群', 'Move cursor for dolphins · Click to startle')}
+          <span>·</span>
+          <span>
+            {pick(
+              `${activeSpeciesTypes} 类 ${totalCreatures} 只大型生物`,
+              `${activeSpeciesTypes} types / ${totalCreatures} creatures`,
+            )}
+          </span>
+          <span>·</span>
+          <span>
+            {pick(
+              `鱼群 ${fishCount === null ? '自动' : `${fishCount} 条`}`,
+              `Fish ${fishCount === null ? 'Auto' : fishCount}`,
+            )}
           </span>
         </div>
 
@@ -377,7 +521,9 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             className="fixed inset-0 z-[85] bg-[#020810] text-white select-none"
           >
             <AsciiDeepSeaCanvas
-              only={selectedKinds ?? undefined}
+              speciesCounts={speciesCounts}
+              fishCount={fishCount}
+              cellSize={cellSize}
               locale={locale}
               timeMode={timeMode}
               daySpeed={daySpeed}
@@ -409,6 +555,23 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
                     <span>{locale === 'zh' ? labelZh : labelEn}</span>
                   </button>
                 ))}
+              </div>
+
+              {/* 全屏下同样支持微调像素大小 */}
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/5 px-2.5 py-1 text-[11px] text-slate-200">
+                <Grid3x3 className="h-3 w-3 text-sky-300" />
+                <input
+                  type="range"
+                  min={3}
+                  max={18}
+                  step={1}
+                  value={cellSize ?? 9}
+                  onChange={(e) => setCellSize(Number(e.target.value))}
+                  className="h-1.5 w-16 cursor-pointer accent-sky-400"
+                />
+                <span className="w-7 text-right font-mono-tabular text-[10px] text-sky-200">
+                  {cellSize === null ? pick('自动', 'Auto') : `${cellSize}px`}
+                </span>
               </div>
 
               <button

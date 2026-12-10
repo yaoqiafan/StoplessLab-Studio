@@ -14,7 +14,7 @@
  */
 import { angleDiff, clamp, current, lerp, noise1, rand, randInt, TAU } from "./math";
 import { KRILL, pickSpecies, SPECIES } from "./species";
-import { DEFS, integrate, KINDS, makeCreature, respawn, type Creature } from "./creatures";
+import { DEFS, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
 import type { OceanPhase, OceanTimeMode } from "./i18n";
 
 export interface Fish {
@@ -127,9 +127,33 @@ export class World {
   private cur = { x: 0, y: 0 };
   private cur2 = { x: 0, y: 0 };
   private schoolOut = { x: 0, y: 0, n: 0 };
+  private counts: Partial<Record<Kind, number>> | null = null;
+  private customFishCount: number | null = null;
+  private nextCreatureId = 0;
 
-  /** `only` limits the animals to these kinds (fish always swim). */
-  constructor(private only?: string[]) {}
+  /** `only` limits the animals to these kinds; `counts` overrides per-species counts directly. */
+  constructor(
+    private only?: string[],
+    counts?: Partial<Record<Kind, number>>,
+    fishCount?: number | null,
+  ) {
+    if (counts) this.counts = { ...counts };
+    if (fishCount !== undefined) this.customFishCount = fishCount;
+  }
+
+  private targetCountFor(kind: Kind): number {
+    if (this.counts) {
+      const v = this.counts[kind];
+      return v === undefined ? 0 : clamp(Math.round(v), 0, 30);
+    }
+    if (this.only && !this.only.includes(kind)) return 0;
+    return DEFS[kind].count;
+  }
+
+  private targetFishTotal(): number {
+    if (this.customFishCount !== null) return clamp(Math.round(this.customFishCount), 0, 400);
+    return clamp(Math.round((this.width * this.height) / 4200), 90, 360);
+  }
 
   /** 0 midday → 1 midnight. */
   get night() {
@@ -159,6 +183,27 @@ export class World {
   resize(width: number, height: number, cellW: number, cellH: number) {
     this.width = width;
     this.height = height;
+    this.applyCellMetrics(cellW, cellH);
+    // ponytail: a resize re-seeds everything; keep state across resizes if that ever bothers anyone.
+    this.seed();
+  }
+
+  /** 仅调节像素格大小时调用：保留当前所有生物位置与状态，仅更新间距/尺寸并重绘海床 */
+  updateCellSize(cellW: number, cellH: number) {
+    this.applyCellMetrics(cellW, cellH);
+    for (const c of this.creatures) {
+      const def = DEFS[c.kind];
+      if (def.sprite) {
+        c.L = def.size(0) * this.cw;
+      }
+      if (c.kind === "crab") {
+        c.y = this.floorAt(c.x) - this.ch * 1.6;
+      }
+    }
+    this.version++;
+  }
+
+  private applyCellMetrics(cellW: number, cellH: number) {
     this.cw = cellW;
     this.ch = cellH;
     // Spacing is set in grid cells so every fish lands in its own cell.
@@ -166,17 +211,75 @@ export class World {
     this.sepY = SPECIES.map((sp) => sp.spacing[1] * cellH);
     this.perception = Math.max(cellH * 3, cellW * 5.5);
     this.foreignSep = cellW * 3;
-    // ponytail: a resize re-seeds everything; keep state across resizes if that ever bothers anyone.
-    this.seed();
   }
 
-  seed() {
-    const { width: W, height: H } = this;
-    this.version++;
-    this.buildSeabed();
+  /** 实时增量调整单个/多个物种数量（不重置整片海域） */
+  setSpeciesCounts(counts: Partial<Record<Kind, number>>) {
+    this.counts = { ...counts };
+    if (this.width < 1 || this.height < 1) return;
+    const minSide = Math.min(this.width, this.height);
+    const removed = new Set<Creature>();
+    let morayChanged = false;
 
-    const total = clamp(Math.round((W * H) / 4200), 90, 360);
-    this.fish = [];
+    for (const kind of KINDS) {
+      const want = this.targetCountFor(kind);
+      const existing = this.creatures.filter((c) => c.kind === kind);
+      if (existing.length < want) {
+        if (kind === "moray") morayChanged = true;
+        const def = DEFS[kind];
+        for (let i = existing.length; i < want; i++) {
+          const c = makeCreature(kind, this.nextCreatureId++, i);
+          c.L = def.sprite ? def.size(0) * this.cw : def.size(minSide);
+          c.depth = rand(def.depth[0], def.depth[1]);
+          def.spawn(c, this, i);
+          this.creatures.push(c);
+        }
+      } else if (existing.length > want) {
+        if (kind === "moray") morayChanged = true;
+        existing.sort((a, b) => a.slot - b.slot);
+        for (let i = want; i < existing.length; i++) {
+          removed.add(existing[i]);
+        }
+      }
+    }
+
+    if (removed.size > 0) {
+      this.creatures = this.creatures.filter((c) => !removed.has(c));
+      // 清理指向已移除生物的 target 引用，并压缩剩余同种槽位编号
+      const slotCounters = new Map<Kind, number>();
+      for (const c of this.creatures) {
+        if (c.target && removed.has(c.target as Creature)) {
+          c.target = null;
+          c.mode = 0;
+        }
+        const nextSlot = slotCounters.get(c.kind) ?? 0;
+        c.slot = nextSlot;
+        slotCounters.set(c.kind, nextSlot + 1);
+      }
+    }
+    if (morayChanged) this.version++;
+  }
+
+  /** 实时增量调整鱼群总数量（null = 按画布面积自动适配） */
+  setFishCount(count: number | null) {
+    this.customFishCount = count === null ? null : clamp(Math.round(count), 0, 400);
+    if (this.width < 1 || this.height < 1) return;
+    const want = this.targetFishTotal();
+    if (this.fish.length > want) {
+      const dropped = new Set<Fish>(this.fish.slice(want));
+      this.fish.length = want;
+      for (const c of this.creatures) {
+        if (c.target && dropped.has(c.target as Fish)) c.target = null;
+      }
+      this.bucketNext = new Int32Array(this.fish.length);
+    } else if (this.fish.length < want) {
+      this.appendFishTo(want);
+      this.bucketNext = new Int32Array(this.fish.length);
+    }
+  }
+
+  private appendFishTo(total: number) {
+    const { width: W } = this;
     while (this.fish.length < total) {
       const species = pickSpecies();
       const sp = SPECIES[species];
@@ -197,14 +300,25 @@ export class World {
         });
       }
     }
+  }
+
+  seed() {
+    const { width: W, height: H } = this;
+    this.version++;
+    this.buildSeabed();
+
+    this.fish = [];
+    this.appendFishTo(this.targetFishTotal());
     this.bucketNext = new Int32Array(this.fish.length);
 
     this.creatures = [];
+    this.nextCreatureId = 0;
     for (const kind of KINDS) {
-      if (this.only && !this.only.includes(kind)) continue;
+      const count = this.targetCountFor(kind);
+      if (count <= 0) continue;
       const def = DEFS[kind];
-      for (let i = 0; i < def.count; i++) {
-        const c = makeCreature(kind, this.creatures.length, i);
+      for (let i = 0; i < count; i++) {
+        const c = makeCreature(kind, this.nextCreatureId++, i);
         c.L = def.sprite ? def.size(0) * this.cw : def.size(Math.min(W, H));
         c.depth = rand(def.depth[0], def.depth[1]);
         def.spawn(c, this, i);

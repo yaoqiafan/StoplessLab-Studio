@@ -1,0 +1,404 @@
+# StoplessLab Studio — ASCII 图形引擎四大方向演进规划与实施指南
+
+> **文档用途**：面向 AI 编程助手（Claude 等）或开发者的高精度工程实施规格书。涵盖从 `NYLLON-SOFTWARE/ascii-engine` 提炼的图形学思路，结合 **无限实验室 | StoplessLab Studio** 现有架构落地的四个完整方向。每个方向均可独立分阶段实施与验收。
+
+---
+
+## 0. 全局红线与工程上下文（实施前必读）
+
+### 0.1 版权与原创实现红线
+- 本规划灵感源于公开项目 `NYLLON-SOFTWARE/ascii-engine`（Glyph Valley）所展示的图形学理念，但**该仓库未声明开源协议（默认保留所有权利 / All Rights Reserved）**。
+- **严禁直接复制、移植或改写该仓库的任何源代码、GLSL 着色器原句、PNG 美术资源或 3D 模型**。
+- 本文所有能力必须基于通用计算机图形学原理（Mipmap 字体图集、Sobel 亮度梯度、Lambert/Phong 伪法线光照、Three.js `EffectComposer` / `ShaderPass` / `InstancedBufferGeometry`、离屏 `WebGLRenderTarget`）**100% 原创编写**。
+
+### 0.2 项目架构与技术栈速览
+- **根目录**：`F:\视频制作\StoplessLab-Studio`
+- **前端栈**：React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Three.js（已安装，用于首页 3D 光学雕塑与星图）+ Framer Motion + Lucide Icons。
+- **核心约定**：
+  1. **中英双语**：所有新增 UI 文案统一使用 `useLocale()` 的 `pick('中文', 'English')` 或独立 `i18n` 映射。
+  2. **交互音效**：关键按钮切换/成功操作可调用 `src/utils/sfx.ts`（`sfx.tap()` / `sfx.switch()` / `sfx.success()`）。
+  3. **Esc 分层栈**：任何全屏层、弹层、子面板必须通过 `src/utils/useEscapeLayer.ts` 注册，避免按 Esc 误关外层工具工作台弹窗。
+  4. **首屏 3D 暂停联动**：当全屏弹窗/工具工作台打开时，系统通过 `src/utils/scenePause.ts` 暂停首页 WebGL；新增独立 WebGL 场景也需遵守 `IntersectionObserver` 离屏停帧与 `prefers-reduced-motion` 降级。
+  5. **懒加载与 PWA 预缓存零污染**：
+     - 所有工具必须在 `src/tools/registry.ts` 通过 `React.lazy` 注册，首页零首屏增量。
+     - 绝不允许 `reader.html` 或 `src/tools/reader/*` 静态引入任何新增 ASCII/Three.js 模块。
+     - 检查 `vite.config.ts` 中 `stoplessPwaPrecachePlugin` 的 `EXCLUDED_RE`，确保新模块与 Three.js chunk 不会进入 `dist/sw.js` 的阅读器预缓存清单。
+  6. **Windows Vite 6 构建注意点**：在 Windows PowerShell 中执行构建时，必须确保当前路径使用**大写盘符** `F:`（如 `Set-Location 'F:\视频制作\StoplessLab-Studio'; npm run build`），小写 `f:` 会触发 `vite:html-inline-proxy` 报错。
+  7. **工作区增量保护**：`src/tools/deepsea/*` 及 `src/tools/panels/DeepSeaTool.tsx` 已有 `3px–18px` 像素格调节与物种数量实时编辑器，修改时务必在其现有代码基础上增量演进，不得回退已有功能。
+  8. **美学规范**：黑曜石深空实验室风格（背景 `#05060b` / `#0a0d18`，细边框 `border-white/10`，玻璃拟态 `backdrop-blur-xl`，主色 `indigo / sky / violet / emerald`，数值使用 `font-mono-tabular`）。
+
+---
+
+## 1. 公共基础设施：共享 GPU 字符图集 (`src/utils/asciiAtlas.ts`)
+
+四个方向中有三个涉及 WebGL/GPU 字符采样（方向 1、方向 2B、方向 4），方向 3 也可复用同一套字符阶梯。建议**优先抽取一个轻量无副作用模块** `src/utils/asciiAtlas.ts`（约 80–120 行）：
+
+### 1.1 字符集布局约定（8×8 = 64 槽，512×512 Canvas）
+将字符按用途分段排入 64 格（每格 `64×64` px，居中绘制白色粗体等宽字符）：
+- **槽位 `0..31`（32 阶灰度密度阶梯）**：按墨量由浅到深排列，例如：
+  `' .,:;i1tfLCG08@#MW&%B$'` 补齐至 32 阶（确保槽位 `0` 为空格）。
+- **槽位 `32..35`（4 个方向边缘字符）**：`|`、`-`、`/`、`\`（供 Sobel 边缘梯度定向替换）。
+- **槽位 `36..45`（10 个水流/波纹标点）**：`.`、`,`、`:`、`'`、`~`、`-`、`_`、`=`、`(`、`)`（供深海洋流与实验室溪流使用）。
+- **槽位 `46..63`（保留扩展）**：区块字符或星尘/装饰符号（`·`、`+`、`*`、`x`、`o`、`░`、`▒`、`▓` 等）。
+
+### 1.2 导出接口设计
+```ts
+export type AsciiCharsetPreset = 'classic' | 'fine' | 'blocks' | 'matrix';
+
+export interface AsciiAtlasData {
+  canvas: HTMLCanvasElement;
+  gridCols: 8;
+  gridRows: 8;
+  rampStart: 0;
+  rampLength: 32;
+  edgeStart: 32;   // 0:'|', 1:'-', 2:'/', 3:'\'
+  streamStart: 36; // 10 个水流标点
+  glyphs: string;
+}
+
+/** 生成 512×512 字符图集离屏 Canvas（支持按预设缓存复用） */
+export function buildAsciiAtlasCanvas(preset?: AsciiCharsetPreset): AsciiAtlasData;
+
+/** 为 Three.js 创建带 Mipmap 的 CanvasTexture（调用方负责 dispose） */
+export function createThreeAsciiAtlasTexture(
+  THREE: typeof import('three'),
+  preset?: AsciiCharsetPreset,
+): { texture: import('three').CanvasTexture; meta: AsciiAtlasData };
+```
+> **抗闪烁要点**：生成 `CanvasTexture` 时设置 `magFilter = THREE.LinearFilter`、`minFilter = THREE.LinearMipmapLinearFilter`、`generateMipmaps = true`、`flipY = false`（或在着色器内显式翻转 Y），并约定在 GLSL 中使用 `textureGrad` 传入连续格坐标导数，避免字符格接缝处因 UV 跳变采到错误 Mipmap 级别。
+
+---
+
+## 2. 方向一：首页 Three.js 3D 光学雕塑 ——「实时 3D ASCII 着色器模式」
+
+> **优先级**：P0（投入产出比最高，与首页现有 5 款 3D 光学雕塑无缝契合）
+
+### 2.1 目标效果
+在首页现有 5 款 3D 光学雕塑（`mobius` 无限莫比乌斯、`singularity` 引力黑洞、`liquid` 液态水晶、`gyroscope` 水晶星环、`prism` 神经棱镜）的基础上，新增一键切换 **「实时 3D ASCII 着色器模式」**：
+- 开启后，3D 光学雕塑与折射背景在 60fps 下实时转为超精细彩色/主题色 ASCII 字符渲染；
+- 保留**边缘方向字符（`| - / \`）**与**柔和轮廓底色留底**，即使星环、折射棱边极细也不会断成碎点；
+- 支持实时调节字符格大小、色板、边缘锐化与音频脉冲联动，**热更新不重建 WebGL 上下文**；
+- 点击现有「导出当前帧高清壁纸 PNG」时，自动导出无 UI 高清 ASCII 壁纸。
+
+### 2.2 现有代码接入点
+1. `src/components/LiquidSculptureCanvas.tsx`
+   - 已集成 `EffectComposer`：`RenderPass` → `UnrealBloomPass` → `OutputPass`（见第 173–191 行）。
+   - 已通过 `tuningRef` 在 `animate()` 中零重建热更新参数，并通过 `captureFnRef` 执行 `composer.render(0)` 导出 PNG。
+2. `src/components/HeroSection.tsx`
+   - 右上角光学调参按钮与浮层面板（第 220–295 行），以及 `handleExportWallpaper`（第 67–85 行）。
+3. `src/utils/userPrefs.ts`
+   - 持久化 `UserPrefs.heroTuning`（含 `DEFAULT_HERO_TUNING` 与 `sanitizePrefs`）。
+4. `src/components/GeekTerminal.tsx`（可选增强）
+   - 支持终端命令 `ascii on` / `ascii off` / `ascii <palette>` 联动切换。
+
+### 2.3 核心技术实现
+
+#### Step 1：扩展 `HeroOpticalTuning` 与持久化
+在 `src/components/LiquidSculptureCanvas.tsx` 与 `src/utils/userPrefs.ts` 中向后兼容扩展字段（旧版缓存缺省时自动补默认值）：
+```ts
+export type HeroAsciiPalette = 'original' | 'cyber' | 'amber' | 'matrix' | 'mono';
+
+export interface HeroOpticalTuning {
+  bloomBoost: number;
+  exposure: number;
+  orbitSpeed: number;
+  // 新增 ASCII 渲染模式配置
+  asciiMode: boolean;          // 默认 false
+  asciiCellSize: number;       // 逻辑像素 5..16，默认 8
+  asciiPalette: HeroAsciiPalette; // 默认 'original'
+  asciiEdgeBoost: boolean;     // 默认 true（开启方向边缘字符）
+  asciiSurfaceMix: number;     // 底色留底比例 0..0.6，默认 0.30
+}
+```
+
+#### Step 2：实现 `src/components/hero3d/asciiPostPass.ts`
+基于 `three/examples/jsm/postprocessing/ShaderPass.js` 封装自定义后处理 Pass：
+- **挂接位置**：`composer.addPass(asciiPass)` 置于 `outputPass` 之后（确保输入 `tDiffuse` 已完成 ACES 色调映射与 sRGB 编码）。
+- **零开销开关**：每帧根据 `tune.asciiMode` 设置 `asciiPass.enabled = tune.asciiMode`；关闭时 `EffectComposer` 直接跳过该 Pass，**原光学模式零性能损耗**。
+- **关键 Uniforms**：
+  - `tDiffuse`: 上一 Pass 输出
+  - `uAtlas`: 512×512 字符图集纹理
+  - `uResolution`: `vec2(width * dpr, height * dpr)`（在 `applySize()` 中同步更新）
+  - `uCellPx`: `asciiCellSize * dpr`
+  - `uPaletteMode`: `int`（0=original, 1=cyber, 2=amber, 3=matrix, 4=mono）
+  - `uEdgeBoost`: `float`（0.0 或 1.0）
+  - `uSurfaceMix`: `float`（默认 `0.30`）
+  - `uAudioPulse`: `float`（绑定 `audioSmooth`，让声画联动时高光字符微微呼吸）
+- **片元着色器核心算法（原创实现）**：
+  1. **字符格划分**：
+     ```glsl
+     vec2 fragPx = vUv * uResolution;
+     vec2 cellIdx = floor(fragPx / uCellPx);
+     vec2 cellUv = fract(fragPx / uCellPx);
+     vec2 sampleUv = (cellIdx + 0.5) * uCellPx / uResolution;
+     ```
+  2. **中心采样与邻域 Sobel 边缘梯度**：
+     - 采样 `sampleUv` 得 `centerCol`，同时采样上下左右偏移 `uCellPx / uResolution` 的 4 个邻居计算亮度 `lL, lR, lT, lB`（以及可选 4 个对角邻居做完整 3×3 Sobel），得梯度 `(gx, gy)` 与梯度幅值 `mag = length(vec2(gx, gy))`。
+  3. **字形索引决策**：
+     - 极暗背景（`luma < 0.035` 且 `mag < 0.08`）直接走空格槽位 `0`，保证深空背景干净克制；
+     - 若 `uEdgeBoost > 0.5 && mag > 0.18 && luma < 0.85`：按 `atan(gy, gx)` 将梯度法向划分为 4 个角度区间，分别选槽位 `32..35`（`|`、`-`、`/`、`\`）；
+     - 否则按 `luma`（加轻微 `uAudioPulse * 0.08` 提亮）映射至 `0..31` 灰度字符槽位。
+  4. **抗接缝图集采样**：
+     - 计算连续格坐标 `vec2 contCell = fragPx / uCellPx;`
+     - WebGL2 环境下使用 `textureGrad(uAtlas, (tile + cellUv) / 8.0, dFdx(contCell) / 8.0, dFdy(contCell) / 8.0).a`；为防止极端设备兼容问题，可检测 `renderer.capabilities.isWebGL2`，非 WebGL2 时退回 `texture2D` 并关闭图集 mipmap。
+  5. **底色留底 + 色板映射**：
+     - 先将 `centerCol` 按 `uPaletteMode` 映射为目标色调 `tinted`（如 `cyber` 在靛青 `#38bdf8` 与星紫 `#a78bfa` 间按亮度插值、`amber` 用暖琥珀 `#fbbf24`、`matrix` 用翡翠绿 `#34d399`、`mono` 用冷白灰）；
+     - 结合当前像素原始颜色 `rawPixel = texture2D(tDiffuse, vUv).rgb` 的柔和底色留底：
+       ```glsl
+       vec3 underglow = mix(tinted, rawPixel, 0.35) * uSurfaceMix;
+       vec3 glyphColor = tinted * (0.35 + 0.85 * ink);
+       vec3 outCol = mix(underglow, glyphColor, ink);
+       // 叠加极轻微的字符格暗隙增加终端质感（仅在 cellPx >= 7 时生效）
+       ```
+  6. **资源释放**：在 `LiquidSculptureCanvas` 的 `useEffect` cleanup 中 `asciiPass.dispose()` 且 `atlasTexture.dispose()`。
+
+#### Step 3：UI 与交互集成
+- 在 `HeroSection.tsx` 右上角「光学调参」按钮左侧增加一个紧凑快捷按钮：`ASCII`（激活时带青紫微光边框，点击直接切换 `tuning.asciiMode` 并播 `sfx.switch()`）。
+- 在光学调参弹窗内新增「ASCII 字符着色器」分组（开启时展开）：
+  - 字符精细度滑块（`5px–16px`）
+  - 色板胶囊按钮（原色 / 极光 / 琥珀 / 矩阵 / 单色）
+  - 方向边缘锐化开关（`Edge | / - \`）
+  - 轮廓底色留底滑块（`0%–60%`）
+- 修改 `handleExportWallpaper` 下载文件名：`stoplesslab-3d-${modelId}${tuning.asciiMode ? '-ascii' : ''}-wallpaper.png`。
+
+### 2.4 验收标准
+- [ ] 默认状态（`asciiMode: false`）下首页 3D 画面、FPS、内存占用与改动前完全一致。
+- [ ] 开启后 5 款模型均可 60fps 实时切换，拖拽旋转、音频联动、壁纸导出全部正常。
+- [ ] `5px` 精细模式下无字符接缝黑线、无强烈摩尔纹闪烁；刷新页面偏好正确恢复。
+
+---
+
+## 3. 方向二：ASCII 深海生态水族箱 (`#tool/deepsea`) ——「精细度跃升 + 探照灯 + 流线洋流 + GPU 加速」
+
+> **优先级**：P1（分 **Phase 2A：Canvas 2D 立效升级** 与 **Phase 2B：WebGL2 GPU 字符后端** 两步推进）
+
+### 3.1 现状分析
+当前代码位于 `src/tools/deepsea/`（基于 MIT `ascii-deepsea` 深度二开）和 `src/tools/panels/DeepSeaTool.tsx`：
+- 已支持 `3px–18px` 像素格实时调节 + 16 物种独立数量增删 + 鱼群滑块 + 昼夜切换 + 全屏屏保 + `FocusFlowTool` 禅意背景。
+- **当前痛点**：
+  1. 生物边缘（`F_EDGE`）仅随机画 `:;` 或 `.',\``，轮廓斜边略显锯齿；
+  2. 夜晚模式虽然水母/灯笼鱼会发光，但缺少玩家主动“探索黑暗深海”的互动光源；
+  3. 水体背景目前只有静态渐变+微弱泡泡/尾迹，缺少持续流动的洋流层次；
+  4. Canvas 2D 在 `3–4px` 下 CPU `fillText` 压力大，目前被迫在 `cw < 5` 时退化为无字符微像素块（见 `renderer.ts` `drawGlyphs = cw >= 5`）。
+
+### 3.2 Phase 2A：Canvas 2D 质感与交互跃升（优先落地）
+
+#### A. 方向感知边缘字符（Directional Edge Glyphs）
+- **位置**：`src/tools/deepsea/renderer.ts` 的 `stampCreature()` 与 `drawCreatures()`。
+- **原理**：`stampCreature()` 目前对每个单元格已采样 4 个子采样点 `SUBSAMPLES = [0.25,0.3, 0.75,0.3, 0.25,0.72, 0.75,0.72]`（即左上 TL、右上 TR、左下 BL、右下 BR）。
+- **实现**：
+  - 将 4 个子采样点的命中结果编码为 4-bit 掩码 `mask`（存入新建 `cEdgeMask: Uint8Array`，长度与 `cFlag` 相同）；
+  - 在 `drawCreatures()` 处理 `flag === F_EDGE` 时，根据 `mask` 决定边缘走向：
+    - 竖边（`TL+BL` 或 `TR+BR`）→ `|`
+    - 横边（`TL+TR` 或 `BL+BR`）→ `-`
+    - 主对角斜边（`TL` 单独、`BR` 单独、或 `TL+TR+BL` / `TR+BL+BR`）→ `/`
+    - 副对角斜边（`TR` 单独、`BL` 单独、或 `TL+TR+BR` / `TL+BL+BR`）→ `\`
+  - 同时在边缘格保留柔和的轮廓底色（`kb` 系数平滑过渡），让鲨鱼背鳍、蝠鲼翼尖、座头鲸尾鳍的曲线明显更顺滑。
+
+#### B. 鼠标随动「深海探照灯」（Underwater Spotlight）
+- **位置**：`src/tools/deepsea/renderer.ts`、`engine.ts`、`AsciiDeepSeaCanvas.tsx`、`src/tools/panels/DeepSeaTool.tsx`。
+- **交互**：
+  - 工具栏新增探照灯模式切换按钮（快捷键 `T`）：`off`（关）/ `cyan`（冷青声呐探照灯）/ `amber`（暖光潜水手电），支持在深夜/黄昏预设下默认推荐或一键开启。
+  - 在 `world.pointer.active` 为真时，以 `(world.pointer.x, world.pointer.y)` 为光源中心，半径取 `Math.min(width, height) * 0.26`：
+    - **水体体积光晕**：在水底渐变层之后绘制一层径向柔光渐变（`globalCompositeOperation = 'lighter'`，极低透明度避免过曝）；
+    - **实体动态打光**：在绘制海底地形、海草、鱼群与大型生物时，按单元格到鼠标的距离计算二次衰减因子 `spot = Math.pow(Math.max(0, 1 - dist / radius), 2)`；
+    - **夜间增益**：`night` 越大，探照灯提亮权重越高（例如 `lightBoost = spot * (0.45 + 0.95 * night)`），把黑夜里的鲸鱼皮肤纹理、章鱼触手与海底沉岩瞬间照出立体感！
+    - **鼠标悬停与拖拽兼容**：不影响现有「悬停看物种状态」与「点击惊散鱼群」交互。
+
+#### C. 流线平流深海洋流（Advected Punctuation Currents）
+- **位置**：`src/tools/deepsea/renderer.ts` 新增 `drawCurrents(world, t)`，置于海底背景之后、鱼群之前。
+- **算法**（原创 Canvas 2D 轻量化实现，每帧仅绘制 ~80–160 个字符，开销 < 0.3ms）：
+  - 定义 4–6 条覆盖全屏宽度的水平洋流泳道（分布在水深 `18%..78%` 之间），每条泳道有固定流速 `speed`、波长 `freq`、振幅 `amp` 与相位 `phase`；
+  - 沿泳道按等距相位生成标点粒子（`~`、`-`、`,`、`.`、`_`），每个粒子拥有确定性 ID（保持字形身份不变地向右或向左平稳漂移，出界取模回绕）；
+  - 当鼠标指针靠近洋流粒子时，给粒子施加平滑的垂直绕流偏转（模拟水流绕过障碍物），在探照灯光圈内略微提亮。
+
+### 3.3 Phase 2B（进阶可选）：WebGL2 GPU 字符图集渲染后端
+
+#### 为什么需要 Phase 2B
+Canvas 2D 在 `1920×1080` + `3px` 像素格下总格子数高达 `640 × 240 ≈ 153,600` 格，逐格 `ctx.fillText` 会把单核 CPU 打满。升级为 GPU 字符后端后，`2px–4px` 也能稳跑 60fps 且渲染**真正的清晰字符**。
+
+#### 架构设计（`src/tools/deepsea/glRenderer.ts`）
+- 定义统一接口 `IOceanRenderer`（`resize / setCellSize / setLocale / setSpotlight / setShowHud / setShowHoverLabel / render / destroy`），现有 `AsciiRenderer`（Canvas 2D）与新 `WebGLAsciiRenderer` 均实现该接口。
+- **双层叠加策略（最稳妥、工作量最小）**：
+  - 底层 `<canvas>` 使用 WebGL2 绘制整片字符网格（背景水体、洋流、海底、海草、鱼群、生物、墨汁、探照灯光晕）；
+  - 上层透明轻量化 2D HUD Canvas（或同一 React 容器内叠加 `pointer-events-none` `<canvas>`）仅负责绘制左上角双语状态栏与鼠标悬停浮窗（避免在 WebGL 里处理复杂中文字体排版！）。
+- **每帧 GPU 数据传输**：
+  - 维护两张 `cols × rows` 的 `RGBA8` `DataTexture`（`NearestFilter`）：
+    - `uFgTex`：`R, G, B` = 字符墨色，`A` = 字符在 `asciiAtlas` 中的槽位索引（`0..63`，编码为 `idx / 255.0`）；
+    - `uBgTex`：`R, G, B` = 单元格背景/水体/底色，`A` = 发光/探照灯强度；
+  - 每帧 JS 仅向两个 `Uint8Array` 写入变更格，最后执行 2 次 `texSubImage2D` + 1 次全屏三角形 DrawCall！
+  - 片元着色器从 `asciiAtlas` 采样字形 Alpha，与 `uBgTex`、`uFgTex` 混合，并可选叠加轻微 CRT 扫描线 / 水下暗角 / 生物荧光外发光。
+- **优雅降级**：若浏览器不支持 WebGL2 或上下文丢失，自动无缝退回现有 Canvas 2D `AsciiRenderer`；`FocusFlowTool` 禅意背景继续正常工作。
+
+### 3.4 验收标准
+- [ ] Phase 2A：所有 16 种生物边缘呈现清晰的方向字形；`T` 键与按钮切换探照灯在深夜模式下效果惊艳；背景洋流标点自然漂移；动态增删物种与 `3px–18px` 调节无任何报错（可用 `npm run build` + 浏览器实测验证）。
+- [ ] Phase 2B（若实施）：`3px` 下仍渲染清晰真字符且帧率 ≥ 55fps；中文 HUD 与悬停物种标签显示完好；`FocusFlowTool` 深海背景零报错。
+
+---
+
+## 4. 方向三：工具箱独立新神器 ——「2.5D 动态光影 ASCII 字符画工坊 (`#tool/ascii-studio`)」
+
+> **优先级**：P1（独立懒加载工具，零耦合风险，极大增强「图像配色」工具矩阵）
+
+### 4.1 产品定位与核心卖点
+区别于网上千篇一律的“灰度转静态文本”，本站打造一款 **100% 本地零上传、带 2.5D 实时动态打光的 ASCII 字符画工坊**：
+1. **任意图片秒变 2.5D 立体字符画**：拖入/选择/粘贴剪贴板 PNG/JPG/WebP（支持透明背景 PNG），可选上传自定义 Normal Map；
+2. **边缘锐化 + 自动伪法线**：根据原图亮度梯度自动用 `| - / \` 勾勒轮廓，并推导每格 3D 法向量；
+3. **交互式实时打光**：鼠标在画布上移动即为 3D 光源（或开启「自动环绕光」演示），支持月光、暖火把、赛博霓虹、白光棚灯，无需重新解析图片即可 60fps 实时重光照！
+4. **多格式一键交付**：复制纯文本 ASCII、导出 2×/4× 高清光影 PNG（可选透明底）、导出独立彩色 HTML / SVG；
+5. **可选彩蛋模式**：支持拖入本地短视频（`<video>`）或开启本地摄像头（`getUserMedia`，仅用户手动点击后触发、本地处理零上传）实时渲染动态光影 ASCII！
+
+### 4.2 模块与目录规划
+```text
+src/tools/asciiStudio/
+  types.ts              // 转换配置、光影参数、调色板、Grid 数据结构
+  converter.ts          // 亮度采样 + Sobel 方向边缘字形 + 伪法线计算（纯函数，可在 Worker 内调用）
+  converter.worker.ts   // Web Worker 封装，避免高分辨率图片/滑块拖动卡顿主线程
+  renderer.ts           // 60fps 实时 2.5D 重光照渲染器（Canvas 2D，含底色留底/原图对比滑杆/高分 PNG 导出）
+  exporters.ts          // 纯文本 ASCII / 彩色 SVG / 独立 HTML / 高清 PNG 导出
+src/tools/panels/
+  AsciiStudioTool.tsx   // 主面板组件（default export，dense: true）
+```
+
+### 4.3 核心算法规格
+
+#### A. 像素网格 → 方向字符 + 伪法线 (`converter.ts`)
+输入：`ImageData`（已缩放到 `cols × rows`，其中 `rows = Math.round(cols * (imgH / imgW) * 0.52)` 以补偿等宽字符高宽比）、`density`（0.5–2.0）、`edgeSensitivity`（0.05–0.5）、`normalStrength`（0.0–5.0）、`invert`、`charset`。
+对每格 `(x, y)`：
+1. 计算加权亮度 `L(x, y) = (0.2126*R + 0.7152*G + 0.0722*B) / 255 * (A / 255)`；
+2. 中心差分梯度 `dx = L(x+1, y) - L(x-1, y)`，`dy = L(x, y+1) - L(x, y-1)`，`grad = Math.hypot(dx, dy)`；
+3. **字形选择**：
+   - 透明度 `A < 25` 记为空格（`alpha = 0`）；
+   - 若开启边缘锐化且 `grad > edgeSensitivity` 且 `L < 0.78`：根据 `|dx|, |dy|` 与符号选择 `|`、`-`、`/`、`\`；
+   - 否则按 `clamp(L * density, 0, 1)` 映射至所选字符集索引；
+4. **法线向量**：
+   - 若提供自定义法线贴图，解包 `[nx, ny, nz] = normalize(r/127.5 - 1, 1 - g/127.5, b/127.5 - 1)`；
+   - 否则计算伪法线 `[nx, ny, nz] = normalize(-dx * normalStrength, dy * normalStrength, 0.55)`；
+5. 输出全部使用 `TypedArray`（`Uint8Array` / `Float32Array`），通过 `Transferable` 零拷贝传回主线程。
+
+#### B. 60fps 实时 2.5D 重光照渲染 (`renderer.ts`)
+- 在重光照阶段**完全不需要重新运行转换**，只遍历已生成的 `cols × rows` 网格：
+  - 虚拟光源位置 `(lx, ly, lz)`（`lx, ly` 归一化到画布坐标，`lz` 默认 `0.35`，可调）；
+  - 对每个非透明字符格计算光照向量 `Lvec = normalize(lx - ux, ly - uy, lz)`；
+  - 漫反射 `diff = Math.max(0, nx * Lvec.x + ny * Lvec.y + nz * Lvec.z)`；
+  - 距离衰减 `atten = 1 / (1 + dist2 * falloff)`；
+  - 简单 Blinn-Phong 高光 `spec = Math.pow(Math.max(0, nz * 0.7 + diff * 0.3), 12) * specIntensity`；
+  - 最终色彩 = `baseColor * (ambient + diff * atten * lightIntensity) + lightColor * (diff * atten * 0.45 + spec * atten)`；
+  - 可选叠加柔和底色留底（`surfaceMix`）提升识别度；
+  - 支持「左右分屏对比滑杆（Split Compare）」直接拖拽对比原图与 2.5D ASCII 效果。
+
+### 4.4 工具注册与 UI 设计
+1. **注册文件**：
+   - `src/tools/types.ts`：`ToolIconId` 新增 `'ascii'`（或 `'terminal'` / `'sparkles'`）；
+   - `src/tools/ToolIcon.tsx`：映射对应 Lucide 图标（如 `Terminal` 或 `Grid2x2`）；
+   - `src/tools/registry.ts`：新增一项：
+     ```ts
+     {
+       id: 'ascii-studio',
+       category: 'design',
+       icon: 'ascii',
+       badge: '2.5D Lit · Local',
+       name: '2.5D 光影 ASCII 字符画工坊',
+       nameEn: '2.5D Lit ASCII Studio',
+       shortDesc: '100% 本地零上传，自动提取方向边缘字符与伪法线，鼠标实时打光并一键导出纯文本 / 高清 PNG / SVG',
+       shortDescEn: '100% local image-to-ASCII studio with directional edge glyphs, synthesized normals, live 2.5D cursor lighting & HD export',
+       keywords: ['ascii', 'art', 'glyph', 'normal', 'lighting', 'image', 'svg', '字符画', '光影', '转字符', '法线'],
+       dense: true,
+       component: lazy(() => import('./panels/AsciiStudioTool')),
+     }
+     ```
+2. **默认示例图**：内置 1–2 个纯程序化生成的演示图案（如“无限莫比乌斯环浮雕”或“立体几何球体与棱镜” Canvas 生成图），用户首次打开无需先找图片即可立刻移动鼠标体验 2.5D 打光震撼效果！
+3. **布局结构**：
+   - 左侧（约 70% 宽）：深空交互画布（支持拖拽图片进入、`Ctrl+V` 粘贴截图、滚轮缩放、对比原图滑杆开关、光源模式切换「鼠标跟随 / 自动环绕 / 静止」）；
+   - 右侧（约 30% 宽，可滚动）：参数控制面板（网格宽度 `40–220`、字符集、色板、边缘锐化、法线立体度、光源颜色与强度、底色留底、透明背景开关）+ 导出动作组（复制纯文本 / 下载高清 PNG / 下载 SVG）。
+
+### 4.5 验收标准
+- [ ] 打开 `#tool/ascii-studio` 即刻展示内置 2.5D 示例，移动鼠标有丝滑 60fps 立体光影变化。
+- [ ] 支持文件选择、拖拽、`Ctrl+V` 剪贴板粘贴透明 PNG 与普通照片，转换通过 Worker 不阻塞 UI。
+- [ ] 复制纯文本、下载 2× 高清 PNG、下载彩色 SVG 均可用且效果准确。
+- [ ] 构建后确认该工具为独立 lazy chunk，首页与 `reader.html` 预缓存零增量。
+
+---
+
+## 5. 方向四（远期彩蛋）：可漫游的「ASCII 实验室后花园 / 2.5D 交互展厅 (`#tool/lab-world`)」
+
+> **优先级**：P2（体量最大、最具纪念意义的个人站彩蛋，建议在方向 1–3 完成后再实施）
+
+### 5.1 产品愿景
+将「无限实验室 StoplessLab Studio」变成一座**可以走进去漫游的 2.5D ASCII 赛博花园**：
+- 俯视角 55° 正交相机下的静谧月光数据草地、蜿蜒流淌的标点数据溪流、星散的字符石碑与光塔；
+- 访客用 `WASD` 操控一位极简的“实验室探索者”漫步（`Shift` 加速、`T` 提灯、`M` 打开全图小地图、`E` 与展台互动）；
+- 靠近不同地标遗迹时弹出互动提示，按 `E` 即可直接预览站内的真实作品卡片、打开工具或阅读实验手记；
+- 按 `F2` 进入轻量“造景模式”，可放置字符树/灯塔/数据石碑、刷草地颜色、调月光与雾气，配方保存在本地 `IndexedDB`（支持导出/导入 JSON）。
+
+### 5.2 技术架构（100% 原创 & 零外部版权资产）
+
+```text
+src/tools/labWorld/
+  types.ts              // WorldRecipe v1、Landmark、Prop、BrushStroke
+  world.ts              // 确定性种子世界（128×128m）、碰撞、地标与默认实验室布局
+  vegetation.worker.ts  // Web Worker 按 16m 分块确定性生成 Instanced 数据草叶 Float32Array
+  explorer.ts           // 纯程序化 Three.js 极简探索者几何体（胶囊身体+披风/光环+双腿两段式简易步态）
+  stream.ts             // 沿样条曲线生成的流线标点数据河（带自定义平流 GLSL 着色器）
+  scenery.ts            // 复用方向 3 的 converter 将程序化 Canvas 图案生成 2.5D 字符景物（光塔/石碑/树/终端柱）
+  renderer.ts           // Three.js WebGL2 渲染管线（正交相机 + 离屏探索者转 ASCII + gl_FragDepth 深度重建 + Instanced 草地/景物）
+  minimap.ts            // Canvas 2D 字符风格实时小地图与可缩放全图
+  storage.ts            // IndexedDB 本地保存 + JSON 配方导入导出
+src/tools/panels/
+  LabWorldTool.tsx      // 全屏沉浸式工作台壳 + 终端风 HUD + 互动弹窗桥接 + F2 简易编辑器
+```
+
+### 5.3 核心技术要点
+1. **探索者离屏转 ASCII + 深度重建（核心亮点）**：
+   - 用纯程序化 Three.js 几何体构建探索者（约 1.8m 高，无需加载任何第三方 FBX/GLB 模型，包体 < 8KB）；
+   - 渲染到专用 `WebGLRenderTarget(384, 512)`（附带 `DepthTexture`）；
+   - 在主场景放置面向相机的 Quad，片段着色器从 `uColor` 取色并映射公共 `asciiAtlas`（保留底色留底 + 缩放自适应网格），同时将 `uDepth` 反投影回世界空间再投影至主相机写入 `gl_FragDepth`，实现探索者穿过草丛与绕过石碑的真实前后遮挡！
+2. **数据草地 GPU 实例化**：
+   - `16m × 16m` 分块，在 `vegetation.worker.ts` 用全局整数格点哈希（避免块边界重复生成）生成约 3–8 万根细窄草叶（每根 8 floats：`x, z, height, angle, phase, r, g, b`）；
+   - 顶点着色器实现 GPU 风吹波动 + 探索者脚下半径 `0.9m` 柔和排开弯折；
+   - 使用 `worldEpoch` 与分块版本号避免异步竞态覆盖新编辑。
+3. **流线标点数据溪流**：
+   - 将河道控制点做圆角插值生成带状网格，UV 记录 `(横截面距离, 沿河累计里程)`；
+   - 片元着色器分 2 层泳道沿下游平流 `asciiAtlas` 槽位 `36..45` 的标点（河心快、岸边慢），岸边使用噪声柔和羽化湿润边缘，草地在湿润带自然稀疏。
+4. **与站内内容打通（实验室灵魂）**：
+   - 通过 `useSiteContent()` 读取站内真实的 `projects`、`notes` 以及 `TOOL_REGISTRY`，在世界内自动生成 4–6 座主题地标（如「作品星碑」「阅读器工坊」「深海入口」「实验手记塔」）；
+   - 探索者走近地标 `2.5m` 内，底部 HUD 浮现 `[E] 查看 <标题>`，按 `E` 弹出详情或通过 hash 跳转对应工具。
+5. **入口与快捷键治理**：
+   - 注册到工具箱（`#tool/lab-world`，`category: 'focus'`，`dense: true`）并在 `GeekTerminal.tsx` 添加彩蛋命令 `explore` / `garden`；
+   - 所有快捷键（`W A S D`、`Shift`、`E`、`T`、`M`、`F2`）仅在无输入框聚焦时生效；`Esc` 通过 `useEscapeLayer` 逐级关闭全图 → 编辑器 → 互动卡片，绝不误关外层工作台。
+
+### 5.4 验收标准
+- [ ] 零外部模型/贴图文件依赖，首帧加载快（< 1.5s），桌面端稳跑 60fps。
+- [ ] `WASD` / `Shift` 移动流畅，探索者穿过草地时草叶自然弯折，绕到石碑后方能被正确深度遮挡。
+- [ ] 河流标点沿河道平滑流动；`T` 键提灯照亮周围景物、草地与水流；`M` 键打开可缩放全图；`E` 键可触发至少 3 类站内地标联动。
+- [ ] `F2` 编辑器支持放置景物、刷草、撤销/重做与 IndexedDB 保存恢复。
+- [ ] 独立 lazy chunk，确认未进入 `dist/sw.js` 阅读器预缓存清单。
+
+---
+
+## 6. 推荐分阶段实施路线与验证清单
+
+建议按以下顺序逐步交付、每阶段独立自测并提交，控制单次改动风险：
+
+| 阶段 | 内容 | 预估体量 | 独立验收重点 |
+| :--- | :--- | :--- | :--- |
+| **Stage 0** | 抽出 `src/utils/asciiAtlas.ts` | 小（~100 行） | 单元测试 / 离屏预览确认 64 槽位排布与 Mipmap 正常 |
+| **Stage 1** | **方向 1**：首页 3D 光学雕塑实时 ASCII 模式 | 中（~300 行） | 5 款模型切换、关闭零回退、壁纸导出、偏好持久化 |
+| **Stage 2** | **方向 2A**：DeepSea 方向边缘 + 探照灯 + 流线洋流 | 中（~350 行） | 16 物种增删无报错、`T` 键探照灯、`3–18px` 切换顺畅 |
+| **Stage 3** | **方向 3**：`#tool/ascii-studio` 2.5D 光影 ASCII 工坊 | 中大（~700 行） | 内置示例秒开、拖图/粘贴 Worker 无卡顿、PNG/SVG/文本导出 |
+| **Stage 4** | **方向 2B**（可选）：DeepSea WebGL2 GPU 字符后端 | 中（~450 行） | `3px` 真字符 60fps、中文 HUD 完整、无 WebGL2 自动降级 |
+| **Stage 5** | **方向 4**（远期彩蛋）：`#tool/lab-world` ASCII 实验室展厅 | 大（~1500 行） | 60fps、深度遮挡、数据溪流、地标联动、F2 编辑与保存 |
+
+### 每阶段通用构建与验证命令
+```powershell
+# 1. 类型检查与生产构建（注意大写盘符 F:）
+Set-Location 'F:\视频制作\StoplessLab-Studio'
+npx tsc --noEmit
+npm run build
+
+# 2. 检查构建日志中 PWA 阅读器预缓存清单数量（确认未混入 Three.js 或新工具 chunk）
+# 期望输出类似：[stopless-pwa] Injected 37 reader precache assets (build xxxxxxxxxxxx)
+
+# 3. 本地启动预览并用真实浏览器核验（0 console error / 0 pageerror / 0 404）
+npm run start
+```

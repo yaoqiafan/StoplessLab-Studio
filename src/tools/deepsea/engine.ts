@@ -3,6 +3,7 @@
  * - 固定步长 60Hz 物理与状态机模拟
  * - 支持中英双语 HUD、昼夜时段手动/自动倍速、暂停、离屏自动停帧、prefers-reduced-motion
  */
+import type { Kind } from './creatures';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 import { AsciiRenderer } from './renderer';
 import { World } from './world';
@@ -12,6 +13,9 @@ const MAX_STEPS = 4;
 
 export interface OceanEngineOptions {
   only?: string[];
+  speciesCounts?: Partial<Record<Kind, number>>;
+  fishCount?: number | null;
+  cellSize?: number | null;
   locale?: OceanLocale;
   timeMode?: OceanTimeMode;
   daySpeed?: number;
@@ -39,9 +43,10 @@ export class OceanEngine {
   private disposed = false;
 
   constructor(private canvas: HTMLCanvasElement, opts: OceanEngineOptions = {}) {
-    this.world = new World(opts.only);
+    this.world = new World(opts.only, opts.speciesCounts, opts.fishCount);
     this.renderer = new AsciiRenderer(canvas);
     this.renderer.setFontFamily(getComputedStyle(canvas).fontFamily);
+    if (opts.cellSize !== undefined) this.renderer.setCellSize(opts.cellSize);
     this.renderer.setLocale(opts.locale ?? 'zh');
     this.renderer.setShowHud(opts.showHud ?? true);
     this.renderer.setShowHoverLabel(opts.showHoverLabel ?? true);
@@ -79,6 +84,30 @@ export class OceanEngine {
   setLocale(locale: OceanLocale) {
     this.renderer.setLocale(locale);
     this.repaintIfIdle();
+  }
+
+  /** 实时调节字符像素格宽（6–18px 或 null 自适应），原地重绘不重置当前生物 */
+  setCellSize(size: number | null) {
+    const changed = this.renderer.setCellSize(size);
+    if (!changed) return;
+    this.world.updateCellSize(this.renderer.cellWidth, this.renderer.cellHeight);
+    this.repaintIfIdle();
+  }
+
+  /** 实时增量更新各物种数量（不重置整片海域） */
+  setSpeciesCounts(counts: Partial<Record<Kind, number>>) {
+    this.world.setSpeciesCounts(counts);
+    this.repaintIfIdle();
+  }
+
+  /** 实时增量更新鱼群数量（null = 自适应） */
+  setFishCount(count: number | null) {
+    this.world.setFishCount(count);
+    this.repaintIfIdle();
+  }
+
+  get cellWidth() {
+    return this.renderer.cellWidth;
   }
 
   setTimeMode(mode: OceanTimeMode) {

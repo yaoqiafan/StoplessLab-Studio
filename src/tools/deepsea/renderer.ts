@@ -81,6 +81,7 @@ export class AsciiRenderer {
   private locale: OceanLocale = "zh";
   private showHud = true;
   private showHoverLabel = true;
+  private customCellSize: number | null = null;
 
   private energy = new Float32Array(0);
   private energyTmp = new Float32Array(0);
@@ -100,7 +101,7 @@ export class AsciiRenderer {
   private fishStamp = new Uint32Array(0);
   private fishOwner = new Int32Array(0);
   private frameId = 0;
-  private order: Creature[] = [];
+  private orderIdx: number[] = [];
   private out: Shape = { flag: 0, shade: 0 };
   private hs = 0;
   private hw = 0;
@@ -127,12 +128,27 @@ export class AsciiRenderer {
     if (family) this.fontFamily = family;
   }
 
+  /** null = 按画布宽度自动适配（7–11px）；否则使用用户指定的像素格宽（3–18px） */
+  setCellSize(size: number | null) {
+    const next = size === null ? null : clamp(Math.round(size), 3, 18);
+    if (this.customCellSize === next) return false;
+    this.customCellSize = next;
+    if (this.width >= 1 && this.height >= 1) {
+      this.resize(this.width, this.height, this.dpr);
+      return true;
+    }
+    return false;
+  }
+
   resize(width: number, height: number, dpr: number) {
     this.width = width;
     this.height = height;
     this.dpr = dpr;
-    this.cw = clamp(Math.round(width / 160), 7, 11);
-    this.ch = Math.round(this.cw * 1.45);
+    this.cw =
+      this.customCellSize !== null
+        ? clamp(Math.round(this.customCellSize), 3, 18)
+        : clamp(Math.round(width / 160), 7, 11);
+    this.ch = Math.max(4, Math.round(this.cw * 1.45));
     this.cols = Math.ceil(width / this.cw);
     this.rows = Math.ceil(height / this.ch);
     for (const c of [this.canvas, this.grid, this.floor]) {
@@ -153,12 +169,21 @@ export class AsciiRenderer {
     this.fishStamp = new Uint32Array(n);
     this.fishOwner = new Int32Array(n);
     const g = this.grid.getContext("2d");
-    if (g) paintGrid(g, width, height, this.cw, this.ch, dpr, 0.03);
+    if (g) {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, this.grid.width, this.grid.height);
+      const gridAlpha = this.cw <= 4 ? 0 : this.cw === 5 ? 0.015 : 0.03;
+      if (gridAlpha > 0) paintGrid(g, width, height, this.cw, this.ch, dpr, gridAlpha);
+    }
     this.floorVersion = -1;
   }
 
   private get font() {
-    return `600 ${Math.round(this.ch * 0.74)}px ${this.fontFamily}`;
+    return `600 ${Math.max(5, Math.round(this.ch * 0.74))}px ${this.fontFamily}`;
+  }
+
+  private get spriteFont() {
+    return `600 ${Math.max(7, Math.round(this.ch * 0.82))}px ${this.fontFamily}`;
   }
 
   render(world: World, dt: number) {
@@ -315,21 +340,27 @@ export class AsciiRenderer {
   // ── animals → cells ─────────────────────────────────────────────────
 
   private rasterize(world: World, t: number) {
-    const { cFlag, cOwner, order } = this;
+    const { cFlag, cOwner, orderIdx } = this;
     cFlag.fill(0);
     cOwner.fill(0);
-    order.length = 0;
-    for (const c of world.creatures) if (c.alive) order.push(c);
+    orderIdx.length = 0;
+    const creatures = world.creatures;
+    for (let idx = 0; idx < creatures.length; idx++) {
+      if (creatures[idx].alive) orderIdx.push(idx);
+    }
     // Far (dim) animals first so near ones swim over them.
-    order.sort((a, b) => a.depth - b.depth);
-    for (const c of order) {
+    orderIdx.sort((a, b) => creatures[a].depth - creatures[b].depth);
+    for (let k = 0; k < orderIdx.length; k++) {
+      const idx = orderIdx[k];
+      const c = creatures[idx];
       const def = DEFS[c.kind];
-      if (def.sprite) this.stampSprite(c, def, t);
-      else this.rasterizeBody(c, def, t);
+      const owner = idx + 1;
+      if (def.sprite) this.stampSprite(c, def, t, owner);
+      else this.rasterizeBody(c, def, t, owner);
     }
   }
 
-  private rasterizeBody(c: Creature, def: Def, t: number) {
+  private rasterizeBody(c: Creature, def: Def, t: number, owner: number) {
     const { cFlag, cShade, cKey, cOwner, cw, ch, cols, rows, out } = this;
     const shape = def.shape!;
     const L = c.L;
@@ -378,7 +409,6 @@ export class AsciiRenderer {
       return shape(s, wv, c, t, out);
     };
 
-    const owner = c.id + 1;
     for (let r = r0; r <= r1; r++) {
       for (let col = c0; col <= c1; col++) {
         const x = col * cw;
@@ -408,7 +438,7 @@ export class AsciiRenderer {
     }
   }
 
-  private stampSprite(c: Creature, def: Def, t: number) {
+  private stampSprite(c: Creature, def: Def, t: number, owner: number) {
     const { cFlag, cChar, cOwner, cKey, cw, ch, cols, rows } = this;
     const lines = def.sprite!(c, t);
     const width = Math.max(...lines.map((l) => l.length));
@@ -425,7 +455,7 @@ export class AsciiRenderer {
         const i = row * cols + col;
         cFlag[i] = F_SPRITE;
         cChar[i] = chr.charCodeAt(0);
-        cOwner[i] = c.id + 1;
+        cOwner[i] = owner;
         cKey[i] = (hash3(k, r, c.id) * 4294967295) >>> 0;
       }
     }
@@ -483,16 +513,17 @@ export class AsciiRenderer {
     g.fillStyle = grad;
     g.fill();
 
-    g.font = this.font;
+    g.font = this.cw <= 4 ? this.spriteFont : this.font;
     g.textAlign = "center";
     g.textBaseline = "middle";
-    for (let c = 0; c < cols; c++) {
+    const floorStep = this.cw <= 4 ? 2 : 1;
+    for (let c = 0; c < cols; c += floorStep) {
       const x = (c + 0.5) * cw;
       const fy = world.floorAt(x);
       const sand = world.baseAt(x);
       const r0 = Math.floor(fy / ch);
       const slope = world.floorAt(x + cw) - world.floorAt(x - cw);
-      for (let r = r0; r < rows; r++) {
+      for (let r = r0; r < rows; r += floorStep) {
         const y = (r + 0.5) * ch;
         const rock = y < sand - 4;
         const h = hash3(c, r, 77);
@@ -587,6 +618,7 @@ export class AsciiRenderer {
   /** Fish: one glyph per cell. Nearer fish are brighter, panicking or turning fish glint, lanternfish glow. */
   private drawFish(world: World) {
     const { ctx, cw, ch, cols, fishStamp, fishOwner, cFlag } = this;
+    if (cw <= 4) ctx.font = this.spriteFont;
     const frame = ++this.frameId;
     const night = world.night;
     const t = world.time;
@@ -611,10 +643,15 @@ export class AsciiRenderer {
   private drawCreatures(world: World, t: number) {
     const { ctx, cols, cw, ch, cFlag, cShade, cKey, cOwner, cChar } = this;
     const night = world.night;
+    const gap = cw <= 4 ? 0 : cw === 5 ? 0.5 : 1;
+    const drawGlyphs = cw >= 5;
+    let usingSpriteFont = cw <= 4;
+    if (!usingSpriteFont) ctx.font = this.font;
     for (let i = 0; i < cFlag.length; i++) {
       const flag = cFlag[i];
       if (!flag) continue;
       const c = world.creatures[cOwner[i] - 1];
+      if (!c) continue;
       const def = DEFS[c.kind];
       const x = (i % cols) * cw;
       const y = ((i / cols) | 0) * ch;
@@ -628,6 +665,10 @@ export class AsciiRenderer {
       const glowRgb = def.glow?.[c.slot % def.glow.length];
 
       if (flag === F_SPRITE) {
+        if (!usingSpriteFont && cw <= 5) {
+          ctx.font = this.spriteFont;
+          usingSpriteFont = true;
+        }
         const chr = String.fromCharCode(cChar[i]);
         if (chr === "*" && glowRgb) {
           const pulse = c.state === "digesting" ? 0.25 : 0.7 + 0.3 * Math.sin(t * 5);
@@ -646,15 +687,26 @@ export class AsciiRenderer {
         continue;
       }
 
+      if (usingSpriteFont && drawGlyphs) {
+        ctx.font = this.font;
+        usingSpriteFont = false;
+      }
+
       if (flag === F_GLOW || (flag === F_EDGE && glowRgb && !def.sprite)) {
         // Bioluminescence: no skin block, just light — brighter at night and on each pulse.
         const [gr, gg, gb] = glowRgb ?? def.tint;
         const pulse = 0.75 + 0.25 * Math.sin(t * 2 + c.id) + c.aux * 0.4;
         const v = (flag === F_EDGE ? shade * 0.45 : 0.35 + shade * 0.75) * pulse * (0.95 + 0.4 * night) * (0.6 + 0.4 * c.depth);
-        ctx.fillStyle = `rgba(${gr},${gg},${gb},${Math.min(0.4, v * 0.22).toFixed(3)})`;
-        ctx.fillRect(x, y, cw, ch);
-        ctx.fillStyle = rgb(gr * v, gg * v, gb * v);
-        ctx.fillText(flag === F_EDGE ? "." : GLOW_RAMP[clamp(Math.floor(shade * 6.99), 0, 6)], cx, cy);
+        if (drawGlyphs) {
+          ctx.fillStyle = `rgba(${gr},${gg},${gb},${Math.min(0.4, v * 0.22).toFixed(3)})`;
+          ctx.fillRect(x, y, cw, ch);
+          ctx.fillStyle = rgb(gr * v, gg * v, gb * v);
+          ctx.fillText(flag === F_EDGE ? "." : GLOW_RAMP[clamp(Math.floor(shade * 6.99), 0, 6)], cx, cy);
+        } else {
+          const alpha = flag === F_EDGE ? Math.min(0.45, v * 0.45) : Math.min(0.92, 0.25 + v * 0.62);
+          ctx.fillStyle = `rgba(${Math.min(255, gr * (0.7 + v * 0.5)) | 0},${Math.min(255, gg * (0.7 + v * 0.5)) | 0},${Math.min(255, gb * (0.7 + v * 0.5)) | 0},${alpha.toFixed(3)})`;
+          ctx.fillRect(x, y, cw, ch);
+        }
         continue;
       }
 
@@ -665,11 +717,13 @@ export class AsciiRenderer {
         // Soft, anti-aliased silhouette: no block, just a light glyph.
         const set = shade >= 0.5 ? EDGE_HEAVY : EDGE_LIGHT;
         const k = (0.25 + shade * 0.35) * dim;
-        const kb = shade * 0.32 * dim;
+        const kb = shade * (drawGlyphs ? 0.32 : 0.48) * dim;
         ctx.fillStyle = rgb(tr * kb, tg * kb, tb * kb);
-        ctx.fillRect(x + 1, y + 1, cw - 1, ch - 1);
-        ctx.fillStyle = roll < 0.05 ? ACCENTS[key % ACCENTS.length] : rgb(tr * k, tg * k, tb * k);
-        ctx.fillText(set[(key >>> 8) % set.length], cx, cy);
+        ctx.fillRect(x + gap, y + gap, cw - gap, ch - gap);
+        if (drawGlyphs) {
+          ctx.fillStyle = roll < 0.05 ? ACCENTS[key % ACCENTS.length] : rgb(tr * k, tg * k, tb * k);
+          ctx.fillText(set[(key >>> 8) % set.length], cx, cy);
+        }
         continue;
       }
 
@@ -697,8 +751,9 @@ export class AsciiRenderer {
         glyph = MARK_GLYPHS[(key >>> 8) % MARK_GLYPHS.length];
       } else {
         const fin = flag === F_FIN;
-        const k = (fin ? 0.18 + 0.6 * shade : 0.22 + 0.78 * shade) * dim;
-        block = rgb(tr * k, tg * k, tb * k);
+        const grain = drawGlyphs ? 1 : 0.92 + ((key & 15) / 15) * 0.14;
+        const k = (fin ? 0.18 + 0.6 * shade : 0.22 + 0.78 * shade) * dim * grain;
+        block = roll < 0.025 && !drawGlyphs ? ACCENTS[key % ACCENTS.length] : rgb(tr * k, tg * k, tb * k);
         ink = roll < 0.05 ? ACCENTS[key % ACCENTS.length] : rgb(tr * k * 0.32, tg * k * 0.32, tb * k * 0.32);
         if (fin) glyph = FIN_GLYPHS[(key >>> 8) % FIN_GLYPHS.length];
         else {
@@ -707,14 +762,20 @@ export class AsciiRenderer {
         }
       }
       ctx.fillStyle = block;
-      ctx.fillRect(x + 1, y + 1, cw - 1, ch - 1);
-      ctx.fillStyle = ink;
-      ctx.fillText(glyph, cx, cy);
+      ctx.fillRect(x + gap, y + gap, cw - gap, ch - gap);
+      if (drawGlyphs) {
+        ctx.fillStyle = ink;
+        ctx.fillText(glyph, cx, cy);
+      } else if (flag === F_EYE) {
+        ctx.fillStyle = "#c8ccd6";
+        ctx.fillRect(x + Math.floor(cw * 0.25), y + Math.floor(ch * 0.25), Math.max(1, cw - 2), Math.max(1, ch - 2));
+      }
     }
   }
 
   private drawInk() {
     const { ctx, ink, cols, cw, ch } = this;
+    const drawGlyphs = cw >= 5;
     for (let i = 0; i < ink.length; i++) {
       const v = ink[i];
       if (v < 0.06) continue;
@@ -723,8 +784,10 @@ export class AsciiRenderer {
       const y = ((i / cols) | 0) * ch;
       ctx.fillStyle = `rgba(6,3,12,${a.toFixed(2)})`;
       ctx.fillRect(x, y, cw, ch);
-      ctx.fillStyle = `rgba(80,50,100,${(a * 0.7).toFixed(2)})`;
-      ctx.fillText("%&@"[i % 3], x + cw / 2, y + ch / 2 + 1);
+      if (drawGlyphs) {
+        ctx.fillStyle = `rgba(80,50,100,${(a * 0.7).toFixed(2)})`;
+        ctx.fillText("%&@"[i % 3], x + cw / 2, y + ch / 2 + 1);
+      }
     }
   }
 
@@ -753,7 +816,7 @@ export class AsciiRenderer {
   /** Corner caption, plus a label naming whatever the pointer is over and what it's doing. */
   private drawHud(world: World) {
     const { ctx, cw, ch, cols, rows, cOwner, fishStamp, fishOwner, frameId, locale } = this;
-    const size = Math.max(11, Math.round(ch * 0.66));
+    const size = clamp(Math.round(ch * 0.66), 11, 15);
     ctx.font = `600 ${size}px ${this.fontFamily}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
@@ -784,11 +847,13 @@ export class AsciiRenderer {
           const i = r * cols + c;
           if (cOwner[i]) {
             const cr = world.creatures[cOwner[i] - 1];
+            if (!cr) continue;
             const name = translateAnimalName(DEFS[cr.kind].name, locale);
             const state = translateBehaviorState(cr.state, locale);
             label = `${name} · ${state}`;
           } else if (fishStamp[i] === frameId) {
             const f = world.fish[fishOwner[i]];
+            if (!f) continue;
             const sp = SPECIES[f.species];
             const name = translateAnimalName(sp.name, locale);
             const rawState = f.alarm > 0.5 ? "fleeing" : sp.glow || sp.name === "Krill" ? "migrating with the light" : "schooling";

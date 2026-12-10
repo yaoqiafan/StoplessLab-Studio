@@ -4,8 +4,14 @@ import { OceanEngine } from './engine';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 
 export interface AsciiDeepSeaCanvasProps {
-  /** undefined 表示完整 20 物种；否则仅生成指定大型海洋生物（鱼群始终游动） */
+  /** 兼容模式：undefined 表示完整 20 物种；否则仅生成指定物种（当未传 speciesCounts 时生效） */
   only?: readonly Kind[];
+  /** 精细物种数量表：支持实时增量增删同物种数量，不重置其它正在游动的生物 */
+  speciesCounts?: Partial<Record<Kind, number>>;
+  /** 鱼群数量（null / undefined = 按画布面积自动适配，0–400 = 手动数量） */
+  fishCount?: number | null;
+  /** 像素格宽度（null / undefined = 自适应 7–11px，6–18 = 手动像素格大小） */
+  cellSize?: number | null;
   locale?: OceanLocale;
   timeMode?: OceanTimeMode;
   daySpeed?: number;
@@ -19,6 +25,9 @@ export interface AsciiDeepSeaCanvasProps {
 
 export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   only,
+  speciesCounts,
+  fishCount = null,
+  cellSize = null,
   locale = 'zh',
   timeMode = 'auto',
   daySpeed = 1,
@@ -34,16 +43,21 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   const onPhaseRef = useRef(onPhaseChange);
   onPhaseRef.current = onPhaseChange;
 
-  const rosterKey = useMemo(() => {
+  // 仅当只用旧式 `only` 模式且名单变化时重建；使用 `speciesCounts` 时全量就地增量更新，不重建引擎
+  const legacyOnlyKey = useMemo(() => {
+    if (speciesCounts) return '__COUNTS_MODE__';
     if (!only) return '__ALL__';
     return [...only].sort().join(',');
-  }, [only]);
+  }, [only, speciesCounts]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const engine = new OceanEngine(canvas, {
-      only: only ? [...only] : undefined,
+      only: !speciesCounts && only ? [...only] : undefined,
+      speciesCounts,
+      fishCount,
+      cellSize,
       locale,
       timeMode,
       daySpeed,
@@ -58,9 +72,20 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       engine.destroy();
       engineRef.current = null;
     };
-    // 仅在物种清单切换时重建生态世界，其它状态均就地平滑更新
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rosterKey]);
+  }, [legacyOnlyKey]);
+
+  useEffect(() => {
+    if (speciesCounts) engineRef.current?.setSpeciesCounts(speciesCounts);
+  }, [speciesCounts]);
+
+  useEffect(() => {
+    engineRef.current?.setFishCount(fishCount ?? null);
+  }, [fishCount]);
+
+  useEffect(() => {
+    engineRef.current?.setCellSize(cellSize ?? null);
+  }, [cellSize]);
 
   useEffect(() => {
     engineRef.current?.setLocale(locale);

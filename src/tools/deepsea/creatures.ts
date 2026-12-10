@@ -235,7 +235,7 @@ function near(w: World, c: Creature, kinds: Kind | Kind[], r: number): Creature 
   return best;
 }
 
-const offscreen = (c: Creature, w: World) => !c.alive || c.x < 0 || c.x > w.width;
+const offscreen = (c: Creature | null | undefined, w: World) => !c || !c.alive || c.x < 0 || c.x > w.width;
 
 function leader(w: World, c: Creature) {
   let best = c;
@@ -647,7 +647,8 @@ export const DEFS: Record<Kind, Def> = {
       } else {
         go(c, "carousel herding");
         const R = 150;
-        const a = w.time * 0.9 + (c.slot * TAU) / 3;
+        const podN = Math.max(1, w.creatures.filter((o) => o.alive && o.kind === "orca").length);
+        const a = w.time * 0.9 + (c.slot * TAU) / podN;
         seek(c, lead.tx + Math.cos(a) * R, lead.ty + Math.sin(a) * R * 0.7, 110);
         w.herds.push({ x: lead.tx, y: lead.ty, r: R * 1.4 });
         if (c.stateT > 5 && Math.random() < dt * 0.12) go(c, "tail-slapping the bait ball");
@@ -1217,12 +1218,13 @@ export const DEFS: Record<Kind, Def> = {
     name: "Octopus", count: 1, size: (m) => Math.max(110, m * 0.22), depth: [1, 1],
     maxPitch: 1.7, turn: 2, beat: [1, 0.02], bend: 0, fear: 0.2,
     ext: [-0.02, 1.02, 0.5], tint: [220, 100, 70], pale: [240, 190, 170], seabed: true,
-    spawn: (c, w) => {
-      const rock = w.rocks[w.rocks.length - 1];
-      c.x = rock ? rock.x + rock.w * 0.6 : w.width * 0.3;
+    spawn: (c, w, i) => {
+      const rock = w.rocks.length ? w.rocks[(w.rocks.length - 1 - (i % w.rocks.length) + w.rocks.length) % w.rocks.length] : undefined;
+      const spread = i === 0 ? 0.6 : 0.4 + ((i * 0.37) % 0.6);
+      c.x = rock ? clamp(rock.x + (i % 2 === 0 ? 1 : -1) * rock.w * spread, 60, w.width - 60) : rand(0.15, 0.85) * w.width;
       c.y = w.floorAt(c.x) - c.L * 0.47;
       c.pitch = HALF_PI;
-      c.dir = Math.random() < 0.5 ? 1 : -1;
+      c.dir = i % 2 === 0 ? 1 : -1;
       go(c, "crawling");
     },
     think(c, w, dt) {
@@ -1389,10 +1391,11 @@ export const DEFS: Record<Kind, Def> = {
     name: "Moray eel", count: 1, size: (m) => Math.max(160, m * 0.3), depth: [1, 1],
     maxPitch: 1, turn: 1, beat: [1.6, 0], bend: 0, fear: 0.3,
     ext: [-0.02, 1.02, 0.12], tint: [140, 150, 70], seabed: true,
-    spawn: (c, w) => {
-      const rock = w.rocks.reduce((a, b) => (b.h > a.h ? b : a), w.rocks[0]);
-      const side = Math.random() < 0.5 ? -1 : 1;
-      c.homeX = rock.x + side * rock.w * 0.28;
+    spawn: (c, w, i) => {
+      const sortedRocks = [...w.rocks].sort((a, b) => b.h - a.h);
+      const rock = sortedRocks[i % Math.max(1, sortedRocks.length)];
+      const side = i % 2 === 0 ? (Math.random() < 0.5 ? -1 : 1) : 1;
+      c.homeX = rock ? rock.x + side * rock.w * (0.24 + ((i * 0.08) % 0.2)) : rand(0.2, 0.8) * w.width;
       c.homeY = w.floorAt(c.homeX) + 14;
       c.face = c.faceWant = side;
       c.open = 0.35;

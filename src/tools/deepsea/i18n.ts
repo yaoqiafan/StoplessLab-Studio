@@ -14,26 +14,42 @@ export interface CreatureMeta {
   nameZh: string;
   nameEn: string;
   zone: 'pelagic' | 'midwater' | 'seabed';
+  defaultCount: number;
+  maxCount: number;
 }
 
 export const CREATURE_CATALOG: readonly CreatureMeta[] = [
-  { kind: 'sperm', emoji: '🐋', nameZh: '抹香鲸', nameEn: 'Sperm whale', zone: 'pelagic' },
-  { kind: 'humpback', emoji: '🐳', nameZh: '座头鲸', nameEn: 'Humpback whale', zone: 'pelagic' },
-  { kind: 'orca', emoji: '🖤', nameZh: '虎鲸群', nameEn: 'Orca', zone: 'pelagic' },
-  { kind: 'dolphin', emoji: '🐬', nameZh: '宽吻海豚', nameEn: 'Bottlenose dolphin', zone: 'pelagic' },
-  { kind: 'white', emoji: '🦈', nameZh: '大白鲨', nameEn: 'Great white shark', zone: 'pelagic' },
-  { kind: 'hammer', emoji: '🔨', nameZh: '双髻鲨', nameEn: 'Hammerhead shark', zone: 'pelagic' },
-  { kind: 'sword', emoji: '🗡️', nameZh: '剑鱼', nameEn: 'Swordfish', zone: 'midwater' },
-  { kind: 'manta', emoji: '🪽', nameZh: '蝠鲼', nameEn: 'Manta ray', zone: 'midwater' },
-  { kind: 'turtle', emoji: '🐢', nameZh: '海龟', nameEn: 'Sea turtle', zone: 'midwater' },
-  { kind: 'squid', emoji: '🦑', nameZh: '大王乌贼', nameEn: 'Giant squid', zone: 'midwater' },
-  { kind: 'jelly', emoji: '🪼', nameZh: '海月水母', nameEn: 'Moon jellyfish', zone: 'midwater' },
-  { kind: 'angler', emoji: '🎣', nameZh: '鮟鱇鱼', nameEn: 'Anglerfish', zone: 'seabed' },
-  { kind: 'octopus', emoji: '🐙', nameZh: '章鱼', nameEn: 'Octopus', zone: 'seabed' },
-  { kind: 'moray', emoji: '🐍', nameZh: '海鳗', nameEn: 'Moray eel', zone: 'seabed' },
-  { kind: 'seahorse', emoji: '🌿', nameZh: '海马', nameEn: 'Seahorse', zone: 'seabed' },
-  { kind: 'crab', emoji: '🦀', nameZh: '螃蟹', nameEn: 'Crab', zone: 'seabed' },
+  { kind: 'sperm', emoji: '🐋', nameZh: '抹香鲸', nameEn: 'Sperm whale', zone: 'pelagic', defaultCount: 1, maxCount: 6 },
+  { kind: 'humpback', emoji: '🐳', nameZh: '座头鲸', nameEn: 'Humpback whale', zone: 'pelagic', defaultCount: 1, maxCount: 6 },
+  { kind: 'orca', emoji: '🖤', nameZh: '虎鲸', nameEn: 'Orca', zone: 'pelagic', defaultCount: 3, maxCount: 10 },
+  { kind: 'dolphin', emoji: '🐬', nameZh: '宽吻海豚', nameEn: 'Bottlenose dolphin', zone: 'pelagic', defaultCount: 4, maxCount: 12 },
+  { kind: 'white', emoji: '🦈', nameZh: '大白鲨', nameEn: 'Great white shark', zone: 'pelagic', defaultCount: 1, maxCount: 8 },
+  { kind: 'hammer', emoji: '🔨', nameZh: '双髻鲨', nameEn: 'Hammerhead shark', zone: 'pelagic', defaultCount: 2, maxCount: 10 },
+  { kind: 'sword', emoji: '🗡️', nameZh: '剑鱼', nameEn: 'Swordfish', zone: 'midwater', defaultCount: 1, maxCount: 8 },
+  { kind: 'manta', emoji: '🪽', nameZh: '蝠鲼', nameEn: 'Manta ray', zone: 'midwater', defaultCount: 1, maxCount: 8 },
+  { kind: 'turtle', emoji: '🐢', nameZh: '海龟', nameEn: 'Sea turtle', zone: 'midwater', defaultCount: 1, maxCount: 10 },
+  { kind: 'squid', emoji: '🦑', nameZh: '大王乌贼', nameEn: 'Giant squid', zone: 'midwater', defaultCount: 1, maxCount: 8 },
+  { kind: 'jelly', emoji: '🪼', nameZh: '海月水母', nameEn: 'Moon jellyfish', zone: 'midwater', defaultCount: 6, maxCount: 20 },
+  { kind: 'angler', emoji: '🎣', nameZh: '鮟鱇鱼', nameEn: 'Anglerfish', zone: 'seabed', defaultCount: 1, maxCount: 8 },
+  { kind: 'octopus', emoji: '🐙', nameZh: '章鱼', nameEn: 'Octopus', zone: 'seabed', defaultCount: 1, maxCount: 8 },
+  { kind: 'moray', emoji: '🐍', nameZh: '海鳗', nameEn: 'Moray eel', zone: 'seabed', defaultCount: 1, maxCount: 8 },
+  { kind: 'seahorse', emoji: '🌿', nameZh: '海马', nameEn: 'Seahorse', zone: 'seabed', defaultCount: 2, maxCount: 16 },
+  { kind: 'crab', emoji: '🦀', nameZh: '螃蟹', nameEn: 'Crab', zone: 'seabed', defaultCount: 3, maxCount: 16 },
 ];
+
+export type SpeciesCounts = Record<Kind, number>;
+
+export const DEFAULT_SPECIES_COUNTS: SpeciesCounts = Object.fromEntries(
+  CREATURE_CATALOG.map((c) => [c.kind, c.defaultCount]),
+) as SpeciesCounts;
+
+export function buildPresetCounts(only?: readonly Kind[]): SpeciesCounts {
+  if (!only) return { ...DEFAULT_SPECIES_COUNTS };
+  const allow = new Set<Kind>(only);
+  return Object.fromEntries(
+    CREATURE_CATALOG.map((c) => [c.kind, allow.has(c.kind) ? c.defaultCount : 0]),
+  ) as SpeciesCounts;
+}
 
 export interface OceanPreset {
   id: string;
