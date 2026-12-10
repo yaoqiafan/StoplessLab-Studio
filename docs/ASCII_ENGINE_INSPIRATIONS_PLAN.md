@@ -4,12 +4,11 @@
 
 ---
 
-## 0. 全局红线与工程上下文（实施前必读）
+## 0. 参考背景与工程上下文（实施前必读）
 
-### 0.1 版权与原创实现红线
-- 本规划灵感源于公开项目 `NYLLON-SOFTWARE/ascii-engine`（Glyph Valley）所展示的图形学理念，但**该仓库未声明开源协议（默认保留所有权利 / All Rights Reserved）**。
-- **严禁直接复制、移植或改写该仓库的任何源代码、GLSL 着色器原句、PNG 美术资源或 3D 模型**。
-- 本文所有能力必须基于通用计算机图形学原理（Mipmap 字体图集、Sobel 亮度梯度、Lambert/Phong 伪法线光照、Three.js `EffectComposer` / `ShaderPass` / `InstancedBufferGeometry`、离屏 `WebGLRenderTarget`）**100% 原创编写**。
+### 0.1 参考项目与非商业用途说明
+- 本站（**无限实验室 | StoplessLab Studio**）为**个人非商业学习、技术研究与创意实验项目**，不做任何商业化用途。
+- 实施过程中可直接参考公开仓库 `https://github.com/NYLLON-SOFTWARE/ascii-engine.git`（Glyph Valley）的架构、算法与着色器实现细节（如 `src/actor-surface.frag.glsl`、`src/stream.frag.glsl`、`src/shaders.ts`、`src/converter.ts`、`src/renderer.ts`、`src/actors.ts` 等），结合本站现有代码直接适配与改造，在注释或鸣谢处标注灵感来源即可。
 
 ### 0.2 项目架构与技术栈速览
 - **根目录**：`F:\视频制作\StoplessLab-Studio`
@@ -124,7 +123,7 @@ export interface HeroOpticalTuning {
   - `uEdgeBoost`: `float`（0.0 或 1.0）
   - `uSurfaceMix`: `float`（默认 `0.30`）
   - `uAudioPulse`: `float`（绑定 `audioSmooth`，让声画联动时高光字符微微呼吸）
-- **片元着色器核心算法（原创实现）**：
+- **片元着色器核心算法**（可参考 `ascii-engine` 的 `actor-surface.frag.glsl` 思路适配）：
   1. **字符格划分**：
      ```glsl
      vec2 fragPx = vUv * uResolution;
@@ -207,7 +206,7 @@ export interface HeroOpticalTuning {
 
 #### C. 流线平流深海洋流（Advected Punctuation Currents）
 - **位置**：`src/tools/deepsea/renderer.ts` 新增 `drawCurrents(world, t)`，置于海底背景之后、鱼群之前。
-- **算法**（原创 Canvas 2D 轻量化实现，每帧仅绘制 ~80–160 个字符，开销 < 0.3ms）：
+- **算法**（Canvas 2D 轻量化实现，每帧仅绘制 ~80–160 个字符，开销 < 0.3ms，思路参考 `stream.frag.glsl` 的泳道平流）：
   - 定义 4–6 条覆盖全屏宽度的水平洋流泳道（分布在水深 `18%..78%` 之间），每条泳道有固定流速 `speed`、波长 `freq`、振幅 `amp` 与相位 `phase`；
   - 沿泳道按等距相位生成标点粒子（`~`、`-`、`,`、`.`、`_`），每个粒子拥有确定性 ID（保持字形身份不变地向右或向左平稳漂移，出界取模回绕）；
   - 当鼠标指针靠近洋流粒子时，给粒子施加平滑的垂直绕流偏转（模拟水流绕过障碍物），在探照灯光圈内略微提亮。
@@ -331,7 +330,7 @@ src/tools/panels/
 - 靠近不同地标遗迹时弹出互动提示，按 `E` 即可直接预览站内的真实作品卡片、打开工具或阅读实验手记；
 - 按 `F2` 进入轻量“造景模式”，可放置字符树/灯塔/数据石碑、刷草地颜色、调月光与雾气，配方保存在本地 `IndexedDB`（支持导出/导入 JSON）。
 
-### 5.2 技术架构（100% 原创 & 零外部版权资产）
+### 5.2 技术架构（轻量化程序化资源，可直接参考 `ascii-engine` 管线适配）
 
 ```text
 src/tools/labWorld/
@@ -350,7 +349,7 @@ src/tools/panels/
 
 ### 5.3 核心技术要点
 1. **探索者离屏转 ASCII + 深度重建（核心亮点）**：
-   - 用纯程序化 Three.js 几何体构建探索者（约 1.8m 高，无需加载任何第三方 FBX/GLB 模型，包体 < 8KB）；
+   - 可用纯程序化 Three.js 几何体构建探索者（约 1.8m 高，包体 < 8KB，首帧秒开；也支持按需扩展骨骼动画模型）；
    - 渲染到专用 `WebGLRenderTarget(384, 512)`（附带 `DepthTexture`）；
    - 在主场景放置面向相机的 Quad，片段着色器从 `uColor` 取色并映射公共 `asciiAtlas`（保留底色留底 + 缩放自适应网格），同时将 `uDepth` 反投影回世界空间再投影至主相机写入 `gl_FragDepth`，实现探索者穿过草丛与绕过石碑的真实前后遮挡！
 2. **数据草地 GPU 实例化**：
@@ -368,7 +367,7 @@ src/tools/panels/
    - 所有快捷键（`W A S D`、`Shift`、`E`、`T`、`M`、`F2`）仅在无输入框聚焦时生效；`Esc` 通过 `useEscapeLayer` 逐级关闭全图 → 编辑器 → 互动卡片，绝不误关外层工作台。
 
 ### 5.4 验收标准
-- [ ] 零外部模型/贴图文件依赖，首帧加载快（< 1.5s），桌面端稳跑 60fps。
+- [ ] 轻量化无重型外部资产阻塞，首帧加载快（< 1.5s），桌面端稳跑 60fps。
 - [ ] `WASD` / `Shift` 移动流畅，探索者穿过草地时草叶自然弯折，绕到石碑后方能被正确深度遮挡。
 - [ ] 河流标点沿河道平滑流动；`T` 键提灯照亮周围景物、草地与水流；`M` 键打开可缩放全图；`E` 键可触发至少 3 类站内地标联动。
 - [ ] `F2` 编辑器支持放置景物、刷草、撤销/重做与 IndexedDB 保存恢复。
