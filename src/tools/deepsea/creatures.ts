@@ -10,7 +10,7 @@
  *
  * The state string doubles as the hover label, so it reads as plain English.
  */
-import { angleDiff, clamp, hash3, inTriangle as tri, rand, TAU } from "./math";
+import { angleDiff, clamp, hash3, inTriangle as tri, ouStep, rand, TAU } from "./math";
 import type { Fish, World } from "./world";
 
 export type Kind =
@@ -39,6 +39,19 @@ export interface Creature {
   dir: 1 | -1;
   /** −1 facing left … 1 facing right; passes through 0 while turning, which foreshortens the body. */
   face: number;
+  /**
+   * Yaw in the depth plane: 0 = facing right, π = facing left, π/2 = nose toward the viewer.
+   * face = cos(yaw). A side-view U-turn is a yaw turn, so horizontal speed follows cos(yaw).
+   */
+  yaw: number;
+  /** Forward swimming speed along the body's horizontal axis (px/s); slightly negative = sculling backwards. */
+  u: number;
+  /** Rate of change of `wander` (smooth Ornstein–Uhlenbeck drift). */
+  wanderV: number;
+  /** Smoothed spine curvature × body length; bends the body along its climb/dive arc. */
+  bendK: number;
+  /** How long a (weak) wish to reverse has persisted; animals commit to a turn, they don't dither. */
+  turnHold: number;
   faceWant: number;
   faceLock: boolean;
   /** Nose-up angle, radians. */
@@ -108,7 +121,7 @@ export interface Def {
 export function makeCreature(kind: Kind, id: number, slot: number): Creature {
   return {
     id, kind, alive: true, respawnAt: 0, x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, accel: 1,
-    L: 100, dir: 1, face: 1, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
+    L: 100, dir: 1, face: 1, yaw: 0, u: 0, wanderV: 0, bendK: 0, turnHold: 0, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
   };
@@ -116,19 +129,83 @@ export function makeCreature(kind: Kind, id: number, slot: number): Creature {
 
 // ── physics ────────────────────────────────────────────────────────────
 
+/** Animals whose speed visibly pulses with each tail beat (jets, bells and walkers have their own rhythm). */
+const PULSE_FREE = new Set<Kind>(["jelly", "squid", "octopus", "moray", "angler", "seahorse", "crab"]);
+
+/**
+ * Heavier animals answer their own intentions more slowly: response time scales with
+ * √(body length / screen), so a sperm whale leans into a turn while a dolphin darts.
+ */
+function massScale(c: Creature, w: World) {
+  const ref = Math.min(w.width, w.height) || 600;
+  return clamp(Math.sqrt(c.L / ref / 0.3), 0.8, 1.45);
+}
+
 export function integrate(c: Creature, def: Def, w: World, dt: number) {
   // Whatever a behaviour wants, nobody strays far beyond the edges (chases and escapes included).
   const m = c.L * 1.2 + 60;
-  if (c.x < -m) c.dvx = Math.abs(c.dvx) + 30;
-  else if (c.x > w.width + m) c.dvx = -Math.abs(c.dvx) - 30;
-  const k = Math.min(1, dt * c.accel);
-  c.vx += (c.dvx - c.vx) * k;
-  c.vy += (c.dvy - c.vy) * k;
-  c.x += c.vx * dt;
-  c.y += c.vy * dt;
-  if (!c.faceLock && Math.abs(c.vx) > 4) c.faceWant = (c.vx > 0 ? 1 : -1) * (c.reverse ? -1 : 1);
-  const turn = def.turn * dt;
-  c.face += clamp(c.faceWant - c.face, -turn, turn);
+  // `dir` is turned inward too, so cruising behaviours don't immediately steer back out (edge ping-pong).
+  if (c.x < -m) {
+    c.dvx = Math.abs(c.dvx) + 30;
+    c.dir = 1;
+  } else if (c.x > w.width + m) {
+    c.dvx = -Math.abs(c.dvx) - 30;
+    c.dir = -1;
+  }
+  const k = Math.min(1, (dt * c.accel) / massScale(c, w));
+  const pitchBefore = c.pitch;
+
+  if (c.faceLock || def.sprite) {
+    // Behaviours that pose the body themselves (and the hand-drawn sprites) keep the
+    // original direct model: velocity eases toward the wish, facing follows separately.
+    c.vx += (c.dvx - c.vx) * k;
+    c.vy += (c.dvy - c.vy) * k;
+    if (!c.faceLock && Math.abs(c.vx) > 4) c.faceWant = (c.vx > 0 ? 1 : -1) * (c.reverse ? -1 : 1);
+    const turn = def.turn * dt;
+    c.face += clamp(c.faceWant - c.face, -turn, turn);
+    c.yaw = Math.acos(clamp(c.face, -1, 1));
+    c.u = Math.abs(c.vx);
+  } else {
+    // A behaviour (or respawn) may have set `face` directly: adopt it.
+    if (Math.abs(Math.cos(c.yaw) - c.face) > 0.05) c.yaw = Math.acos(clamp(c.face, -1, 1));
+    const travel = c.reverse ? -1 : 1; // body axis vs. direction of travel
+    // Small corrections behind the animal are sculled backwards (pectoral fins) instead of
+    // turning round; only a wish beyond that triggers a turn. Damps station-keeping loops.
+    const backMax = Math.min(25, c.L * 0.12);
+    const want = (c.dvx > 0 ? 1 : -1) * travel;
+    if (Math.abs(c.dvx) > Math.max(4, backMax) && want !== Math.sign(c.faceWant)) {
+      // A strong reversal (or a behaviour flipping `reverse`) turns at once; a weak one has to
+      // persist first, so an animal hovering over a target doesn't keep starting and aborting turns.
+      c.turnHold += dt;
+      if (c.turnHold > 0.3 || Math.abs(c.dvx) > Math.max(45, c.u * 0.5 + 25)) {
+        c.faceWant = want;
+        c.turnHold = 0;
+      }
+    } else {
+      c.turnHold = 0;
+    }
+    // Turning is a yaw through nose-on (the existing foreshortening); same top rate as before.
+    const targetYaw = c.faceWant >= 0 ? 0 : Math.PI;
+    const maxYaw = def.turn * HALF_PI * dt;
+    c.yaw += clamp(targetYaw - c.yaw, -maxYaw, maxYaw);
+    c.face = Math.cos(c.yaw);
+    // Thrust only along the body. The speed it aims for is the part of the wish that lies ahead:
+    // an animal that wants to go back first brakes; once committed it keeps ~⅓ speed through the
+    // yaw (the turning arc), so its screen-x speed eases through zero instead of sliding backwards.
+    const along = c.dvx * (c.face >= 0 ? 1 : -1) * travel;
+    const turning = Math.abs(targetYaw - c.yaw) > 0.05;
+    const uTarget = turning ? Math.max(along, Math.abs(c.dvx) * 0.35) : Math.max(-backMax, along);
+    c.u += (uTarget - c.u) * k;
+    c.vx = c.u * c.face * travel;
+    c.vy += (c.dvy - c.vy) * k;
+  }
+
+  c.phase += dt * (def.beat[0] + Math.hypot(c.vx, c.vy) * def.beat[1]);
+  // Each tail stroke is a push: speed swells and ebbs at twice the beat frequency.
+  const pulse = PULSE_FREE.has(c.kind) ? 1 : 1 + (0.07 / massScale(c, w)) * Math.sin(c.phase * 2);
+  c.x += c.vx * dt * pulse;
+  c.y += c.vy * dt * pulse;
+
   const speed = Math.hypot(c.vx, c.vy);
   if (!c.pitchLock && speed > 3) {
     let p = Math.atan2(-c.vy, Math.abs(c.vx));
@@ -136,7 +213,15 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
     p = clamp(p, -def.maxPitch, def.maxPitch);
     c.pitch += angleDiff(c.pitch, p) * Math.min(1, dt * 2.2);
   }
-  c.phase += dt * (def.beat[0] + speed * def.beat[1]);
+  // Spine curvature from how fast the nose is rising or falling along the path.
+  let bendTarget = 0;
+  if (!c.pitchLock && !c.reverse && !def.sprite && speed > 6) {
+    // κ = dθ/ds; the speed floor (half a body length per second) keeps hovering animals from
+    // reading a tiny path radius out of a slow pitch change.
+    bendTarget = clamp((((c.pitch - pitchBefore) / dt) / Math.max(speed, c.L * 0.5)) * c.L, -0.6, 0.6);
+  }
+  c.bendK += (bendTarget - c.bendK) * Math.min(1, dt * 4);
+
   if (!def.seabed) {
     const floor = w.floorAt(c.x) - c.L * 0.16 - 8;
     if (c.y > floor) {
@@ -150,6 +235,19 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   }
 }
 
+/**
+ * Smooth wander in [−1, 1]: an Ornstein–Uhlenbeck drift on its rate of change, so climbs,
+ * dives and drifts ease in and out instead of flickering. `rate` keeps the old call sites' scale.
+ */
+function smoothWander(c: Creature, dt: number, rate: number) {
+  c.wanderV = ouStep(c.wanderV, dt, 0.6, rate * 0.09);
+  c.wander += c.wanderV * dt;
+  if (c.wander > 1 || c.wander < -1) {
+    c.wander = clamp(c.wander, -1, 1);
+    c.wanderV = -c.wanderV * 0.5;
+  }
+}
+
 export function respawn(c: Creature, w: World) {
   const def = DEFS[c.kind];
   Object.assign(c, { alive: true, state: "", stateT: 0, open: 0, aux: 0, camo: 0, target: null, hunger: 0.3, reverse: false });
@@ -159,6 +257,8 @@ export function respawn(c: Creature, w: World) {
     c.dir = Math.random() < 0.5 ? 1 : -1;
     c.x = c.dir > 0 ? -c.L * 0.5 : w.width + c.L * 0.5;
     c.face = c.faceWant = c.dir;
+    c.yaw = c.dir > 0 ? 0 : Math.PI;
+    c.u = 20;
     c.vx = c.dir * 20;
   }
 }
@@ -200,7 +300,7 @@ function flee(c: Creature, x: number, y: number, speed: number) {
 
 /** Level cruising with a slowly drifting climb/descent. */
 function cruise(c: Creature, dt: number, speed: number, climb = 0.3) {
-  c.wander = clamp(c.wander + (Math.random() - 0.5) * dt * 1.4, -1, 1);
+  smoothWander(c, dt, 1.4);
   c.dvx = c.dir * speed * Math.cos(c.wander * climb);
   c.dvy = speed * Math.sin(c.wander * climb);
 }
@@ -689,6 +789,7 @@ export const DEFS: Record<Kind, Def> = {
     think(c, w, dt) {
       const lead = leader(w, c);
       c.accel = 1.5;
+      c.faceLock = false;
       if (lead === c) {
         c.hunger = Math.min(1, c.hunger + dt * 0.03);
         c.modeT += dt;
@@ -737,6 +838,9 @@ export const DEFS: Record<Kind, Def> = {
         const ty = headY(wh) + 30 - c.slot * 18;
         c.dvx = wh.vx + (tx - c.x) * 1.2;
         c.dvy = wh.vy + (ty - c.y) * 1.2;
+        // Bow-riders hold the whale's heading and trim position with speed, never by turning.
+        c.faceLock = true;
+        c.faceWant = wh.face >= 0 ? 1 : -1;
       } else if (lead.mode === 3) {
         go(c, "herding fish to hunt");
         if (lead === c && c.timer <= 0) {
@@ -1168,7 +1272,7 @@ export const DEFS: Record<Kind, Def> = {
           c.reverse = false;
           c.open = Math.max(0, c.open - dt * 2);
           roam(c, w, c.L * 0.5, dt, 0.03);
-          c.wander = clamp(c.wander + (Math.random() - 0.5) * dt, -1, 1);
+          smoothWander(c, dt, 1);
           c.dvx = c.dir * (10 + 70 * c.aux);
           c.dvy = c.wander * 10;
           band(c, w, 0.5, 0.88);
@@ -1349,7 +1453,7 @@ export const DEFS: Record<Kind, Def> = {
       const period = 2.4 + (c.id % 3) * 0.5;
       const ph = (c.home % period) / period;
       c.aux = ph < 0.3 ? Math.sin((ph / 0.3) * Math.PI) : 0;
-      c.wander = clamp(c.wander + (Math.random() - 0.5) * dt * 0.6, -1, 1);
+      smoothWander(c, dt, 0.6);
       const fl = w.floorAt(c.x);
       const tilt = c.y > fl * 0.75 ? 0 : c.wander * 0.5;
       c.pitch = HALF_PI - tilt;
@@ -1476,7 +1580,7 @@ export const DEFS: Record<Kind, Def> = {
     think(c, w, dt) {
       c.accel = 0.5;
       c.faceLock = true;
-      c.wander = clamp(c.wander + (Math.random() - 0.5) * dt * 0.5, -1, 1);
+      smoothWander(c, dt, 0.5);
       if (c.x < 60) c.wander = Math.abs(c.wander);
       else if (c.x > w.width - 60) c.wander = -Math.abs(c.wander);
       c.dvx = c.wander * 6;

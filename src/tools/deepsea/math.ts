@@ -8,6 +8,22 @@ export const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 export const randInt = (lo: number, hi: number) =>
   Math.floor(rand(lo, hi + 1));
 
+/** Standard normal sample (Box–Muller). */
+export function randn() {
+  const u = 1 - Math.random();
+  const v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v);
+}
+
+/**
+ * One Euler–Maruyama step of an Ornstein–Uhlenbeck process: a random value that drifts
+ * smoothly and keeps returning toward 0. `theta` = pull-back rate (1/s), `sigma` = noise.
+ * Used instead of per-frame white noise so animals "change their mind" gradually.
+ */
+export function ouStep(x: number, dt: number, theta: number, sigma: number) {
+  return x - x * theta * dt + sigma * Math.sqrt(dt) * randn();
+}
+
 export function smoothstep(e0: number, e1: number, x: number) {
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);

@@ -12,7 +12,7 @@
  * from, herding points that pack fish into bait balls, anglerfish lures, ink,
  * bubbles and food scraps that sink to the scavengers below.
  */
-import { angleDiff, clamp, current, lerp, noise1, rand, randInt, TAU } from "./math";
+import { angleDiff, clamp, current, lerp, noise1, ouStep, rand, randInt, TAU } from "./math";
 import { KRILL, pickSpecies, SPECIES } from "./species";
 import { DEFS, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
 import type { OceanPhase, OceanTimeMode } from "./i18n";
@@ -35,6 +35,9 @@ export interface Fish {
   millDir: 1 | -1;
   /** This school's offset from the species' preferred depth. */
   band: number;
+  /** Smooth (Ornstein–Uhlenbeck) wander force, replacing per-frame white-noise jitter. */
+  jx: number;
+  jy: number;
 }
 
 export interface WorldEvent {
@@ -296,7 +299,7 @@ export class World {
           vx: Math.cos(dir) * sp.cruise,
           vy: Math.sin(dir) * sp.cruise,
           species, alarm: 0, alive: true, respawnAt: 0, phase: rand(0, TAU), turn: 0,
-          depth: rand(0.55, 1), millDir, band,
+          depth: rand(0.55, 1), millDir, band, jx: 0, jy: 0,
         });
       }
     }
@@ -758,8 +761,11 @@ export class World {
       else if (f.y > floor - 24) ay -= (f.y - (floor - 24)) * 12;
 
       current(f.x, f.y, time, cur);
-      ax += cur.x * 0.5 + (Math.random() - 0.5) * sp.jitter;
-      ay += cur.y * 0.5 + (Math.random() - 0.5) * sp.jitter;
+      // Correlated wander (~0.8 s memory): fish meander gently instead of twitching.
+      f.jx = ouStep(f.jx, dt, 1.25, sp.jitter * 0.55);
+      f.jy = ouStep(f.jy, dt, 1.25, sp.jitter * 0.4);
+      ax += cur.x * 0.5 + f.jx;
+      ay += cur.y * 0.5 + f.jy;
       ay -= f.vy * sp.verticalDrag * (1 - 0.7 * f.alarm);
 
       const preferred = sp.cruise * (1 + 1.3 * f.alarm);
@@ -778,7 +784,16 @@ export class World {
         f.vx *= sp.minSpeed / s;
         f.vy *= sp.minSpeed / s;
       }
-      f.turn += (angleDiff(before, Math.atan2(f.vy, f.vx)) / dt - f.turn) * Math.min(1, dt * 8);
+      // Bodies can't pivot instantly: cap the turn rate (calm cruising vs. a startle C-start).
+      let turned = angleDiff(before, Math.atan2(f.vy, f.vx));
+      const maxTurn = (3.2 + 9 * f.alarm) * dt;
+      if (Math.abs(turned) > maxTurn) {
+        turned = turned > 0 ? maxTurn : -maxTurn;
+        const sNow = Math.hypot(f.vx, f.vy);
+        f.vx = Math.cos(before + turned) * sNow;
+        f.vy = Math.sin(before + turned) * sNow;
+      }
+      f.turn += (turned / dt - f.turn) * Math.min(1, dt * 8);
       f.phase += dt * (7 + Math.hypot(f.vx, f.vy) * 0.12);
       f.x = clamp(f.x + f.vx * dt, -60, W + 60);
       f.y = clamp(f.y + f.vy * dt, -60, H + 60);

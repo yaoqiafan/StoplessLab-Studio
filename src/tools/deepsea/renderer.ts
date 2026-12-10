@@ -145,6 +145,7 @@ export class AsciiRenderer {
   /** 本帧探照灯状态（CSS 像素坐标）；radius = 0 表示无探照灯 */
   private spot = { x: 0, y: 0, radius: 0, gain: 0, rgb: [0, 0, 0] as [number, number, number] };
   private spotCanvas: HTMLCanvasElement | null = null;
+  private debugMotion = false;
   private fishStamp = new Uint32Array(0);
   private fishOwner = new Int32Array(0);
   private frameId = 0;
@@ -272,6 +273,7 @@ export class AsciiRenderer {
     this.drawCreatures(world, t);
     this.drawInk();
     this.drawHeat();
+    if (this.debugMotion) this.drawMotionDebug(world);
     this.drawHud(world);
   }
 
@@ -449,6 +451,8 @@ export class AsciiRenderer {
     if (c0 > c1 || r0 > r1) return;
 
     const bend = def.bend;
+    // Spine follows the climb/dive arc: both ends sit toward the centre of curvature.
+    const spine = c.bendK * 0.5;
     const sample = (px: number, py: number) => {
       const dx = px - c.x;
       const dy = py - c.y;
@@ -456,6 +460,7 @@ export class AsciiRenderer {
       let wv = (dx * ux + dy * uy) / L;
       // Whales and dolphins beat their flukes up and down.
       if (bend) wv -= bend * Math.pow(Math.max(0, s), 2.2) * Math.sin(c.phase - s * 3.5);
+      if (spine) wv -= spine * (s - 0.5) * (s - 0.5);
       this.hs = s;
       this.hw = wv;
       return shape(s, wv, c, t, out);
@@ -884,6 +889,60 @@ export class AsciiRenderer {
 
   setCurrents(on: boolean) {
     this.currents = on;
+  }
+
+  /** 运动调参叠加层（?debug=motion）：速度、朝向、前向速度、脊线弯曲 */
+  setDebugMotion(on: boolean) {
+    this.debugMotion = on;
+  }
+
+  private drawMotionDebug(world: World) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.font = `10px ${this.fontFamily}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    for (const c of world.creatures) {
+      if (!c.alive) continue;
+      // velocity (cyan), 1 s look-ahead
+      ctx.strokeStyle = "rgba(80,230,255,0.9)";
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(c.x + c.vx, c.y + c.vy);
+      ctx.stroke();
+      // desired velocity (yellow, dashed)
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(255,220,90,0.8)";
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(c.x + c.dvx, c.y + c.dvy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // body axis (magenta), length ∝ |face| to show the yaw foreshortening
+      const fx = (c.face >= 0 ? 1 : -1) * Math.cos(c.pitch) * Math.max(0.15, Math.abs(c.face));
+      const fy = -Math.sin(c.pitch);
+      ctx.strokeStyle = "rgba(255,110,220,0.9)";
+      ctx.beginPath();
+      ctx.moveTo(c.x - fx * c.L * 0.5, c.y - fy * c.L * 0.5);
+      ctx.lineTo(c.x + fx * c.L * 0.5, c.y + fy * c.L * 0.5);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(230,240,255,0.9)";
+      ctx.fillText(
+        `${c.kind} ${c.state.slice(0, 18)} u=${c.u.toFixed(0)} yaw=${((c.yaw * 180) / Math.PI).toFixed(0)}° κL=${c.bendK.toFixed(2)}`,
+        c.x + 6,
+        c.y + 6,
+      );
+    }
+    ctx.strokeStyle = "rgba(160,255,160,0.5)";
+    ctx.beginPath();
+    for (const f of world.fish) {
+      if (!f.alive) continue;
+      ctx.moveTo(f.x, f.y);
+      ctx.lineTo(f.x + f.vx * 0.25, f.y + f.vy * 0.25);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   // ── spotlight ───────────────────────────────────────────────────────
