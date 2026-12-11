@@ -89,6 +89,34 @@ function blend(dst: number, src: number, a: number) {
 
 const rgb = (r: number, g: number, b: number) => `rgb(${Math.min(255, r) | 0},${Math.min(255, g) | 0},${Math.min(255, b) | 0})`;
 
+/** Marine snow layers: depth, flake size, base alpha. */
+const SNOW_LAYERS = [
+  { z: 0.4, size: 1, a: 0.15 },
+  { z: 0.7, size: 1.6, a: 0.3 },
+  { z: 1, size: 2.4, a: 0.45 },
+];
+
+/** Fog: viewing extinction per channel (r, g, b), scaled by FOG_K × (1 − depth). */
+const SIGMA_H = [2.0, 1.2, 0.8];
+const FOG_K = 0.75;
+/** Sunlight's vertical extinction per channel down the water column, scaled by LIGHT_K. */
+const KAPPA_V = [2.4, 1.1, 0.7];
+const LIGHT_K = 0.3;
+
+/** The water's colour at height fraction f (0 surface … 1 bottom): the same ramp as paintWater(). */
+function waterColorAt(f: number, night: number): [number, number, number] {
+  const m = (a: number, b: number) => a + (b - a) * night;
+  const top = [m(16, 3), m(64, 12), m(104, 28)];
+  const mid = [m(4, 1), m(22, 6), m(44, 16)];
+  const bot = [0, 2, 6];
+  if (f < 0.45) {
+    const k = f / 0.45;
+    return [top[0] + (mid[0] - top[0]) * k, top[1] + (mid[1] - top[1]) * k, top[2] + (mid[2] - top[2]) * k];
+  }
+  const k = (f - 0.45) / 0.55;
+  return [mid[0] + (bot[0] - mid[0]) * k, mid[1] + (bot[1] - mid[1]) * k, mid[2] + (bot[2] - mid[2]) * k];
+}
+
 function mirrorLine(s: string) {
   let o = "";
   for (let i = s.length - 1; i >= 0; i--) o += MIRROR[s[i]] ?? s[i];
@@ -187,6 +215,66 @@ export class AsciiRenderer {
   private fieldImg: ImageData | null = null;
   private fieldBuf = new Uint32Array(0);
   private spriteBlob = new Float32Array(0);
+
+  // ── water fog (depth cue) ─────────────────────────────────────────────
+  // Far things fade into the water colour of their own row (warm light first), and sunlight
+  // loses red, then green, on its way down. Replaces the old "multiply toward black" dimming.
+  private fogOn = true;
+  private fogLut = new Float32Array(0); // per 4px band: fog r, g, b, light r, g, b
+  private fogT0 = 1;
+  private fogT1 = 1;
+  private fogT2 = 1;
+
+  setFog(on: boolean) {
+    this.fogOn = on;
+  }
+
+  private buildFog(world: World) {
+    const H = this.height;
+    const bins = Math.ceil(H / 4) + 1;
+    if (this.fogLut.length !== bins * 6) this.fogLut = new Float32Array(bins * 6);
+    const L = this.fogLut;
+    const n = world.night;
+    for (let b = 0; b < bins; b++) {
+      const f = clamp((b * 4) / H, 0, 1);
+      const [r, g, bl] = waterColorAt(f, n);
+      const o = b * 6;
+      L[o] = r;
+      L[o + 1] = g;
+      L[o + 2] = bl;
+      L[o + 3] = Math.exp(-KAPPA_V[0] * LIGHT_K * f);
+      L[o + 4] = Math.exp(-KAPPA_V[1] * LIGHT_K * f);
+      L[o + 5] = Math.exp(-KAPPA_V[2] * LIGHT_K * f);
+    }
+  }
+
+  /** Viewing transmittance for something at layer depth z (1 = nearest). */
+  private fogSet(z: number) {
+    const d = (1 - clamp(z, 0, 1)) * FOG_K;
+    this.fogT0 = Math.exp(-SIGMA_H[0] * d);
+    this.fogT1 = Math.exp(-SIGMA_H[1] * d);
+    this.fogT2 = Math.exp(-SIGMA_H[2] * d);
+  }
+
+  private fogPack(r: number, g: number, b: number, a: number, y: number) {
+    if (!this.fogOn) return pack(r, g, b, a);
+    const L = this.fogLut;
+    const o = clamp(Math.floor(y / 4), 0, L.length / 6 - 1) * 6;
+    const t0 = this.fogT0;
+    const t1 = this.fogT1;
+    const t2 = this.fogT2;
+    return pack(r * t0 * L[o + 3] + L[o] * (1 - t0), g * t1 * L[o + 4] + L[o + 1] * (1 - t1), b * t2 * L[o + 5] + L[o + 2] * (1 - t2), a);
+  }
+
+  private fogRgb(r: number, g: number, b: number, y: number) {
+    if (!this.fogOn) return rgb(r, g, b);
+    const L = this.fogLut;
+    const o = clamp(Math.floor(y / 4), 0, L.length / 6 - 1) * 6;
+    const t0 = this.fogT0;
+    const t1 = this.fogT1;
+    const t2 = this.fogT2;
+    return rgb(r * t0 * L[o + 3] + L[o] * (1 - t0), g * t1 * L[o + 4] + L[o + 1] * (1 - t1), b * t2 * L[o + 5] + L[o + 2] * (1 - t2));
+  }
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d", { alpha: false });
@@ -301,6 +389,7 @@ export class AsciiRenderer {
 
     this.consumeEvents(world);
     this.stepRings(dt);
+    this.buildFog(world);
     // The spotlight is needed while rasterizing: HD mode shades each pixel as it is written.
     this.updateSpot(world, t);
     this.rasterize(world, t);
@@ -313,7 +402,7 @@ export class AsciiRenderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.grid, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.drawParticles(world);
+    this.drawParticles(world, false);
 
     ctx.font = this.font;
     ctx.textAlign = "center";
@@ -332,6 +421,8 @@ export class AsciiRenderer {
       this.drawInk();
       this.drawHeat();
     }
+    // Near marine snow drifts in front of the animals.
+    this.drawParticles(world, true);
     if (this.debugMotion) this.drawMotionDebug(world);
     this.drawHud(world);
   }
@@ -473,6 +564,7 @@ export class AsciiRenderer {
       const c = creatures[idx];
       const def = DEFS[c.kind];
       const owner = idx + 1;
+      this.fogSet(c.depth);
       if (this.hdPx) {
         if (def.hd) this.rasterizeModelHd(c, def, t, owner, world.night);
         else if (def.sprite) this.stampSpriteHd(c, def, t, owner, world.night);
@@ -856,7 +948,7 @@ export class AsciiRenderer {
   /** Skin colour of one HD pixel: cylinder shading from the shape, countershading, grain, a soft sheen. */
   private skinPixel(c: Creature, def: Def, flag: number, shade: number, key: number, x: number, y: number, night: number, t: number) {
     const lit = 1 + this.spotBoost(x, y);
-    const dim = (0.55 + 0.45 * c.depth) * (1 - 0.3 * night) * (1 - 0.82 * c.camo) * lit;
+    const dim = (this.fogOn ? 1 : 0.55 + 0.45 * c.depth) * (1 - 0.3 * night) * (1 - 0.82 * c.camo) * lit;
     const [tr, tg, tb] = def.tint;
     const glowRgb = def.glow?.[c.slot % def.glow.length];
     if (flag === F_GLOW) {
@@ -867,23 +959,23 @@ export class AsciiRenderer {
       return pack(gr * k, gg * k, gb * k, (0.25 + v * 0.6) * 255);
     }
     if (flag === F_EYE) return pack(8, 8, 10);
-    if (flag === F_MOUTH) return pack(46 * dim, 12 * dim, 16 * dim);
+    if (flag === F_MOUTH) return this.fogPack(46 * dim, 12 * dim, 16 * dim, 255, y);
     // Skin grain rides with the body (key is body-anchored).
     const grain = 0.93 + ((key >>> 3) & 15) * 0.009;
     if (flag === F_PALE) {
       const [pr, pg, pb] = def.pale ?? DEFAULT_PALE;
       const k = (0.45 + 0.5 * shade) * dim * grain;
-      return pack(pr * k, pg * k, pb * k);
+      return this.fogPack(pr * k, pg * k, pb * k, 255, y);
     }
     if (flag === F_MARK) {
       const k = (0.32 + 0.4 * shade) * dim * grain;
-      return pack(tr * k * 0.75, tg * k * 0.75, tb * k * 0.75);
+      return this.fogPack(tr * k * 0.75, tg * k * 0.75, tb * k * 0.75, 255, y);
     }
     const fin = flag === F_FIN;
     const k = (fin ? 0.16 + 0.62 * shade : 0.16 + 0.84 * shade) * dim * grain;
     // Wet skin: a faint sheen along the lit crest of the back.
     const sheen = fin ? 0 : Math.max(0, shade - 0.78) * 2.2 * 60 * dim;
-    return pack(tr * k + sheen, tg * k + sheen, tb * k + sheen, fin ? 232 : 255);
+    return this.fogPack(tr * k + sheen, tg * k + sheen, tb * k + sheen, fin ? 232 : 255, y);
   }
 
   private rasterizeBodyHd(c: Creature, def: Def, t: number, owner: number, night: number) {
@@ -1056,6 +1148,7 @@ export class AsciiRenderer {
       // Tail beat: the tail tip swings across the body axis.
       const beat = Math.sin(f.phase * 3 + t * (6 + spd * 0.08)) * 0.35;
       const [r, g, b] = sp.rgb;
+      this.fogSet(sp.glow ? 1 - (1 - f.depth) * 0.5 : f.depth);
       const x0 = Math.max(0, Math.floor((f.x - len) / P));
       const x1 = Math.min(hdCols - 1, Math.floor((f.x + len) / P));
       const y0 = Math.max(0, Math.floor((f.y - len) / P));
@@ -1078,7 +1171,7 @@ export class AsciiRenderer {
             k = v * 0.7;
           }
           const i = py * hdCols + px;
-          hdBuf[i] = sp.glow ? pack(r * k + 30, g * k + 30, b * k + 30) : pack(r * k, g * k, b * k);
+          hdBuf[i] = sp.glow ? pack(r * k + 30, g * k + 30, b * k + 30) : this.fogPack(r * k, g * k, b * k, 255, (py + 0.5) * P);
         }
       }
     }
@@ -1314,20 +1407,35 @@ export class AsciiRenderer {
     }
   }
 
-  private drawParticles(world: World) {
+  /** Marine snow by layer (far → near; the near layer is drawn over the animals), and the rest. */
+  private drawParticles(world: World, front: boolean) {
     const { ctx } = this;
     const dim = 1 - 0.4 * world.night;
-    for (const p of world.particles) {
-      if (p.kind === 0) {
-        ctx.fillStyle = `rgba(200,225,255,${(0.35 * p.life * dim).toFixed(3)})`;
-        ctx.fillRect(p.x, p.y, 1.6, 1.6);
-      } else if (p.kind === 1) {
+    const ps = world.particles;
+    // Snow: batched by layer and 4 alpha steps instead of a colour string per flake.
+    // Without the depth effects everything stays behind the animals, as before.
+    const layers = front ? (this.fogOn ? SNOW_LAYERS.slice(2) : []) : this.fogOn ? SNOW_LAYERS.slice(0, 2) : SNOW_LAYERS;
+    for (const L of layers) {
+      for (let q = 0; q < 4; q++) {
+        const lo = q / 4;
+        const hi = lo + 0.25;
+        ctx.fillStyle = `rgba(200,225,255,${(L.a * (lo + 0.125) * 1.6 * dim).toFixed(3)})`;
+        for (let n = 0; n < ps.length; n++) {
+          const p = ps[n];
+          if (p.kind !== 0 || (p.z ?? 1) !== L.z || p.life < lo || p.life >= hi) continue;
+          ctx.fillRect(p.x, p.y, L.size, L.size);
+        }
+      }
+    }
+    if (front) return;
+    for (const p of ps) {
+      if (p.kind === 1) {
         ctx.strokeStyle = "rgba(190,235,255,0.6)";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.arc(p.x, p.y, 1.5 + p.life * 2.5, 0, Math.PI * 2);
         ctx.stroke();
-      } else {
+      } else if (p.kind === 2) {
         ctx.fillStyle = "rgba(255,170,90,0.85)";
         ctx.fillRect(p.x - 1, p.y - 1, 2.5, 2.5);
       }
@@ -1399,8 +1507,16 @@ export class AsciiRenderer {
       else v *= 1 - 0.35 * night;
       v *= 1 + this.spotBoost((i % cols) * cw + cw / 2, ((i / cols) | 0) * ch + ch / 2);
       const [r, g, b] = sp.rgb;
-      ctx.fillStyle = `rgba(${r},${g},${b},${clamp(v, 0.1, 1).toFixed(2)})`;
-      ctx.fillText(sp.glyph, (i % cols) * cw + cw / 2, ((i / cols) | 0) * ch + ch / 2 + 1);
+      const fy = ((i / cols) | 0) * ch + ch / 2;
+      let col = `rgba(${r},${g},${b},`;
+      if (this.fogOn && !sp.glow) {
+        // Fade into the water with distance; far fish read only as specks.
+        this.fogSet(f.depth);
+        col = this.fogRgb(r, g, b, fy).replace("rgb(", "rgba(").replace(")", ",");
+      }
+      ctx.fillStyle = `${col}${clamp(v, 0.1, 1).toFixed(2)})`;
+      const glyph = this.fogOn && f.depth < 0.7 && cw >= 5 ? "." : sp.glyph;
+      ctx.fillText(glyph, (i % cols) * cw + cw / 2, fy + 1);
     }
   }
 
@@ -1411,6 +1527,7 @@ export class AsciiRenderer {
     const drawGlyphs = cw >= 5;
     let usingSpriteFont = cw <= 4;
     if (!usingSpriteFont) ctx.font = this.font;
+    let fogC: Creature | null = null;
     for (let i = 0; i < cFlag.length; i++) {
       const flag = cFlag[i];
       if (!flag) continue;
@@ -1426,9 +1543,14 @@ export class AsciiRenderer {
       // Depth haze, the dark of night, and an octopus's camouflage all dim the skin.
       // 探照灯：按到光源中心的距离二次衰减提亮（夜间增益更高）
       const lit = 1 + this.spotBoost(cx, cy);
-      const dim = (0.55 + 0.45 * c.depth) * (1 - 0.3 * night) * (1 - 0.82 * c.camo) * lit;
+      const dim = (this.fogOn ? 1 : 0.55 + 0.45 * c.depth) * (1 - 0.3 * night) * (1 - 0.82 * c.camo) * lit;
       const [tr, tg, tb] = def.tint;
       const glowRgb = def.glow?.[c.slot % def.glow.length];
+      if (c !== fogC) {
+        fogC = c;
+        this.fogSet(c.depth);
+      }
+      const fc = (r: number, g: number, b: number) => this.fogRgb(r, g, b, cy);
 
       if (flag === F_SPRITE) {
         if (!usingSpriteFont && cw <= 5) {
@@ -1447,7 +1569,7 @@ export class AsciiRenderer {
           const col = def.colors?.[chr];
           const k = col ? Math.min(1.6, lit) : dim;
           const [r, g, b] = col ?? def.tint;
-          ctx.fillStyle = rgb(r * k, g * k, b * k);
+          ctx.fillStyle = fc(r * k, g * k, b * k);
         }
         ctx.fillText(chr, cx, cy);
         continue;
@@ -1486,12 +1608,12 @@ export class AsciiRenderer {
         const dirGlyph = EDGE_DIR[mask];
         const k = (0.25 + shade * 0.35) * dim;
         const kb = shade * (drawGlyphs ? 0.32 : 0.48) * dim;
-        ctx.fillStyle = rgb(tr * kb, tg * kb, tb * kb);
+        ctx.fillStyle = fc(tr * kb, tg * kb, tb * kb);
         ctx.fillRect(x + gap, y + gap, cw - gap, ch - gap);
         if (drawGlyphs) {
-          ctx.fillStyle = roll < 0.05 ? ACCENTS[key % ACCENTS.length] : rgb(tr * k, tg * k, tb * k);
+          ctx.fillStyle = roll < 0.05 ? ACCENTS[key % ACCENTS.length] : fc(tr * k, tg * k, tb * k);
           // 方向字形比随机点状字形更醒目：墨色略提亮
-          if (dirGlyph && roll >= 0.05) ctx.fillStyle = rgb(tr * k * 1.25, tg * k * 1.25, tb * k * 1.25);
+          if (dirGlyph && roll >= 0.05) ctx.fillStyle = fc(tr * k * 1.25, tg * k * 1.25, tb * k * 1.25);
           ctx.fillText(dirGlyph ?? set[(key >>> 8) % set.length], cx, cy);
         }
         continue;
@@ -1511,20 +1633,20 @@ export class AsciiRenderer {
       } else if (flag === F_PALE) {
         const [pr, pg, pb] = def.pale ?? DEFAULT_PALE;
         const k = (0.5 + 0.5 * shade) * dim;
-        block = rgb(pr * k, pg * k, pb * k);
-        ink = rgb(pr * k * 0.55, pg * k * 0.55, pb * k * 0.55);
+        block = fc(pr * k, pg * k, pb * k);
+        ink = fc(pr * k * 0.55, pg * k * 0.55, pb * k * 0.55);
         glyph = PALE_GLYPHS[(key >>> 8) % PALE_GLYPHS.length];
       } else if (flag === F_MARK) {
         const k = (0.14 + shade * 0.12) * dim;
-        block = rgb(tr * k, tg * k, tb * k);
-        ink = rgb(tr * k * 2.2, tg * k * 2.2, tb * k * 2.2);
+        block = fc(tr * k, tg * k, tb * k);
+        ink = fc(tr * k * 2.2, tg * k * 2.2, tb * k * 2.2);
         glyph = MARK_GLYPHS[(key >>> 8) % MARK_GLYPHS.length];
       } else {
         const fin = flag === F_FIN;
         const grain = drawGlyphs ? 1 : 0.92 + ((key & 15) / 15) * 0.14;
         const k = (fin ? 0.18 + 0.6 * shade : 0.22 + 0.78 * shade) * dim * grain;
-        block = roll < 0.025 && !drawGlyphs ? ACCENTS[key % ACCENTS.length] : rgb(tr * k, tg * k, tb * k);
-        ink = roll < 0.05 ? ACCENTS[key % ACCENTS.length] : rgb(tr * k * 0.32, tg * k * 0.32, tb * k * 0.32);
+        block = roll < 0.025 && !drawGlyphs ? ACCENTS[key % ACCENTS.length] : fc(tr * k, tg * k, tb * k);
+        ink = roll < 0.05 ? ACCENTS[key % ACCENTS.length] : fc(tr * k * 0.32, tg * k * 0.32, tb * k * 0.32);
         if (fin) glyph = FIN_GLYPHS[(key >>> 8) % FIN_GLYPHS.length];
         else {
           const jitter = ((key >>> 4) % 3) - 1;

@@ -53,6 +53,8 @@ export interface Particle {
   y: number;
   v: number;
   life: number;
+  /** Marine snow layer depth (0.4 far, 0.7 mid, 1 near); other kinds leave it at 1. */
+  z?: number;
 }
 
 export interface Kelp {
@@ -332,7 +334,11 @@ export class World {
     this.particles = [];
     const snow = clamp(Math.round((W * H) / 6000), 60, 300);
     for (let i = 0; i < snow; i++) {
-      this.particles.push({ kind: 0, x: rand(0, W), y: rand(0, H), v: rand(5, 14), life: rand(0.3, 1) });
+      // Three layers of marine snow: far ones small and slow, near ones larger and faster.
+      const r = Math.random();
+      const z = r < 0.5 ? 0.4 : r < 0.85 ? 0.7 : 1;
+      const v = z === 0.4 ? rand(3, 6) : z === 0.7 ? rand(5, 10) : rand(9, 16);
+      this.particles.push({ kind: 0, x: rand(0, W), y: rand(0, H), v, life: rand(0.3, 1), z });
     }
   }
 

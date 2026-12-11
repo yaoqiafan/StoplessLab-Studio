@@ -63,6 +63,9 @@ export class OceanEngine {
     const hashQuery = window.location.hash.split('?')[1] ?? '';
     const debugMotion = [window.location.search, hashQuery].some((q) => new URLSearchParams(q).get('debug') === 'motion');
     this.renderer.setDebugMotion(debugMotion);
+    // A/B switch for the depth fog: ?fx=nofog (dev only).
+    const fx = [window.location.search, hashQuery].map((q) => new URLSearchParams(q).get('fx') ?? '').join(',');
+    if (fx.includes('nofog')) this.renderer.setFog(false);
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
     if (debugMotion) {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
