@@ -3,7 +3,7 @@
 // - 带内容哈希的 /assets/*：纯缓存优先（零冗余后台请求）+ 构建期注入阅读器核心预缓存清单
 // - 严格保留独立缓存命名空间（如 stopless-ocr-v1 的 15MB 本地识字模型，版本升级绝不误删）
 
-const SHELL_CACHE = 'stoplesslab-pwa-v7';
+const SHELL_CACHE = 'stoplesslab-pwa-v8';
 const ASSET_CACHE = 'stoplesslab-pwa-assets-v1';
 const BUILD_ID = '__STOPLESS_BUILD_ID__';
 const CORE_SHELL = [
