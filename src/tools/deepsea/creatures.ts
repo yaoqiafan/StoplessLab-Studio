@@ -99,6 +99,8 @@ export interface Creature {
   turns: number;
   /** Spine nodes x, y, z (head first) for spine swimmers; empty until first stepped. */
   chain: Float32Array;
+  /** Soft-body state of species that keep one (jellyfish bell + tentacles); see jellyStep(). */
+  soft: Float32Array;
   faceWant: number;
   faceLock: boolean;
   /** Nose-up angle, radians. */
@@ -233,7 +235,7 @@ export interface Def {
 export function makeCreature(kind: Kind, id: number, slot: number): Creature {
   return {
     id, kind, alive: true, respawnAt: 0, x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, accel: 1,
-    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, heading: 0, heave: 0, roll: 1, turnDir: 0, turnHold: 0, wx: 0, wy: 0, iwx: 0, iwy: 0, urgent: false, T: 0, brake: 0, gliding: false, trail: new Float32Array(TRAIL_N * 2), trailI: 0, trailN: 0, trailAcc: 0, z: 0, theta: 0, psi: 0, yawDir: 0, yawGoal: 1, turns: 0, chain: new Float32Array(0), faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
+    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, heading: 0, heave: 0, roll: 1, turnDir: 0, turnHold: 0, wx: 0, wy: 0, iwx: 0, iwy: 0, urgent: false, T: 0, brake: 0, gliding: false, trail: new Float32Array(TRAIL_N * 2), trailI: 0, trailN: 0, trailAcc: 0, z: 0, theta: 0, psi: 0, yawDir: 0, yawGoal: 1, turns: 0, chain: new Float32Array(0), soft: new Float32Array(0), faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
   };
@@ -776,6 +778,139 @@ function stepSpine(c: Creature, sp: SpineParams, dt: number) {
     c.z = 0;
     for (let i = 0; i < n; i++) N[i * 3 + 2] -= z0;
   }
+}
+
+// ── jellyfish ───────────────────────────────────────────────────────────
+// soft[] layout: axial speed, tilt rate, last contraction, tentacle length, then
+// J_TENT marginal tentacles and J_ARMS oral arms × J_NODES lateral offsets (in body widths).
+const J_TENT = 7;
+const J_ARMS = 3;
+const J_NODES = 7;
+const J_U = 0;
+const J_OM = 1;
+const J_CT = 2;
+const J_LEN = 3;
+const J_HEAD = 4;
+const J_SIZE = J_HEAD + (J_TENT + J_ARMS) * J_NODES;
+
+/** Bell contraction over one pulse: a quick power stroke, then a slower refill that over-relaxes. */
+function bellCurve(ph: number) {
+  if (ph < 0.32) {
+    const x = Math.sin(((ph / 0.32) * Math.PI) / 2);
+    return x * x;
+  }
+  const r = (ph - 0.32) / 0.68;
+  const x = Math.cos((r * Math.PI) / 2);
+  return x * x - 0.15 * Math.sin(r * Math.PI);
+}
+
+/**
+ * Moon jelly: rowing by bell pulses. Thrust comes from the contraction itself (plus a weaker
+ * kick as the bell refills), the jelly coasts on drag between pulses, tilts slowly with angular
+ * inertia and swims along its axis; tentacles and oral arms trail on their own delayed state,
+ * swept by the water flowing past (forward motion, sideways current, turning).
+ */
+function jellyStep(c: Creature, w: World, dt: number) {
+  let S = c.soft;
+  if (S.length !== J_SIZE) {
+    S = c.soft = new Float32Array(J_SIZE);
+    S[J_LEN] = 0.9;
+    for (let i = 0; i < J_TENT + J_ARMS; i++) {
+      const root = jellyRoot(i, 0);
+      for (let j = 0; j < J_NODES; j++) S[J_HEAD + i * J_NODES + j] = root;
+    }
+  }
+  const h = Math.min(dt, 0.05);
+  c.home += h;
+  // Bursts of pulsing and calmer drifting, each jelly on its own rhythm.
+  smoothWander(c, h, 0.6);
+  const active = 0.55 + 0.45 * Math.sin(c.home * 0.13 + c.id * 1.9);
+  const period = (1.5 + (c.id % 3) * 0.35) * (1.25 - 0.35 * active);
+  const ct = bellCurve((c.home % period) / period);
+  const phase = ((c.home % period) / period) * TAU;
+  const dct = (ct - S[J_CT]) / h;
+  S[J_CT] = ct;
+  c.aux = ct;
+  const fl = w.floorAt(c.x);
+  const nearTop = c.y < fl * 0.12;
+  // Power stroke, and a weaker passive kick while refilling (the stopping vortex).
+  const amp = (nearTop ? 0.15 : 1) * (0.35 + 0.65 * active) * (c.L / 120);
+  let thrust = Math.max(0, dct) * 40 * amp + Math.max(0, -dct) * 8 * amp;
+  let u = S[J_U];
+  u += (thrust - 1.3 * u - 0.012 * u * Math.abs(u)) * h;
+  S[J_U] = u;
+  // Tilt: a slow wander, upright near the floor; the bell turns mostly while it pulses.
+  const tilt = c.y > fl * 0.75 ? 0 : c.wander * 0.8;
+  const target = HALF_PI - tilt;
+  let om = S[J_OM];
+  om += ((target - c.pitch) * (0.6 + 2.4 * Math.max(0, ct)) - 1.8 * om) * h;
+  S[J_OM] = om;
+  c.pitch += om * h;
+  // Swim along the bell's axis, carried by the current, sinking slowly.
+  const ax = Math.cos(c.pitch);
+  const ay = -Math.sin(c.pitch);
+  const cur = w.currentAt(c.x, c.y);
+  c.dvx = ax * u + cur.x * 0.35;
+  c.dvy = ay * u + cur.y * 0.35 + 7;
+  // Water flowing past, in the body frame: axial (bell top is +) and lateral (+w side).
+  const wrx = cur.x - c.dvx;
+  const wry = cur.y - c.dvy;
+  const bx = ay; // lateral axis: +w
+  const by = -ax;
+  const flowA = wrx * ax + wry * ay; // < 0 when swimming forward: streams down the tentacles
+  const flowL = (wrx * bx + wry * by) / c.L;
+  // Tentacles stretch out behind a pulse and relax shorter between pulses.
+  const stretch = clamp(-flowA / (c.L * 0.25), 0, 1);
+  S[J_LEN] += (0.86 + 0.14 * stretch - S[J_LEN]) * Math.min(1, h * 2.5);
+  const rimR = 0.27 * (1 - 0.24 * ct);
+  for (let i = 0; i < J_TENT + J_ARMS; i++) {
+    const o = J_HEAD + i * J_NODES;
+    const arm = i >= J_TENT;
+    // Roots: tentacles on the rim (drawn in on contraction), arms near the centre.
+    S[o] = arm ? jellyRoot(i, 0) * (1 - 0.3 * ct) : jellyRoot(i, rimR);
+    for (let j = 1; j < J_NODES; j++) {
+      const f = j / (J_NODES - 1);
+      // Hanging straight-ish from the root, splaying a little when slack, swept downstream by
+      // the sideways flow and swung opposite to the bell's turning; tips lag most.
+      const slack = 1 - stretch;
+      // Swept together behind the power stroke, spreading again as the bell refills.
+      const splay = S[o] * (arm ? 0.2 : 0.55) * (slack * 0.6 + 0.4) * ((1 - ct) * 1.2 - ct * 0.8) * f;
+      // Slack tentacles droop toward the sea floor when the bell is tilted.
+      const sweep = flowL * (arm ? 2 : 3) * f * f - om * 0.25 * f - ax * 0.35 * slack * f * f;
+      // Each pulse sends a slow wave down every tentacle.
+      const wave = (arm ? 0.05 : 0.035) * (0.3 + 0.7 * active) * f * Math.sin(phase - f * 3.2 + i * 0.9);
+      const sway = 0.012 * f * Math.sin(c.home * 0.9 + i * 1.3 + f * 4);
+      const target = S[o + j - 1] + (splay + sweep + sway) / (J_NODES - 1) + wave / (J_NODES - 1);
+      const rate = (arm ? 3 : 4) * (1 - 0.65 * f);
+      S[o + j] += (target - S[o + j]) * (1 - Math.exp(-rate * h));
+      S[o + j] = clamp(S[o + j], -0.42, 0.42);
+    }
+  }
+}
+
+/**
+ * Jet propulsion by mantle pulses (squid): a quick squeeze that expels water, a slower refill.
+ * Returns the jet speed, which jumps with each squeeze and coasts on drag between them; c.aux
+ * is the squeeze (0 … 1) for the body shape. State lives in c.soft[0..1].
+ */
+function mantleJet(c: Creature, dt: number, period: number, power: number) {
+  if (c.soft.length !== 2) c.soft = new Float32Array(2);
+  const S = c.soft;
+  const h = Math.min(dt, 0.05);
+  c.home += h;
+  const ct = Math.max(0, bellCurve((c.home % period) / period));
+  const dct = (ct - S[1]) / h;
+  S[1] = ct;
+  c.aux = ct;
+  const kd = 1.5;
+  S[0] += (Math.max(0, dct) * 95 * power - kd * S[0]) * h;
+  return S[0];
+}
+
+/** Lateral root of tentacle / arm i, in body widths. */
+function jellyRoot(i: number, rimR: number) {
+  if (i >= J_TENT) return (i - J_TENT - (J_ARMS - 1) / 2) * 0.05;
+  return (i / (J_TENT - 1) - 0.5) * 2 * rimR * 0.92;
 }
 
 /**
@@ -2028,12 +2163,10 @@ export const DEFS: Record<Kind, Def> = {
     },
     think(c, w, dt) {
       c.hunger = Math.min(1, c.hunger + dt * 0.02);
-      c.accel = 2;
       const inked = c.state === "jetting away, inked";
-      const period = inked ? 0.7 : 1.6;
-      c.home += dt;
-      const ph = (c.home % period) / period;
-      c.aux = ph < 0.3 ? Math.sin((ph / 0.3) * Math.PI) : 0;
+      // Jet strokes: the speed comes from each mantle squeeze and coasts down between them.
+      c.accel = 6;
+      const jet = mantleJet(c, dt, inked ? 0.7 : 1.6, inked ? 1.25 : 1);
       const whale = near(w, c, "sperm", 420);
       if (whale && !inked) {
         go(c, "jetting away, inked");
@@ -2048,7 +2181,7 @@ export const DEFS: Record<Kind, Def> = {
           const dx = c.x - fx;
           const dy = c.y - fy;
           const d = Math.hypot(dx, dy) || 1;
-          const v = 30 + 170 * c.aux;
+          const v = 15 + jet;
           c.dvx = (dx / d) * v;
           c.dvy = (dy / d) * v;
           if (!whale && c.stateT > 4) go(c, "lurking in the deep");
@@ -2078,7 +2211,7 @@ export const DEFS: Record<Kind, Def> = {
           c.open = Math.max(0, c.open - dt * 2);
           roam(c, w, c.L * 0.5, dt, 0.03);
           smoothWander(c, dt, 1);
-          c.dvx = c.dir * (10 + 70 * c.aux);
+          c.dvx = c.dir * (6 + jet * 0.55);
           c.dvy = c.wander * 10;
           band(c, w, 0.5, 0.88);
           if (c.hunger > 0.4 && Math.random() < dt) {
@@ -2242,57 +2375,81 @@ export const DEFS: Record<Kind, Def> = {
   jelly: {
     name: "Moon jellyfish", count: 6, size: (m) => Math.max(90, m * 0.21), depth: [0.7, 1],
     maxPitch: 2, turn: 1, beat: [1.2, 0.02], fear: 0,
-    ext: [-0.02, 1.02, 0.32], tint: [180, 170, 255],
+    ext: [-0.02, 1.02, 0.42], tint: [180, 170, 255],
     glow: [[180, 160, 255], [120, 220, 255], [255, 160, 220]],
     spawn: (c, w) => {
       c.x = rand(0.05, 0.95) * w.width;
       c.y = rand(0.2, 0.7) * w.floorAt(c.x);
       c.pitch = HALF_PI;
       c.home = rand(0, 3);
+      c.soft = new Float32Array(0);
     },
     think(c, w, dt) {
       c.faceLock = c.pitchLock = true;
       c.face = c.faceWant = 1;
-      c.accel = 1.2;
-      c.home += dt;
-      const period = 2.4 + (c.id % 3) * 0.5;
-      const ph = (c.home % period) / period;
-      c.aux = ph < 0.3 ? Math.sin((ph / 0.3) * Math.PI) : 0;
-      smoothWander(c, dt, 0.6);
-      const fl = w.floorAt(c.x);
-      const tilt = c.y > fl * 0.75 ? 0 : c.wander * 0.5;
-      c.pitch = HALF_PI - tilt;
-      const thrust = c.y < fl * 0.12 ? 0 : c.aux * 42;
-      const cur = w.currentAt(c.x, c.y);
-      c.dvx = Math.cos(c.pitch) * thrust + cur.x * 0.35;
-      c.dvy = -Math.sin(c.pitch) * thrust + cur.y * 0.35 + 7;
-      go(c, c.aux > 0.05 ? "pulsing its bell" : "drifting with the current");
+      // The velocity below is the jelly's own; the integrator just applies it.
+      c.accel = 40;
+      jellyStep(c, w, dt);
+      go(c, c.aux > 0.15 ? "pulsing its bell" : "drifting with the current");
       if (c.x < -60) c.x = w.width + 50;
       else if (c.x > w.width + 60) c.x = -50;
     },
     shape(s, w, c, _t, out) {
-      if (s < 0 || s > 1) return false;
-      const ct = c.aux;
-      const bh = 0.28 * (1 + 0.15 * ct);
-      const R = 0.26 * (1 - 0.25 * ct);
+      if (s < -0.02 || s > 1.02) return false;
+      const S = c.soft;
+      if (S.length < J_SIZE) return false;
+      const ct = c.aux; // bell contraction, −0.15 (over-relaxed) … 1 (fully contracted)
+      // Contracted: a taller, narrower dome with the margin pulled in; relaxed: flatter and wider.
+      const bh = 0.27 * (1 + 0.18 * ct);
+      const R = 0.27 * (1 - 0.24 * ct);
       const aw = Math.abs(w);
       if (s < bh) {
-        const x = s / bh;
-        const half = R * Math.sqrt(Math.max(0, 1 - (1 - x) * (1 - x)));
+        const x = clamp(s / bh, 0, 1);
+        // Dome profile; the margin flares out when relaxed and curls in when contracted.
+        const flare = 1 + (0.1 - 0.16 * ct) * x ** 6;
+        const half = R * Math.sqrt(Math.max(0, 1 - (1 - x) * (1 - x))) * flare;
         if (aw > half) return false;
+        // Hollow underneath (subumbrella): the jelly is a bell, not a disc.
+        const cav = R * 0.78 * Math.sqrt(Math.max(0, 1 - ((1 - x) / 0.55) ** 2));
+        const inCav = x > 0.45 && aw < cav;
         // The four horseshoe gonads glow brightest.
-        const gonad = ((s - bh * 0.6) / 0.04) ** 2 + ((aw - R * 0.4) / 0.05) ** 2 < 1;
-        return hit(out, F_GLOW, gonad ? 1 : half - aw < 0.03 ? 0.8 : 0.4 + 0.3 * ct);
+        const gonad = ((s - bh * 0.55) / 0.04) ** 2 + ((aw - R * 0.42) / 0.05) ** 2 < 1;
+        if (gonad) return hit(out, F_GLOW, 1);
+        if (inCav) return hit(out, F_GLOW, 0.3 + 0.15 * ct);
+        return hit(out, F_GLOW, half - aw < 0.03 ? 0.85 : 0.42 + 0.3 * ct);
       }
-      const k = (s - bh) / (1 - bh);
-      if (k < 0.45 && Math.abs(w - 0.03 * Math.sin(s * 14 + c.phase)) < 0.04 * (1 - k)) return hit(out, F_GLOW, 0.65);
-      for (let a = -2; a <= 2; a++) {
-        const wa = a * R * 0.45 + 0.02 * Math.sin(c.phase * 0.7 + s * 10 + a);
-        if (Math.abs(w - wa) < 0.02) return hit(out, F_GLOW, 0.45 * (1 - k * 0.5));
+      // Tentacles and oral arms hang from the bell, each bent by its own trailing state.
+      const len = S[J_LEN];
+      const tailLen = (1.02 - bh) * len;
+      const k = (s - bh) / tailLen;
+      if (k < 0 || k > 1) return false;
+      // Four oral arms (frilly, from the centre, about half as long).
+      if (k < 0.62) {
+        const ka = k / 0.62;
+        const fa = ka * (J_NODES - 1);
+        const a0 = Math.min(J_NODES - 2, Math.floor(fa));
+        const ar = fa - a0;
+        for (let a = 0; a < J_ARMS; a++) {
+          const o = J_HEAD + (J_TENT + a) * J_NODES;
+          const lat = S[o + a0] + (S[o + a0 + 1] - S[o + a0]) * ar;
+          const thick = 0.032 * (1 - ka * 0.7) * (1 + 0.35 * Math.sin(ka * 22 + a * 1.7 + c.phase * 0.6));
+          if (Math.abs(w - lat) < thick) return hit(out, F_GLOW, 0.62 * (1 - ka * 0.4));
+        }
+      }
+      // Fine marginal tentacles from the bell's rim, of uneven length.
+      for (let i = 0; i < J_TENT; i++) {
+        const lf = 0.6 + 0.4 * (((i * 7 + c.id * 3) % 5) / 4);
+        if (k > lf) continue;
+        const ki = (k / lf) * (J_NODES - 1);
+        const i0 = Math.min(J_NODES - 2, Math.floor(ki));
+        const o = J_HEAD + i * J_NODES;
+        const lat = S[o + i0] + (S[o + i0 + 1] - S[o + i0]) * (ki - i0);
+        if (Math.abs(w - lat) < 0.011 + 0.006 * (1 - k)) return hit(out, F_GLOW, 0.4 * (1 - (k / lf) * 0.6));
       }
       return false;
     },
   },
+
 
   // Moray eel: lives in a rock den, head out, gaping rhythmically to pump water over its
   // gills; lunges at fish that stray within reach, then pulls back in.
