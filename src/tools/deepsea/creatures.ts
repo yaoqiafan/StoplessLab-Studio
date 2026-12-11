@@ -907,6 +907,150 @@ function mantleJet(c: Creature, dt: number, period: number, power: number) {
   return S[0];
 }
 
+// ── octopus ─────────────────────────────────────────────────────────────
+// soft[] layout: blend (0 jetting … 1 sprawled on the floor), time, facing, per-arm reach / curl /
+// lift, then each arm's polyline (s, w pairs) and thickness at each point.
+const O_ARMS = 6;
+const O_PTS = 10;
+const O_BLEND = 0;
+const O_T = 1;
+const O_DIR = 2;
+const O_REACH = 3;
+const O_CURL = O_REACH + O_ARMS;
+const O_LIFT = O_CURL + O_ARMS;
+const O_POLY = O_LIFT + O_ARMS;
+const O_SIZE = O_POLY + O_ARMS * O_PTS * 2;
+/** Side of each visible arm: −1 forward (toward the eyes), +1 back; and which lie in front. */
+const O_SIDE = [-1, -1, -1, 1, 1, 1];
+const O_FRONT = [true, false, false, true, false, false];
+const O_LEN = [0.42, 0.36, 0.3, 0.44, 0.38, 0.32];
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/**
+ * Octopus posture. On the floor it sprawls: the arms run out along the seabed from a low crown
+ * under the mantle, their tips curling; crawling arms reach ahead and pull, foraging arms lift
+ * and probe, camouflage draws everything in, and a meal is wrapped up. Jetting morphs the same
+ * arms into a streamlined bundle trailing behind the mantle.
+ */
+function octoPose(c: Creature, w: World, dt: number) {
+  let S = c.soft;
+  if (S.length !== O_SIZE) {
+    S = c.soft = new Float32Array(O_SIZE);
+    S[O_BLEND] = 1;
+    S[O_DIR] = c.dir || 1;
+    for (let a = 0; a < O_ARMS; a++) {
+      S[O_REACH + a] = 1;
+      S[O_CURL + a] = 0.5;
+    }
+  }
+  const h = Math.min(dt, 0.05);
+  S[O_T] += h;
+  const t = S[O_T];
+  const st = c.state;
+  const jet = st === "jetting away (ink!)" || st === "settling back down";
+  const onFloor = !jet || (st === "settling back down" && c.stateT > 0.8);
+  S[O_BLEND] += ((onFloor ? 1 : 0) - S[O_BLEND]) * Math.min(1, h * (onFloor ? 1.5 : 5));
+  // Facing follows the way it crawls (slowly, it turns round on the spot).
+  const want = Math.abs(c.dvx) > 3 && !jet ? Math.sign(c.dvx) : c.dir >= 0 ? 1 : -1;
+  S[O_DIR] += clamp(want - S[O_DIR], -h * 4, h * 4);
+  const dir = S[O_DIR];
+  for (let a = 0; a < O_ARMS; a++) {
+    const side = O_SIDE[a];
+    const lead = side < 0; // arms on the eyes' side
+    let reach = 1;
+    let curl = 0.55 + 0.25 * Math.sin(t * 0.4 + a * 2.1);
+    let lift = 0;
+    if (st === "crawling" && Math.abs(c.vx) > 1) {
+      // Arms toward the direction of travel reach out and grip, then pull and curl.
+      const ph = t * 2.4 + a * 1.9;
+      reach = 0.95 + 0.2 * Math.sin(ph);
+      curl = 0.35 + 0.35 * (0.5 - 0.5 * Math.sin(ph));
+    } else if (st === "foraging with its arms") {
+      // Tips lift and probe into crevices, one or two at a time.
+      const pr = 0.5 + 0.5 * Math.sin(t * 1.3 + a * 2.6);
+      lift = pr * pr;
+      reach = 1 + 0.15 * pr;
+      curl = 0.25;
+    } else if (st === "camouflaged") {
+      reach = 0.7;
+      curl = 0.95;
+    } else if (st === "stalking a crab") {
+      reach = lead ? 1.15 : 0.85;
+      curl = lead ? 0.2 : 0.6;
+    } else if (st === "eating a crab") {
+      reach = 0.65;
+      curl = 1.1;
+      lift = lead ? 0.3 : 0;
+    }
+    const k = Math.min(1, h * 2);
+    S[O_REACH + a] += (reach - S[O_REACH + a]) * k;
+    S[O_CURL + a] += (curl - S[O_CURL + a]) * k;
+    S[O_LIFT + a] += (lift - S[O_LIFT + a]) * k;
+  }
+  const b = S[O_BLEND];
+  const open = c.open;
+  for (let a = 0; a < O_ARMS; a++) {
+    // Body +w is screen-left: arms on the eyes' side run toward the facing.
+    const side = O_SIDE[a] * dir;
+    const rank = a % 3;
+    const len = O_LEN[a] * lerp(1, 1.3, 1 - b) * S[O_REACH + a];
+    const step = len / (O_PTS - 1);
+    // Root: under the head on the floor; at the mantle's end when jetting.
+    let ps = lerp(0.44, 0.9 - rank * 0.012, b);
+    let pw = lerp((a - 2.5) * 0.035 * (1 - open * 0.6), side * (0.02 + rank * 0.03), b);
+    // Jetting: the bundle fans out a little to either side of the body axis.
+    const fan = b < 0.5 ? (a < 3 ? -1 : 1) : side;
+    const curl = S[O_CURL + a];
+    const lift = S[O_LIFT + a];
+    const o = O_POLY + a * O_PTS * 2;
+    for (let i = 0; i < O_PTS; i++) {
+      S[o + i * 2] = ps;
+      S[o + i * 2 + 1] = pw;
+      const f = i / (O_PTS - 1);
+      // Floor heading: down off the crown, flat along the seabed, then the tip curls up and back
+      // (or lifts to probe). Angle 0 = outward along the floor, + = up.
+      const curlW = f > 0.55 ? ((f - 0.55) / 0.45) ** 1.5 : 0;
+      const wave = 0.15 * Math.sin(S[O_T] * 1.1 + a * 1.7 + f * 5) * f;
+      const phiF = -0.9 * Math.max(0, 1 - f * 4) + curl * 4.2 * curlW + lift * 1.2 * f + wave;
+      // Jetting heading: straight back along the body, fanning slightly, rippling.
+      const phiJ = -HALF_PI + (a - 2.5) * 0.05 * (1 - open) + 0.1 * Math.sin(S[O_T] * 4 + a + f * 6) * f;
+      const phi = lerp(phiJ, phiF, b);
+      ps -= Math.sin(phi) * step;
+      pw += lerp(fan, side, b) * Math.cos(phi) * step;
+      // Keep sprawled arms on (not in) the seabed.
+      if (b > 0.5) ps = Math.min(ps, 0.985 - 0.02 * (1 - f));
+    }
+  }
+  void w;
+}
+
+/** Hit test against arm a's polyline: a tapering tube with pale suckers underneath. */
+function octoArm(S: Float32Array, a: number, s: number, w: number, out: Shape) {
+  const o = O_POLY + a * O_PTS * 2;
+  for (let i = 0; i < O_PTS - 1; i++) {
+    const s0 = S[o + i * 2];
+    const w0 = S[o + i * 2 + 1];
+    const s1 = S[o + i * 2 + 2];
+    const w1 = S[o + i * 2 + 3];
+    const ds = s1 - s0;
+    const dw = w1 - w0;
+    const l2 = ds * ds + dw * dw || 1e-6;
+    const u = clamp(((s - s0) * ds + (w - w0) * dw) / l2, 0, 1);
+    const es = s - (s0 + ds * u);
+    const ew = w - (w0 + dw * u);
+    const f = (i + u) / (O_PTS - 1);
+    const r = 0.034 * (1 - f * 0.8) + 0.006;
+    if (es * es + ew * ew < r * r) {
+      // Underside (toward the floor / away from the curl): sucker dots.
+      const under = es > r * 0.25;
+      if (under && Math.floor(f * 22) % 2 === 0) return hit(out, F_PALE, 0.55);
+      return hit(out, F_BODY, 0.42 + 0.25 * (1 - f));
+    }
+  }
+  return false;
+}
+
 /** Lateral root of tentacle / arm i, in body widths. */
 function jellyRoot(i: number, rimR: number) {
   if (i >= J_TENT) return (i - J_TENT - (J_ARMS - 1) / 2) * 0.05;
@@ -2345,28 +2489,45 @@ export const DEFS: Record<Kind, Def> = {
             if (c.stateT > 5) go(c, "crawling");
           }
       }
+      octoPose(c, w, dt);
     },
     shape(s, w, c, _t, out) {
-      if (s < 0 || s > 1) return false;
-      const st = c.open;
-      const mw = 0.15 - 0.04 * st;
-      if (((s - 0.2) / 0.2) ** 2 + (w / mw) ** 2 < 1) {
+      if (s < -0.02 || s > 1.02) return false;
+      const S = c.soft;
+      if (S.length < O_SIZE) return false;
+      const b = S[O_BLEND];
+      const dir = S[O_DIR];
+      // Arms in front of the body are tested first; the rest are hidden behind the mantle.
+      for (let a = 0; a < O_ARMS; a++) if (O_FRONT[a] && octoArm(S, a, s, w, out)) return true;
+      // Mantle: a soft bag resting back over the arm crown on the floor, streamlined ahead
+      // of the arms when jetting; it breathes.
+      const breath = 1 + 0.05 * Math.sin(S[O_T] * 1.7);
+      // Lying back over the arms at about 50°: rotate into the bag's own axes.
+      const ms = lerp(0.2, 0.76, b);
+      const mw0 = lerp(0, dir * 0.15, b);
+      const rs = lerp(0.2, 0.16, b) * breath;
+      const rw = lerp(0.11, 0.1, b) * breath * (1 - 0.25 * c.open);
+      const ang = -0.9 * b * dir;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const ds = s - ms;
+      const dw = w - mw0;
+      const as = ds * ca + dw * sa;
+      const wl = -ds * sa + dw * ca;
+      if ((as / rs) ** 2 + (wl / rw) ** 2 < 1) {
         if (hash3(Math.floor(s * 40), Math.floor(w * 40), c.id) < 0.18) return hit(out, F_MARK, 0.3);
-        return hit(out, F_BODY, lit(w, mw, mw));
+        return hit(out, F_BODY, lit(wl, rw, rw));
       }
-      if (s > 0.34 && s < 0.46 && Math.abs(w) < 0.09) {
-        if (((s - 0.4) / 0.02) ** 2 + ((w - 0.05) / 0.02) ** 2 < 1) return hit(out, F_EYE, 0);
-        return hit(out, F_BODY, 0.5);
+      // Head between the mantle and the arms, eyes on top, looking forward.
+      const hs = lerp(0.4, 0.86, b);
+      const hw = lerp(0, -dir * 0.05, b);
+      if (((s - hs) / 0.07) ** 2 + ((w - hw) / 0.09) ** 2 < 1) {
+        const es = hs - 0.035;
+        const ew = hw - dir * 0.045 * b + 0.05 * (1 - b);
+        if (((s - es) / 0.022) ** 2 + ((w - ew) / 0.022) ** 2 < 1) return hit(out, F_EYE, 0);
+        return hit(out, F_BODY, 0.55);
       }
-      if (s >= 0.42) {
-        // Five of the eight arms show from the side; splayed when crawling, trailing when jetting.
-        const k = (s - 0.42) / 0.58;
-        for (let a = 0; a < 5; a++) {
-          const base = (a - 2) * 0.05 * (1 - st * 0.75);
-          const wa = base * (1 + k * 4.2 * (1 - st)) + (0.05 - st * 0.03) * k * k * Math.sin(c.phase * 0.9 + a * 1.7 + s * 9);
-          if (Math.abs(w - wa) < 0.045 * (1 - k) + 0.013) return hit(out, (Math.floor(s * 30) + a) % 3 === 0 ? F_PALE : F_BODY, 0.5);
-        }
-      }
+      for (let a = 0; a < O_ARMS; a++) if (!O_FRONT[a] && octoArm(S, a, s, w, out)) return true;
       return false;
     },
   },
