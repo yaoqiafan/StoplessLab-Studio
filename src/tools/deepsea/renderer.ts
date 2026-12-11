@@ -487,6 +487,7 @@ export class AsciiRenderer {
    * bend and swim gait, and runs the species shape. Also returns the screen bounding box.
    */
   private bodySampler(c: Creature, def: Def, t: number) {
+    if (def.spine && c.chain.length === def.spine.n * 3) return this.chainSampler(c, def, t);
     const { out } = this;
     const shape = def.shape!;
     const L = c.L;
@@ -549,6 +550,163 @@ export class AsciiRenderer {
         out.shade = clamp(out.shade * (1 + (lateral ? 0.45 : 0.25) * effort * env * Math.cos(ph)), 0.05, 1);
       }
       return true;
+    };
+    return { minX, maxX, minY, maxY, sample };
+  }
+
+  // Per-frame segment buffers for spine animals (reused).
+  private segBuf = new Float32Array(0);
+  private segOrder: number[] = [];
+
+  /**
+   * Skinning a spine animal: the body shape(s, w) is laid along the projected spine. Each
+   * segment owns the pixels between the bisector planes at its two joints; s runs along the
+   * segment's projected length (floored, so an end-on segment still shows its cross-section),
+   * w across it toward the body's dorsal side. Segments are tried nearest first (z), so when
+   * the body folds round in a turn the near part covers the far part.
+   */
+  private chainSampler(c: Creature, def: Def, t: number) {
+    const { out } = this;
+    const shape = def.shape!;
+    const sp = def.spine!;
+    const n = sp.n;
+    const N = c.chain;
+    const L = c.L;
+    const seg = L / (n - 1);
+    const g = def.gait;
+    const effort = Math.min(c.effort, 1.3);
+    const gAmp = g ? g.amp * (0.25 + 0.75 * effort) : 0;
+    // Render nodes: the spine plus the side-to-side tail beat, swung in the horizontal plane
+    // across each segment (toward / away from the viewer when side-on, visible when end-on).
+    const S = n * 12;
+    if (this.segBuf.length < S) this.segBuf = new Float32Array(S);
+    const B = this.segBuf; // per node: x, y, z | per segment: fx, fy, ux, uy, len, nx, ny (bisector at its front joint)
+    for (let i = 0; i < n; i++) {
+      const o = i * 3;
+      let x = N[o];
+      const y = N[o + 1];
+      let z = N[o + 2];
+      const s = i / (n - 1);
+      if (g && s > g.hinge) {
+        const e = (s - g.hinge) / (1 - g.hinge);
+        const j = Math.max(1, i);
+        let px = -(N[j * 3 + 2] - N[(j - 1) * 3 + 2]);
+        let pz = N[j * 3] - N[(j - 1) * 3];
+        const pl = Math.hypot(px, pz) || 1;
+        px /= pl;
+        pz /= pl;
+        const off = gAmp * e * e * Math.sin(c.phase - g.wave * s) * L;
+        x += px * off;
+        z += pz * off;
+      }
+      B[i * 3] = x;
+      B[i * 3 + 1] = y;
+      B[i * 3 + 2] = z;
+    }
+    const so = n * 3;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const pad = def.ext[2] * L;
+    const endW = def.ext[2] * L * 0.7;
+    let lastFx = c.face >= 0 ? 1 : -1;
+    let lastFy = 0;
+    for (let k = 0; k < n - 1; k++) {
+      const a = k * 3;
+      const b = a + 3;
+      // Forward (toward the head) in screen space.
+      let fx = B[a] - B[b];
+      let fy = B[a + 1] - B[b + 1];
+      const len = Math.hypot(fx, fy);
+      if (len > 1e-3) {
+        fx /= len;
+        fy /= len;
+        lastFx = fx;
+        lastFy = fy;
+      } else {
+        fx = lastFx;
+        fy = lastFy;
+      }
+      // Dorsal side: screen-up across the segment, by the segment's own facing.
+      const segFace = Math.abs(fx) > 0.3 ? (fx > 0 ? 1 : -1) : c.face >= 0 ? 1 : -1;
+      const ux = segFace > 0 ? fy : -fy;
+      const uy = segFace > 0 ? -fx : fx;
+      const o = so + k * 8;
+      B[o] = fx;
+      B[o + 1] = fy;
+      B[o + 2] = ux;
+      B[o + 3] = uy;
+      // End-on, a segment shows its cross-section (about the body's width), not a sliver.
+      const dzs = Math.abs(B[a + 2] - B[b + 2]) / seg;
+      B[o + 4] = Math.max(len, seg * 0.2, endW * dzs);
+      B[o + 7] = len < seg * 0.5 ? 1 : 0; // degenerate: its bisector planes are unreliable
+      for (const q of [a, b]) {
+        minX = Math.min(minX, B[q] - pad);
+        maxX = Math.max(maxX, B[q] + pad);
+        minY = Math.min(minY, B[q + 1] - pad);
+        maxY = Math.max(maxY, B[q + 1] + pad);
+      }
+    }
+    // Bisector normal at each inner joint (front joint of segment k ≥ 1).
+    for (let k = 1; k < n - 1; k++) {
+      const o = so + k * 8;
+      const p = so + (k - 1) * 8;
+      let nx = B[o] + B[p];
+      let ny = B[o + 1] + B[p + 1];
+      const l = Math.hypot(nx, ny) || 1;
+      nx /= l;
+      ny /= l;
+      B[o + 5] = nx;
+      B[o + 6] = ny;
+    }
+    // Nearest segments first.
+    const order = this.segOrder;
+    order.length = 0;
+    for (let k = 0; k < n - 1; k++) order.push(k);
+    order.sort((p, q) => B[q * 3 + 2] + B[q * 3 + 5] - (B[p * 3 + 2] + B[p * 3 + 5]));
+    const tol = seg * 0.04;
+    const wMax = def.ext[2];
+    const lateral = g?.mode === "lateral";
+    const sample = (px: number, py: number) => {
+      for (let m = 0; m < order.length; m++) {
+        const k = order[m];
+        const a = k * 3;
+        const o = so + k * 8;
+        const fx = B[o];
+        const fy = B[o + 1];
+        const rx = px - B[a];
+        const ry = py - B[a + 1];
+        // Cheapest rejection first: too far across this segment.
+        const wv = (rx * B[o + 2] + ry * B[o + 3]) / L;
+        if (wv > wMax || wv < -wMax) continue;
+        const along = -(rx * fx + ry * fy) / B[o + 4];
+        if (B[o + 7]) {
+          // Seen end-on: no reliable joint planes, just its own short span.
+          if (along < (k > 0 ? -0.05 : -1) || along > (k < n - 2 ? 1.05 : 2)) continue;
+        } else if (k > 0 && rx * B[o + 5] + ry * B[o + 6] > tol) continue; // behind the front joint (snout end open)
+        // In front of the back joint's bisector (the tail end is open for the fin).
+        if (!B[o + 7] && k < n - 2 && !B[o + 15]) {
+          const o2 = o + 8;
+          const bx = px - B[a + 3];
+          const by = py - B[a + 4];
+          if (bx * B[o2 + 5] + by * B[o2 + 6] < -tol) continue;
+        }
+        const s = (k + along) / (n - 1);
+        this.hs = s;
+        this.hw = wv;
+        if (!shape(s, wv, c, t, out)) continue;
+        // Nearer segments a touch brighter; the travelling flank wave from the gait.
+        const zk = (B[a + 2] + B[a + 5]) * 0.5;
+        let shade = out.shade * (1 + 0.15 * clamp(zk / (0.3 * L), -1, 1));
+        if (g && s > g.hinge && (out.flag === F_BODY || out.flag === F_FIN || out.flag === F_PALE)) {
+          const e = (s - g.hinge) / (1 - g.hinge);
+          shade *= 1 + (lateral ? 0.45 : 0.25) * effort * e * e * Math.cos(c.phase - g.wave * s);
+        }
+        out.shade = clamp(shade, 0.05, 1);
+        return true;
+      }
+      return false;
     };
     return { minX, maxX, minY, maxY, sample };
   }

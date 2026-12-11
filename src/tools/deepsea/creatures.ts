@@ -85,6 +85,20 @@ export interface Creature {
   trailI: number;
   trailN: number;
   trailAcc: number;
+  /** Virtual depth of the head (toward the viewer +), only meaningful relative to the spine. */
+  z: number;
+  /** Vertical swim angle (rad, nose up +) for spine swimmers. */
+  theta: number;
+  /** Yaw in the depth plane for spine swimmers: 0 = right, π = left, ±π/2 = toward / away from the viewer. */
+  psi: number;
+  /** Committed yaw direction of a turn round (+1 / −1), 0 when not turning round. */
+  yawDir: number;
+  /** Facing the current turn round is heading for (+1 right / −1 left). */
+  yawGoal: number;
+  /** Number of turns made: alternates passing in front of / behind the tail. */
+  turns: number;
+  /** Spine nodes x, y, z (head first) for spine swimmers; empty until first stepped. */
+  chain: Float32Array;
   faceWant: number;
   faceLock: boolean;
   /** Nose-up angle, radians. */
@@ -157,6 +171,22 @@ export interface SwimParams {
   ripple: number;
 }
 
+/**
+ * A spine of n nodes following the head along its own path (rope constraint), with joint
+ * limits and straightening stiffness that run from a stiff head to a supple tail. Nodes live
+ * in x, y, z (z = depth, only used for turning round): a U-turn is a yaw toward or away from
+ * the viewer, so the head foreshortens and flips first and the body follows segment by segment.
+ */
+export interface SpineParams {
+  n: number;
+  /** Joint limits (rad) at head, middle, tail. */
+  maxBend: [number, number, number];
+  /** Straightening rate (1/s) at head and tail. */
+  stiff: [number, number];
+  /** Turning circle radius in body lengths. */
+  radius: number;
+}
+
 export interface Def {
   name: string;
   count: number;
@@ -174,6 +204,8 @@ export interface Def {
   trim?: number;
   /** Thrust–drag swimming (tail / fluke / flipper strokers); see stepThrust(). */
   swim?: SwimParams;
+  /** 2.5D follow-the-leader spine: the body traces the head's path and turns round by yawing. */
+  spine?: SpineParams;
   /** Fish keep fear·L + 40 px away; 0 = harmless. */
   fear: number;
   /** Bounding box in body coordinates: s from, s to, |w| max. */
@@ -201,7 +233,7 @@ export interface Def {
 export function makeCreature(kind: Kind, id: number, slot: number): Creature {
   return {
     id, kind, alive: true, respawnAt: 0, x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, accel: 1,
-    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, heading: 0, heave: 0, roll: 1, turnDir: 0, turnHold: 0, wx: 0, wy: 0, iwx: 0, iwy: 0, urgent: false, T: 0, brake: 0, gliding: false, trail: new Float32Array(TRAIL_N * 2), trailI: 0, trailN: 0, trailAcc: 0, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
+    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, heading: 0, heave: 0, roll: 1, turnDir: 0, turnHold: 0, wx: 0, wy: 0, iwx: 0, iwy: 0, urgent: false, T: 0, brake: 0, gliding: false, trail: new Float32Array(TRAIL_N * 2), trailI: 0, trailN: 0, trailAcc: 0, z: 0, theta: 0, psi: 0, yawDir: 0, yawGoal: 1, turns: 0, chain: new Float32Array(0), faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
   };
@@ -289,6 +321,8 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
     c.vx = c.u * c.face * travel;
     c.vy += (c.dvy - c.vy) * k;
     c.heading = bodyToHeading(c);
+  } else if (def.spine && def.swim) {
+    swimYaw(c, def, def.swim, def.spine, dt);
   } else {
     swimHeading(c, def, w, dt, k, pitchBefore);
   }
@@ -337,6 +371,10 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   }
   if (!free) c.bendK += (bendTarget - c.bendK) * Math.min(1, dt * 4);
 
+  if (def.spine) {
+    if (c.faceLock || c.pitchLock || def.sprite) c.chain = new Float32Array(0);
+    else stepSpine(c, def.spine, dt);
+  }
   c.urgent = false;
   if (!def.seabed) {
     const floor = w.floorAt(c.x) - c.L * 0.16 - 8;
@@ -556,6 +594,165 @@ function stepThrust(c: Creature, def: Def, sw: SwimParams, uWant: number, dt: nu
 }
 
 /**
+ * Swimming for spine animals (sharks): the head has a vertical angle θ and a yaw ψ. Climbs and
+ * dives are θ (within maxPitch); turning round is ψ sweeping through ±π/2, i.e. toward or away
+ * from the viewer along a turning circle of `radius` body lengths, with the spine following.
+ */
+function swimYaw(c: Creature, def: Def, sw: SwimParams, sp: SpineParams, dt: number) {
+  // Coming from another model (or a respawn): take the current facing and pitch.
+  if (c.chain.length === 0) {
+    c.psi = c.face >= 0 ? 0 : Math.PI;
+    c.theta = clamp(c.pitch, -def.maxPitch, def.maxPitch);
+    c.yawDir = 0;
+  }
+  const wx = c.wx;
+  const wy = c.wy;
+  const dm = Math.hypot(wx, wy);
+  const backMax = Math.min(25, c.L * 0.12);
+  const right = Math.cos(c.psi) >= 0;
+  if (c.yawDir !== 0) {
+    // Mid-turn: carry on round (a reversal of the reversal turns back the same way it came).
+    if (Math.abs(wx) > Math.max(45, c.u * 0.5 + 25) && (wx > 0) !== goalRight(c)) {
+      c.yawGoal = -c.yawGoal;
+      c.yawDir = -c.yawDir;
+    }
+  } else if (dm > 3 && Math.abs(wx) > Math.max(4, backMax) && (wx > 0) !== right) {
+    // A reversal: weak wishes must persist; then commit, alternating in front of / behind.
+    c.turnHold += dt;
+    if (c.turnHold > 0.3 || Math.abs(wx) > Math.max(45, c.u * 0.5 + 25)) {
+      c.turnHold = 0;
+      c.turns++;
+      c.yawDir = (c.id + c.turns) % 2 ? 1 : -1;
+      c.yawGoal = wx > 0 ? 1 : -1;
+    }
+  } else c.turnHold = 0;
+  // Yaw: sweep toward the goal along the turning circle (rate = speed / radius), faster when urgent.
+  if (c.yawDir !== 0) {
+    const goal = c.yawGoal > 0 ? 0 : Math.PI;
+    let rem = wrapPi(goal - c.psi);
+    if (Math.abs(rem) > 2.9) rem = c.yawDir > 0 ? (rem < 0 ? rem + TAU : rem) : rem > 0 ? rem - TAU : rem;
+    const rate = clamp((Math.abs(c.u) * TEMPO) / (sp.radius * c.L), 1.1, def.turn * HALF_PI * 1.3) * (c.urgent ? 1.6 : 1);
+    const step = clamp(rem, -rate * dt, rate * dt);
+    c.psi = wrapPi(c.psi + step);
+    if (Math.abs(wrapPi(goal - c.psi)) < 0.02) {
+      c.psi = goal;
+      c.yawDir = 0;
+    }
+  }
+  // Vertical angle toward the wish (flattened to maxPitch).
+  if (dm > 3) {
+    const horiz = Math.max(Math.abs(wx), 1);
+    const thWant = clamp(Math.atan2(-wy, horiz), -def.maxPitch, def.maxPitch);
+    const r = def.turn * HALF_PI * dt;
+    c.theta += clamp(thWant - c.theta, -r, r);
+  }
+  const turning = c.yawDir !== 0;
+  // Speed: keep swimming round the turning circle; otherwise the wish (with sculling when tiny).
+  const uTarget = turning ? Math.max(dm, sw.cruise) * 0.75 : dm < backMax * 1.5 ? clamp(dm * (((wx > 0) === right) ? 1 : -1), -backMax, dm) : dm;
+  c.heading = Math.atan2(Math.sin(c.theta), Math.cos(c.theta) * (Math.cos(c.psi) >= 0 ? 1 : -1));
+  stepThrust(c, def, sw, uTarget, dt);
+  const ct = Math.cos(c.theta);
+  const hx = ct * Math.cos(c.psi);
+  const hy = -Math.sin(c.theta);
+  const heaveMax = Math.min(22, c.L * 0.1);
+  const heaveWant = turning ? 0 : clamp(wy - c.u * hy, -heaveMax, heaveMax);
+  const k = Math.min(1, dt * 3);
+  c.heave += (heaveWant - c.heave) * k;
+  c.vx = c.u * hx;
+  c.vy = c.u * hy + c.heave;
+  c.z += c.u * ct * Math.sin(c.psi) * dt;
+  const cx = Math.cos(c.psi);
+  if (cx > 0.12) c.face = 1;
+  else if (cx < -0.12) c.face = -1;
+  c.faceWant = c.face;
+  c.yaw = c.psi;
+  c.pitch = c.theta + (def.trim ? def.trim * clamp(1 - Math.abs(c.u) / (c.L * 0.3), 0, 1) : 0);
+  c.roll = 1;
+  c.bendK = 0; // the spine bends for real
+  c.turnDir = turning ? c.yawDir : 0;
+}
+
+function goalRight(c: Creature) {
+  return c.yawGoal > 0;
+}
+
+/** Follow-the-leader spine step: rope constraint, joint limits, straightening; z re-centred on the head. */
+function stepSpine(c: Creature, sp: SpineParams, dt: number) {
+  const n = sp.n;
+  const seg = c.L / (n - 1);
+  const ct = Math.cos(c.theta);
+  const dx = ct * Math.cos(c.psi);
+  const dy = -Math.sin(c.theta);
+  const dz = ct * Math.sin(c.psi);
+  const hx = c.x + dx * c.L * 0.5;
+  const hy = c.y + dy * c.L * 0.5;
+  const hz = c.z + dz * c.L * 0.5;
+  let N = c.chain;
+  if (N.length !== n * 3) {
+    N = c.chain = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      N[i * 3] = hx - dx * seg * i;
+      N[i * 3 + 1] = hy - dy * seg * i;
+      N[i * 3 + 2] = hz - dz * seg * i;
+    }
+  }
+  N[0] = hx;
+  N[1] = hy;
+  N[2] = hz;
+  // Previous segment direction (pointing back toward the tail).
+  let pdx = -dx;
+  let pdy = -dy;
+  let pdz = -dz;
+  for (let i = 1; i < n; i++) {
+    const o = i * 3;
+    let bx = N[o] - N[o - 3];
+    let by = N[o + 1] - N[o - 2];
+    let bz = N[o + 2] - N[o - 1];
+    let d = Math.hypot(bx, by, bz) || 1e-6;
+    bx /= d;
+    by /= d;
+    bz /= d;
+    const sPos = i / (n - 1);
+    const lim = sPos < 0.3 ? sp.maxBend[0] : sPos < 0.7 ? sp.maxBend[1] : sp.maxBend[2];
+    const cosA = bx * pdx + by * pdy + bz * pdz;
+    if (cosA < Math.cos(lim)) {
+      // Clamp to the joint limit: rotate the previous direction toward this one by `lim`.
+      let qx = bx - pdx * cosA;
+      let qy = by - pdy * cosA;
+      let qz = bz - pdz * cosA;
+      const q = Math.hypot(qx, qy, qz) || 1e-6;
+      qx /= q;
+      qy /= q;
+      qz /= q;
+      bx = pdx * Math.cos(lim) + qx * Math.sin(lim);
+      by = pdy * Math.cos(lim) + qy * Math.sin(lim);
+      bz = pdz * Math.cos(lim) + qz * Math.sin(lim);
+    }
+    // Straighten toward the previous segment, stiffer near the head.
+    const st = 1 - Math.exp(-(sp.stiff[0] + (sp.stiff[1] - sp.stiff[0]) * sPos) * dt);
+    bx += (pdx - bx) * st;
+    by += (pdy - by) * st;
+    bz += (pdz - bz) * st;
+    d = Math.hypot(bx, by, bz) || 1e-6;
+    bx /= d;
+    by /= d;
+    bz /= d;
+    N[o] = N[o - 3] + bx * seg;
+    N[o + 1] = N[o - 2] + by * seg;
+    N[o + 2] = N[o - 1] + bz * seg;
+    pdx = bx;
+    pdy = by;
+    pdz = bz;
+  }
+  // Only relative depth matters: keep the head's z at 0.
+  const z0 = c.z;
+  if (z0) {
+    c.z = 0;
+    for (let i = 0; i < n; i++) N[i * 3 + 2] -= z0;
+  }
+}
+
+/**
  * Smooth wander in [−1, 1]: an Ornstein–Uhlenbeck drift on its rate of change, so climbs,
  * dives and drifts ease in and out instead of flickering. `rate` keeps the old call sites' scale.
  */
@@ -585,6 +782,11 @@ export function respawn(c: Creature, w: World) {
     c.T = 0;
     c.gliding = false;
     c.trailN = 0;
+    c.chain = new Float32Array(0);
+    c.psi = c.dir > 0 ? 0 : Math.PI;
+    c.theta = 0;
+    c.yawDir = 0;
+    c.z = 0;
     c.wx = c.dir * 20;
     c.wy = c.iwx = c.iwy = 0;
     c.vx = c.dir * 20;
@@ -1455,6 +1657,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.24], tint: [150, 160, 176], pale: [222, 226, 232],
     gait: { mode: "lateral", amp: 0.2, hinge: 0.3, wave: 4.6 }, trim: 0.12,
     swim: { cruise: 38, burst: 180, tHalf: 2.5, tauM: 0.15, glide: "down", ripple: 0.4 },
+    spine: { n: 10, maxBend: [0.26, 0.61, 0.79], stiff: [12, 4], radius: 0.3 },
     spawn: (c, w) => {
       swimSpawn(0.35, 0.7)(c, w);
       go(c, "patrolling");
