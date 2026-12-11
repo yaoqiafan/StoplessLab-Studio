@@ -66,6 +66,25 @@ export interface Creature {
   turnDir: number;
   /** How long a (weak) wish to reverse has persisted; animals commit to a turn, they don't dither. */
   turnHold: number;
+  /** Filtered wish (px/s): the behaviour's dvx/dvy through a critically damped spring, so switches ease in. */
+  wx: number;
+  wy: number;
+  /** Spring velocity of the filtered wish. */
+  iwx: number;
+  iwy: number;
+  /** Set by flee() and fast attacks: the wish bypasses the filter and the muscles answer at once. */
+  urgent: boolean;
+  /** Thrust (px/s²) along the body: builds up with a muscle lag, fights quadratic drag. */
+  T: number;
+  /** Pectoral-fin braking 0…1: raises drag (and, later, spreads the fins). */
+  brake: number;
+  /** Coasting phase of stroke-and-glide (no tail beat). */
+  gliding: boolean;
+  /** Recent head positions (x, y pairs, newest at trailI) so followers can trace the same path. */
+  trail: Float32Array;
+  trailI: number;
+  trailN: number;
+  trailAcc: number;
   faceWant: number;
   faceLock: boolean;
   /** Nose-up angle, radians. */
@@ -120,6 +139,24 @@ export interface Gait {
   wave: number;
 }
 
+/**
+ * Thrust–drag parameters, in screen px/s at the current scene pace and seconds of real time
+ * (divided by TEMPO). Drag k·u|u| is set so that, after the tail stops at cruising speed, speed
+ * halves in `tHalf`; maximum thrust equals drag at `burst`. Size → weight comes from tHalf/tauM
+ * (whales coast for many seconds, a dolphin stops in one), not from a separate mass fudge.
+ */
+export interface SwimParams {
+  cruise: number;
+  burst: number;
+  tHalf: number;
+  /** Muscle lag: how long thrust takes to build (the wind-up before a start). */
+  tauM: number;
+  /** Stroke-and-glide direction: negatively buoyant sharks coast on descents, positively buoyant sperm whales on ascents. */
+  glide?: "down" | "up";
+  /** Thrust ripple per stroke (two pushes per tail-beat cycle). */
+  ripple: number;
+}
+
 export interface Def {
   name: string;
   count: number;
@@ -135,8 +172,8 @@ export interface Def {
   gait?: Gait;
   /** Nose-up trim when slow (rad): negatively buoyant sharks tilt up to make lift. */
   trim?: number;
-  /** Stops beating and glides on gentle descents (sharks, deep-diving whales). */
-  glide?: boolean;
+  /** Thrust–drag swimming (tail / fluke / flipper strokers); see stepThrust(). */
+  swim?: SwimParams;
   /** Fish keep fear·L + 40 px away; 0 = harmless. */
   fear: number;
   /** Bounding box in body coordinates: s from, s to, |w| max. */
@@ -164,13 +201,18 @@ export interface Def {
 export function makeCreature(kind: Kind, id: number, slot: number): Creature {
   return {
     id, kind, alive: true, respawnAt: 0, x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, accel: 1,
-    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, heading: 0, heave: 0, roll: 1, turnDir: 0, turnHold: 0, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
+    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, heading: 0, heave: 0, roll: 1, turnDir: 0, turnHold: 0, wx: 0, wy: 0, iwx: 0, iwy: 0, urgent: false, T: 0, brake: 0, gliding: false, trail: new Float32Array(TRAIL_N * 2), trailI: 0, trailN: 0, trailAcc: 0, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
   };
 }
 
 // ── physics ────────────────────────────────────────────────────────────
+
+/** Head-path samples kept for followers (every 0.08 s ≈ 3.8 s of path). */
+const TRAIL_N = 48;
+/** Scene pace: physics times are real-world seconds divided by this, so whales don't take a minute to cross. */
+const TEMPO = 1.4;
 
 /** Animals whose speed visibly pulses with each tail beat (jets, bells and walkers have their own rhythm). */
 const PULSE_FREE = new Set<Kind>(["jelly", "squid", "octopus", "moray", "angler", "seahorse", "crab"]);
@@ -197,6 +239,8 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   }
   const k = Math.min(1, (dt * c.accel) / massScale(c, w));
   const pitchBefore = c.pitch;
+  filterIntent(c, w, dt);
+  recordTrail(c, dt);
 
   if (c.faceLock || def.sprite) {
     // Behaviours that pose the body themselves (and the hand-drawn sprites) keep the
@@ -250,21 +294,25 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   }
 
   const strokes = !PULSE_FREE.has(c.kind) && !def.sprite;
-  {
+  const thrustDriven = !!def.swim && !c.faceLock && !c.pitchLock;
+  if (!thrustDriven) {
     // Effort: holding speed against drag (∝ speed in body lengths/s) plus whatever extra the
     // wish asks for. Gliders stop beating on gentle descents and coast on momentum.
     const sp = Math.hypot(c.vx, c.vy);
     const short = Math.max(0, Math.hypot(c.dvx, c.dvy) - sp) / (c.L * 0.3);
     let e = 0.3 + 0.7 * clamp(sp / (c.L * 0.3), 0, 1.4) + clamp(short, 0, 0.8);
-    if (def.glide && c.vy > sp * 0.12 && short < 0.15) e *= 0.2;
     e = clamp(e, 0.1, 1.6);
     c.effort += (e - c.effort) * Math.min(1, dt * 2.5);
   }
   // Swimmers beat faster when they work harder and nearly stop while gliding.
-  const cadence = strokes ? 0.45 + 0.55 * Math.min(c.effort, 1.4) : 1;
-  c.phase += dt * (def.beat[0] + Math.hypot(c.vx, c.vy) * def.beat[1]) * cadence;
-  // Each tail stroke is a push: speed swells and ebbs at twice the beat frequency.
-  const pulse = strokes ? 1 + (0.07 / massScale(c, w)) * Math.min(c.effort, 1.2) * Math.sin(c.phase * 2) : 1;
+  // (Thrust-driven swimmers advance their tail-beat phase inside stepThrust.)
+  if (!thrustDriven) {
+    const cadence = strokes ? 0.45 + 0.55 * Math.min(c.effort, 1.4) : 1;
+    c.phase += dt * (def.beat[0] + Math.hypot(c.vx, c.vy) * def.beat[1]) * cadence;
+  }
+  // Each tail stroke is a push: speed swells and ebbs at twice the beat frequency (thrust-driven
+  // swimmers get this from the thrust ripple instead).
+  const pulse = strokes && !thrustDriven ? 1 + (0.07 / massScale(c, w)) * Math.min(c.effort, 1.2) * Math.sin(c.phase * 2) : 1;
   c.x += c.vx * dt * pulse;
   c.y += c.vy * dt * pulse;
 
@@ -289,6 +337,7 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   }
   if (!free) c.bendK += (bendTarget - c.bendK) * Math.min(1, dt * 4);
 
+  c.urgent = false;
   if (!def.seabed) {
     const floor = w.floorAt(c.x) - c.L * 0.16 - 8;
     if (c.y > floor) {
@@ -331,12 +380,14 @@ function swimHeading(c: Creature, def: Def, w: World, dt: number, k: number, pit
     c.heading = bodyToHeading(c);
   }
   const backMax = Math.min(25, c.L * 0.12);
-  const dm = Math.hypot(c.dvx, c.dvy);
+  const wx = c.wx;
+  const wy = c.wy;
+  const dm = Math.hypot(wx, wy);
   const before = c.heading;
   let d = 0;
   if (dm > 3) {
     // Wanted direction, flattened to the species' cruising pitch.
-    let want = Math.atan2(-c.dvy, c.dvx);
+    let want = Math.atan2(-wy, wx);
     const right = Math.cos(want) >= 0;
     const p = clamp(right ? want : wrapPi(Math.PI - want), -def.maxPitch, def.maxPitch);
     want = right ? p : Math.PI - p;
@@ -349,7 +400,7 @@ function swimHeading(c: Creature, def: Def, w: World, dt: number, k: number, pit
         const goingRight = Math.cos(c.heading) >= 0;
         const floor = w.floorAt(c.x);
         // Turn upward unless the animal wants to go down, or there is no room above.
-        let up = c.dvy < -8 ? true : c.dvy > 8 ? false : c.y > floor * 0.45;
+        let up = wy < -8 ? true : wy > 8 ? false : c.y > floor * 0.45;
         if (c.y < c.L * 0.6 + 20) up = false;
         if (c.y > floor - c.L * 0.6) up = true;
         // Counter-clockwise is nose-up when heading right, nose-down when heading left.
@@ -359,7 +410,8 @@ function swimHeading(c: Creature, def: Def, w: World, dt: number, k: number, pit
       else d = 0;
     } else {
       c.turnHold = 0;
-      if (Math.abs(d) < 0.25) c.turnDir = 0;
+      // Past the steep part the short way round is the committed way anyway: release the turn.
+      if (Math.abs(d) < 1.5) c.turnDir = 0;
     }
   } else {
     c.turnHold = 0;
@@ -371,12 +423,13 @@ function swimHeading(c: Creature, def: Def, w: World, dt: number, k: number, pit
   // Speed: what lies ahead of the wish; keep ~40% through a turn so it is an arc, not a pivot.
   const align = Math.cos(left);
   const uTarget = c.turnDir !== 0 ? Math.max(dm * 0.4, dm * align) : dm < backMax * 1.5 ? clamp(dm * align, -backMax, dm) : dm * Math.max(0.4, align);
-  c.u += (uTarget - c.u) * k;
+  if (def.swim) stepThrust(c, def, def.swim, uTarget, dt);
+  else c.u += (uTarget - c.u) * k;
   const hx = Math.cos(c.heading);
   const hy = -Math.sin(c.heading);
   // Vertical drift: whatever vertical wish the heading doesn't deliver, within the fins' reach.
   const heaveMax = Math.min(22, c.L * 0.1);
-  const heaveWant = c.turnDir !== 0 ? 0 : clamp(c.dvy - c.u * hy, -heaveMax, heaveMax);
+  const heaveWant = c.turnDir !== 0 ? 0 : clamp(wy - c.u * hy, -heaveMax, heaveMax);
   c.heave += (heaveWant - c.heave) * k;
   c.vx = c.u * hx;
   c.vy = c.u * hy + c.heave;
@@ -384,11 +437,17 @@ function swimHeading(c: Creature, def: Def, w: World, dt: number, k: number, pit
   const body = wrapPi(c.heading + (c.reverse ? Math.PI : 0));
   const bx = Math.cos(body);
   // Facing only flips a little past vertical, so an animal hanging near vertical doesn't flicker mirror-wise.
+  const faceBefore = c.face;
   if (bx > 0.12) c.face = 1;
   else if (bx < -0.12) c.face = -1;
+  // The bend is stored relative to the body's up side, which mirrors when the facing flips:
+  // flip it too, or the body would bend the wrong way for a moment at the top of an arc.
+  if (c.face !== faceBefore && faceBefore !== 0) c.bendK = -c.bendK;
   c.faceWant = c.face;
   c.yaw = c.face > 0 ? 0 : Math.PI;
   c.pitch = c.face > 0 ? body : wrapPi(Math.PI - body);
+  // Sharks sink unless they swim: slow, they hold the nose up to make lift (pose only).
+  if (def.trim) c.pitch += def.trim * clamp(1 - Math.abs(c.u) / (c.L * 0.3), 0, 1);
   // Passing through vertical the body rolls to stay upright: briefly seen from the back, narrower.
   c.roll = clamp(Math.abs(bx) / 0.32, 0.35, 1);
   // Spine bends into the turn: curvature = turn rate / speed (floored at half a body length/s).
@@ -396,6 +455,104 @@ function swimHeading(c: Creature, def: Def, w: World, dt: number, k: number, pit
   const bendTarget = clamp(((c.face * turnRate) / Math.max(Math.abs(c.u), c.L * 0.5)) * c.L, -0.6, 0.6) * (c.reverse ? -1 : 1);
   c.bendK += (bendTarget - c.bendK) * Math.min(1, dt * 5);
   void pitchBefore;
+}
+
+/**
+ * Intent filter: the behaviour's wish (dvx, dvy) through a critically damped spring, plus
+ * cross-species personal space. State switches ease in over a fraction of a second instead
+ * of yanking the animal; escapes and strikes (urgent) bypass it.
+ */
+function filterIntent(c: Creature, w: World, dt: number) {
+  let rx = c.dvx;
+  let ry = c.dvy;
+  const urgent = c.urgent || c.accel >= 2;
+  c.urgent = urgent; // kept for stepThrust this frame; cleared at the end of integrate
+  // Personal space between species at about the same depth: the smaller one gives way.
+  if (!DEFS[c.kind].seabed && !BUSY.test(c.state)) {
+    for (const o of w.creatures) {
+      if (o === c || !o.alive || o.kind === c.kind || DEFS[o.kind].seabed) continue;
+      if (Math.abs(o.depth - c.depth) > 0.25 || c.target === o || o.target === c || BUSY.test(o.state)) continue;
+      const dx = c.x - o.x;
+      const dy = c.y - o.y;
+      const r = 0.3 * (c.L + o.L);
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= r * r || d2 < 1e-6) continue;
+      const d = Math.sqrt(d2);
+      const push = (1 - d / r) * 45 * (o.L / (c.L + o.L));
+      rx += (dx / d) * push;
+      ry += (dy / d) * push;
+    }
+  }
+  if (urgent) {
+    c.wx = rx;
+    c.wy = ry;
+    c.iwx = c.iwy = 0;
+    return;
+  }
+  const ref = Math.min(w.width, w.height) || 600;
+  const om = clamp(4.2 - (c.L / ref) * 5, 1.2, 4);
+  const h = Math.min(dt, 0.05);
+  c.iwx += (om * om * (rx - c.wx) - 2 * om * c.iwx) * h;
+  c.iwy += (om * om * (ry - c.wy) - 2 * om * c.iwy) * h;
+  c.wx += c.iwx * h;
+  c.wy += c.iwy * h;
+}
+
+/** States in which animals are chasing or being chased: no polite personal space. */
+const BUSY = /hunt|stalk|strike|chas|herd|carousel|lung|slash|bait|flee|jet|attack|ram|slap|wash|feed/i;
+
+function recordTrail(c: Creature, dt: number) {
+  c.trailAcc += dt;
+  if (c.trailAcc < 0.08) return;
+  c.trailAcc = 0;
+  c.trailI = (c.trailI + 1) % TRAIL_N;
+  c.trail[c.trailI * 2] = c.x;
+  c.trail[c.trailI * 2 + 1] = c.y;
+  c.trailN = Math.min(TRAIL_N, c.trailN + 1);
+}
+
+/**
+ * Thrust–drag along the body. Thrust builds with a muscle lag (the wind-up), quadratic drag
+ * makes animals coast and slow ever more gently, fins add braking, turning costs speed.
+ * The tail beats at a Strouhal-like rate set by speed (with a floor so it never freezes
+ * while pushing) and stops entirely while gliding; `effort` for the renderer is thrust / cruise thrust.
+ */
+function stepThrust(c: Creature, def: Def, sw: SwimParams, uWant: number, dt: number) {
+  const tHalf = sw.tHalf / TEMPO;
+  const kD = 1 / (sw.cruise * tHalf);
+  const kLin = 0.25 / tHalf; // keeps very slow animals from creeping forever
+  const burst = Math.max(sw.burst, Math.abs(uWant) * 1.05);
+  const Tmax = kD * burst * burst;
+  const Tcruise = kD * sw.cruise * sw.cruise + kLin * sw.cruise;
+  const tauResp = 0.9 / Math.max(0.5, c.accel);
+  const urgent = c.urgent;
+  // Stroke-and-glide: in the buoyancy-favoured direction, stop beating once up to speed and
+  // coast until speed has dropped, then a few strokes again.
+  const sinH = Math.sin(c.heading);
+  const favoured = !urgent && sw.glide !== undefined && (sw.glide === "down" ? sinH < -0.08 : sinH > 0.08) && uWant <= sw.cruise * 1.2;
+  if (!favoured) c.gliding = false;
+  else if (c.gliding ? c.u < uWant * 0.86 : c.u >= uWant * 0.98) c.gliding = !c.gliding;
+  let Tcmd: number;
+  if (c.gliding) Tcmd = 0;
+  else if (uWant >= 0) Tcmd = clamp(kD * uWant * uWant + kLin * uWant + ((uWant - c.u) * 2) / tauResp, 0, Tmax);
+  else Tcmd = clamp(((uWant - c.u) * 2) / tauResp, -0.4 * Tcruise, 0); // pectoral sculling backwards
+  const tm = urgent ? sw.tauM * 0.25 : sw.tauM;
+  c.T += (Tcmd - c.T) * (1 - Math.exp(-dt / tm));
+  // Fins spread to brake when the wish is well below the current speed.
+  const brakeWant = !urgent && c.u > 4 && uWant < c.u * 0.7 ? clamp((c.u - uWant) / (c.u + 1), 0, 1) : 0;
+  c.brake += (brakeWant - c.brake) * Math.min(1, dt * 4);
+  // Buoyancy: sharks gain a little going down, sperm whales going up (what makes gliding pay).
+  const buoy = sw.glide === "down" ? -0.25 * Tcruise * sinH : sw.glide === "up" ? 0.25 * Tcruise * sinH : 0;
+  const kEff = kD * (1 + 0.8 * Math.abs(c.bendK) + 2 * c.brake);
+  const ripple = c.T > 0 ? 1 + sw.ripple * (Math.abs(Math.sin(c.phase)) * 2 - 1) : 1;
+  c.u += (c.T * ripple + buoy - kEff * c.u * Math.abs(c.u) - kLin * c.u) * dt;
+  // Tail beat: Strouhal number rises when accelerating; floor from the species' base rate.
+  const eff = c.T / Tcruise;
+  const St = 0.25 + 0.1 * clamp(eff - 1, 0, 1);
+  const fMin = (def.beat[0] / TAU) * 0.8;
+  const f = c.T > 0.05 * Tcruise ? Math.max(fMin, (St * Math.abs(c.u)) / (0.2 * c.L)) : 0;
+  c.phase += TAU * f * dt;
+  c.effort += (clamp(eff, 0, 1.6) - c.effort) * Math.min(1, dt * 3);
 }
 
 /**
@@ -425,6 +582,11 @@ export function respawn(c: Creature, w: World) {
     c.pitch = 0;
     c.turnDir = 0;
     c.u = 20;
+    c.T = 0;
+    c.gliding = false;
+    c.trailN = 0;
+    c.wx = c.dir * 20;
+    c.wy = c.iwx = c.iwy = 0;
     c.vx = c.dir * 20;
   }
 }
@@ -445,17 +607,25 @@ const fwdY = (c: Creature) => -Math.sin(c.pitch);
 export const headX = (c: Creature) => c.x + fwdX(c) * c.L * 0.45;
 export const headY = (c: Creature) => c.y + fwdY(c) * c.L * 0.45;
 
+/**
+ * Arrive: head for (x, y) and slow down only as late as this animal's own braking allows
+ * (v = √(2·a·d)), so a whale eases in from far off while a dolphin runs right up before stopping.
+ */
 function seek(c: Creature, x: number, y: number, speed: number) {
   const dx = x - c.x;
   const dy = y - c.y;
   const d = Math.hypot(dx, dy) || 1;
-  const v = speed * Math.min(1, d / 40);
+  const sw = DEFS[c.kind].swim;
+  // Braking with fins spread ≈ twice the drag deceleration at this speed.
+  const aBrake = sw ? (2 * speed * TEMPO) / sw.tHalf : speed / 0.4;
+  const v = d < 2 ? 0 : Math.min(speed, Math.sqrt(2 * aBrake * d));
   c.dvx = (dx / d) * v;
   c.dvy = (dy / d) * v;
   return d;
 }
 
 function flee(c: Creature, x: number, y: number, speed: number) {
+  c.urgent = true;
   const dx = c.x - x;
   const dy = c.y - y;
   const d = Math.hypot(dx, dy) || 1;
@@ -509,11 +679,43 @@ function leader(w: World, c: Creature) {
   return best;
 }
 
-/** Hold a formation slot behind and beside the leader. */
+const trailPt = { x: 0, y: 0 };
+/** The point `back` px behind the leader along the path its head actually swam. */
+function trailPoint(lead: Creature, back: number) {
+  let px = lead.x;
+  let py = lead.y;
+  let left = back;
+  for (let k = 0; k < lead.trailN; k++) {
+    const i = (lead.trailI - k + TRAIL_N) % TRAIL_N;
+    const qx = lead.trail[i * 2];
+    const qy = lead.trail[i * 2 + 1];
+    const seg = Math.hypot(qx - px, qy - py);
+    if (seg >= left && seg > 1e-6) {
+      trailPt.x = px + ((qx - px) * left) / seg;
+      trailPt.y = py + ((qy - py) * left) / seg;
+      return trailPt;
+    }
+    left -= seg;
+    px = qx;
+    py = qy;
+  }
+  // Path too short (just spawned): continue straight back from the oldest point.
+  const h = lead.heading;
+  trailPt.x = px - Math.cos(h) * left;
+  trailPt.y = py + Math.sin(h) * left;
+  return trailPt;
+}
+
+/**
+ * Hold a formation slot on the leader's own path, `back` px behind it, offset `up` px.
+ * Because the slot moves along the path (not a fixed offset that jumps sides when the
+ * leader turns), followers swing round the same arc the leader swam.
+ */
 function follow(c: Creature, lead: Creature, back: number, up: number, max: number) {
   const ld = lead.vx >= 0 ? 1 : -1;
-  c.dvx = lead.vx + (lead.x - ld * back - c.x) * 0.8;
-  c.dvy = lead.vy + (lead.y + up - c.y) * 0.8;
+  const p = trailPoint(lead, back);
+  c.dvx = lead.vx + (p.x - c.x) * 0.9;
+  c.dvy = lead.vy + (p.y + up - c.y) * 0.9;
   const s = Math.hypot(c.dvx, c.dvy);
   if (s > max) {
     c.dvx *= max / s;
@@ -833,7 +1035,8 @@ export const DEFS: Record<Kind, Def> = {
     name: "Sperm whale", count: 1, size: (m) => Math.max(320, m * 0.6), depth: [0.62, 0.72],
     maxPitch: 1.2, turn: 0.7, beat: [0.6, 0.012], fear: 0.25,
     ext: [-0.02, 1.02, 0.18], tint: [150, 140, 136],
-    gait: { mode: "fluke", amp: 0.075, hinge: 0.4, wave: 3.2 }, glide: true,
+    gait: { mode: "fluke", amp: 0.075, hinge: 0.4, wave: 3.2 },
+    swim: { cruise: 30, burst: 70, tHalf: 8, tauM: 1.3, glide: "up", ripple: 0.3 },
     spawn: (c, w) => {
       swimSpawn(0.25, 0.45)(c, w);
       go(c, "cruising");
@@ -937,6 +1140,7 @@ export const DEFS: Record<Kind, Def> = {
     maxPitch: 1.3, turn: 0.8, beat: [0.6, 0.012], fear: 0.25,
     ext: [-0.02, 1.02, 0.4], tint: [120, 140, 170], pale: [215, 225, 235],
     gait: { mode: "fluke", amp: 0.08, hinge: 0.4, wave: 3.4 },
+    swim: { cruise: 30, burst: 80, tHalf: 10, tauM: 1.3, ripple: 0.3 },
     spawn: (c, w) => {
       swimSpawn(0.2, 0.35)(c, w);
       go(c, "cruising");
@@ -1048,6 +1252,7 @@ export const DEFS: Record<Kind, Def> = {
     maxPitch: 0.9, turn: 1.6, beat: [1.2, 0.02], fear: 0.7,
     ext: [-0.02, 1.02, 0.36], tint: [52, 56, 66], pale: [228, 232, 238],
     gait: { mode: "fluke", amp: 0.085, hinge: 0.42, wave: 3.6 },
+    swim: { cruise: 45, burst: 140, tHalf: 3, tauM: 0.4, ripple: 0.3 },
     spawn: (c, w, i) => {
       podSpawn(0.25, 0.5)(c, w, i);
       go(c, "traveling as a pod");
@@ -1138,6 +1343,7 @@ export const DEFS: Record<Kind, Def> = {
     maxPitch: 0.8, turn: 2.6, beat: [1.6, 0.03], fear: 0.8,
     ext: [-0.02, 1.02, 0.24], tint: [150, 165, 185], pale: [215, 222, 232],
     gait: { mode: "fluke", amp: 0.09, hinge: 0.45, wave: 3.8 },
+    swim: { cruise: 60, burst: 180, tHalf: 1.5, tauM: 0.2, ripple: 0.3 },
     spawn: (c, w, i) => {
       podSpawn(0.15, 0.4)(c, w, i);
       go(c, "porpoising along");
@@ -1247,7 +1453,8 @@ export const DEFS: Record<Kind, Def> = {
     name: "Great white shark", count: 1, size: (m) => Math.max(150, m * 0.29), depth: [0.86, 0.95],
     maxPitch: 0.9, turn: 1.4, beat: [2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.24], tint: [150, 160, 176], pale: [222, 226, 232],
-    gait: { mode: "lateral", amp: 0.2, hinge: 0.3, wave: 4.6 }, trim: 0.12, glide: true,
+    gait: { mode: "lateral", amp: 0.2, hinge: 0.3, wave: 4.6 }, trim: 0.12,
+    swim: { cruise: 38, burst: 180, tHalf: 2.5, tauM: 0.15, glide: "down", ripple: 0.4 },
     spawn: (c, w) => {
       swimSpawn(0.35, 0.7)(c, w);
       go(c, "patrolling");
@@ -1312,7 +1519,8 @@ export const DEFS: Record<Kind, Def> = {
     name: "Hammerhead shark", count: 2, size: (m) => Math.max(150, m * 0.3), depth: [0.76, 0.86],
     maxPitch: 0.8, turn: 1.6, beat: [2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.28], tint: [150, 150, 136], pale: [215, 215, 205],
-    gait: { mode: "lateral", amp: 0.22, hinge: 0.28, wave: 4.8 }, trim: 0.1, glide: true,
+    gait: { mode: "lateral", amp: 0.22, hinge: 0.28, wave: 4.8 }, trim: 0.1,
+    swim: { cruise: 40, burst: 140, tHalf: 2, tauM: 0.15, glide: "down", ripple: 0.4 },
     spawn: (c, w, i) => {
       podSpawn(0.35, 0.6)(c, w, i);
       go(c, "schooling");
@@ -1368,6 +1576,7 @@ export const DEFS: Record<Kind, Def> = {
     maxPitch: 0.8, turn: 1.8, beat: [2.2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.22], tint: [120, 110, 160], pale: [210, 215, 228],
     gait: { mode: "lateral", amp: 0.17, hinge: 0.68, wave: 2.4 },
+    swim: { cruise: 50, burst: 220, tHalf: 2, tauM: 0.15, ripple: 0.4 },
     spawn: (c, w) => {
       swimSpawn(0.6, 0.8)(c, w);
       go(c, "resting in the deep by day");
@@ -1426,6 +1635,7 @@ export const DEFS: Record<Kind, Def> = {
     name: "Manta ray", count: 1, size: (m) => Math.max(130, m * 0.25), depth: [0.76, 0.86],
     maxPitch: 0.7, turn: 1, beat: [1.4, 0.01], fear: 0.2,
     ext: [-0.02, 1.02, 0.36], tint: [70, 76, 92], pale: [220, 225, 232],
+    swim: { cruise: 30, burst: 80, tHalf: 4, tauM: 0.5, ripple: 0.2 },
     spawn: (c, w) => {
       swimSpawn(0.2, 0.5)(c, w);
       go(c, "gliding");
@@ -1490,6 +1700,7 @@ export const DEFS: Record<Kind, Def> = {
     name: "Sea turtle", count: 1, size: (m) => Math.max(100, m * 0.2), depth: [0.9, 1],
     maxPitch: 0.9, turn: 1.2, beat: [1.2, 0.02], fear: 0,
     ext: [-0.04, 0.96, 0.4], tint: [150, 140, 90], pale: [215, 200, 150],
+    swim: { cruise: 25, burst: 70, tHalf: 1.5, tauM: 0.4, ripple: 0.3 },
     spawn: (c, w) => {
       swimSpawn(0.25, 0.6)(c, w);
       c.aux = rand(0.3, 1);
