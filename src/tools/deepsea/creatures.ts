@@ -642,7 +642,9 @@ function swimYaw(c: Creature, def: Def, sw: SwimParams, sp: SpineParams, dt: num
   // Vertical angle toward the wish (flattened to maxPitch).
   if (dm > 3) {
     const horiz = Math.max(Math.abs(wx), 1);
-    const thWant = clamp(Math.atan2(-wy, horiz), -def.maxPitch, def.maxPitch);
+    // Turning round is done nearly level: a steep climb seen end-on reads as a vertical slab.
+    const pMax = c.yawDir !== 0 ? Math.min(def.maxPitch, 0.3) : def.maxPitch;
+    const thWant = clamp(Math.atan2(-wy, horiz), -pMax, pMax);
     const r = def.turn * HALF_PI * dt;
     c.theta += clamp(thWant - c.theta, -r, r);
   }
@@ -696,9 +698,18 @@ function stepSpine(c: Creature, sp: SpineParams, dt: number) {
       N[i * 3 + 2] = hz - dz * seg * i;
     }
   }
-  N[0] = hx;
-  N[1] = hy;
-  N[2] = hz;
+  // The head is carried along by the swim velocity and only eased toward its place ahead of
+  // the centre; snapping it there would swing it on a lever of L/2 whenever the heading turns.
+  {
+    const vz = c.u * ct * Math.sin(c.psi);
+    const px = N[0] + c.vx * dt;
+    const py = N[1] + c.vy * dt;
+    const pz = N[2] + vz * dt;
+    const kc = Math.min(1, dt * 3);
+    N[0] = px + (hx - px) * kc;
+    N[1] = py + (hy - py) * kc;
+    N[2] = pz + (hz - pz) * kc;
+  }
   // Previous segment direction (pointing back toward the tail).
   let pdx = -dx;
   let pdy = -dy;
@@ -1657,7 +1668,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.24], tint: [150, 160, 176], pale: [222, 226, 232],
     gait: { mode: "lateral", amp: 0.2, hinge: 0.3, wave: 4.6 }, trim: 0.12,
     swim: { cruise: 38, burst: 180, tHalf: 2.5, tauM: 0.15, glide: "down", ripple: 0.4 },
-    spine: { n: 10, maxBend: [0.26, 0.61, 0.79], stiff: [12, 4], radius: 0.3 },
+    spine: { n: 10, maxBend: [0.08, 0.16, 0.26], stiff: [30, 14], radius: 0.6 },
     spawn: (c, w) => {
       swimSpawn(0.35, 0.7)(c, w);
       go(c, "patrolling");

@@ -584,7 +584,7 @@ export class AsciiRenderer {
     for (let i = 0; i < n; i++) {
       const o = i * 3;
       let x = N[o];
-      const y = N[o + 1];
+      let y = N[o + 1];
       let z = N[o + 2];
       const s = i / (n - 1);
       if (g && s > g.hinge) {
@@ -595,9 +595,11 @@ export class AsciiRenderer {
         const pl = Math.hypot(px, pz) || 1;
         px /= pl;
         pz /= pl;
-        const off = gAmp * e * e * Math.sin(c.phase - g.wave * s) * L;
+        // Half the peak-to-peak sweep each side; a small vertical share keeps it readable side-on.
+        const off = gAmp * 0.5 * e * e * Math.sin(c.phase - g.wave * s) * L;
         x += px * off;
         z += pz * off;
+        y -= off * 0.25;
       }
       B[i * 3] = x;
       B[i * 3 + 1] = y;
@@ -611,6 +613,14 @@ export class AsciiRenderer {
     const pad = def.ext[2] * L;
     const endW = def.ext[2] * L * 0.7;
     let lastFx = c.face >= 0 ? 1 : -1;
+    // Dorsal direction, parallel-transported from the head down the spine (3D), so the
+    // body's back stays on the same side through a turn instead of flipping per segment.
+    const cth = Math.cos(c.theta);
+    const sth = Math.sin(c.theta);
+    let dX = -sth * Math.cos(c.psi);
+    let dY = -cth;
+    let dZ = -sth * Math.sin(c.psi);
+    let lastSide = 1;
     let lastFy = 0;
     for (let k = 0; k < n - 1; k++) {
       const a = k * 3;
@@ -629,9 +639,29 @@ export class AsciiRenderer {
         fy = lastFy;
       }
       // Dorsal side: screen-up across the segment, by the segment's own facing.
-      const segFace = Math.abs(fx) > 0.3 ? (fx > 0 ? 1 : -1) : c.face >= 0 ? 1 : -1;
-      const ux = segFace > 0 ? fy : -fy;
-      const uy = segFace > 0 ? -fx : fx;
+      // Transport the dorsal vector onto this segment (remove its component along the segment).
+      {
+        let sx = B[a] - B[b];
+        let sy = B[a + 1] - B[b + 1];
+        let sz = B[a + 2] - B[b + 2];
+        const sl = Math.hypot(sx, sy, sz) || 1;
+        sx /= sl;
+        sy /= sl;
+        sz /= sl;
+        const dd = dX * sx + dY * sy + dZ * sz;
+        dX -= sx * dd;
+        dY -= sy * dd;
+        dZ -= sz * dd;
+        const dl = Math.hypot(dX, dY, dZ) || 1;
+        dX /= dl;
+        dY /= dl;
+        dZ /= dl;
+      }
+      // Screen cross-axis: the perpendicular on the dorsal side (kept when ambiguous).
+      const side = fy * dX - fx * dY;
+      if (Math.abs(side) > 0.15) lastSide = side > 0 ? 1 : -1;
+      const ux = lastSide > 0 ? fy : -fy;
+      const uy = lastSide > 0 ? -fx : fx;
       const o = so + k * 8;
       B[o] = fx;
       B[o + 1] = fy;
@@ -640,7 +670,8 @@ export class AsciiRenderer {
       // End-on, a segment shows its cross-section (about the body's width), not a sliver.
       const dzs = Math.abs(B[a + 2] - B[b + 2]) / seg;
       B[o + 4] = Math.max(len, seg * 0.2, endW * dzs);
-      B[o + 7] = len < seg * 0.5 ? 1 : 0; // degenerate: its bisector planes are unreliable
+      // How far the joint planes can be trusted: they turn noisy as the segment goes end-on.
+      B[o + 7] = clamp((len / seg - 0.15) / 0.45, 0, 1);
       for (const q of [a, b]) {
         minX = Math.min(minX, B[q] - pad);
         maxX = Math.max(maxX, B[q] + pad);
@@ -681,16 +712,21 @@ export class AsciiRenderer {
         const wv = (rx * B[o + 2] + ry * B[o + 3]) / L;
         if (wv > wMax || wv < -wMax) continue;
         const along = -(rx * fx + ry * fy) / B[o + 4];
-        if (B[o + 7]) {
-          // Seen end-on: no reliable joint planes, just its own short span.
-          if (along < (k > 0 ? -0.05 : -1) || along > (k < n - 2 ? 1.05 : 2)) continue;
-        } else if (k > 0 && rx * B[o + 5] + ry * B[o + 6] > tol) continue; // behind the front joint (snout end open)
-        // In front of the back joint's bisector (the tail end is open for the fin).
-        if (!B[o + 7] && k < n - 2 && !B[o + 15]) {
+        // Each segment owns its span; its joint planes take over as they become reliable, and
+        // loosen smoothly (never switch) as the segment turns end-on, so nothing pops.
+        const q = B[o + 7];
+        const mg = 0.08 + 0.42 * q;
+        if ((k > 0 && along < -mg) || (k < n - 2 && along > 1 + mg)) continue;
+        if (k > 0) {
+          const qj = Math.min(q, B[o - 1]);
+          if (rx * B[o + 5] + ry * B[o + 6] > tol + (1 - qj) * seg * 0.6) continue; // behind the front joint
+        }
+        if (k < n - 2) {
           const o2 = o + 8;
+          const qj = Math.min(q, B[o2 + 7]);
           const bx = px - B[a + 3];
           const by = py - B[a + 4];
-          if (bx * B[o2 + 5] + by * B[o2 + 6] < -tol) continue;
+          if (bx * B[o2 + 5] + by * B[o2 + 6] < -(tol + (1 - qj) * seg * 0.6)) continue; // in front of the back joint
         }
         const s = (k + along) / (n - 1);
         this.hs = s;

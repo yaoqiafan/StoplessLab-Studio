@@ -68,6 +68,7 @@ export class OceanEngine {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
       dbg.__deepseaWorld = this.world;
       dbg.__deepseaOverlay = (on) => this.renderer.setDebugMotion(on);
+      (dbg as unknown as { __deepseaRenderer?: unknown }).__deepseaRenderer = this.renderer;
     }
     if (opts.timeMode) this.world.setTimeMode(opts.timeMode);
     if (typeof opts.daySpeed === 'number') this.world.daySpeed = opts.daySpeed;
