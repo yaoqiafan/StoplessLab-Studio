@@ -576,6 +576,7 @@ export class AsciiRenderer {
     const g = def.gait;
     const effort = Math.min(c.effort, 1.3);
     const gAmp = g ? g.amp * (0.25 + 0.75 * effort) : 0;
+    const lateral = g?.mode === "lateral";
     // Render nodes: the spine plus the side-to-side tail beat, swung in the horizontal plane
     // across each segment (toward / away from the viewer when side-on, visible when end-on).
     const S = n * 12;
@@ -590,16 +591,40 @@ export class AsciiRenderer {
       if (g && s > g.hinge) {
         const e = (s - g.hinge) / (1 - g.hinge);
         const j = Math.max(1, i);
-        let px = -(N[j * 3 + 2] - N[(j - 1) * 3 + 2]);
-        let pz = N[j * 3] - N[(j - 1) * 3];
-        const pl = Math.hypot(px, pz) || 1;
-        px /= pl;
-        pz /= pl;
-        // Half the peak-to-peak sweep each side; a small vertical share keeps it readable side-on.
-        const off = gAmp * 0.5 * e * e * Math.sin(c.phase - g.wave * s) * L;
-        x += px * off;
-        z += pz * off;
-        y -= off * 0.25;
+        const sx = N[j * 3] - N[(j - 1) * 3];
+        const sy = N[j * 3 + 1] - N[(j - 1) * 3 + 1];
+        const sz = N[j * 3 + 2] - N[(j - 1) * 3 + 2];
+        if (lateral) {
+          // Side to side: in the horizontal plane across the segment. Half the peak-to-peak
+          // sweep each side; a small vertical share keeps it readable side-on.
+          let px = -sz;
+          let pz = sx;
+          const pl = Math.hypot(px, pz) || 1;
+          px /= pl;
+          pz /= pl;
+          const off = gAmp * 0.5 * e * e * Math.sin(c.phase - g.wave * s) * L;
+          x += px * off;
+          z += pz * off;
+          y -= off * 0.25;
+        } else {
+          // Flukes beat up and down: along the body's dorsal direction (screen-up minus the
+          // segment's own share of it).
+          const sl = Math.hypot(sx, sy, sz) || 1;
+          const along = -sy / sl;
+          let dx = (sx / sl) * along;
+          let dy = -1 + (sy / sl) * along;
+          let dz = (sz / sl) * along;
+          const dl = Math.hypot(dx, dy, dz);
+          if (dl > 0.2) {
+            dx /= dl;
+            dy /= dl;
+            dz /= dl;
+            const off = gAmp * e * e * Math.sin(c.phase - g.wave * s) * L;
+            x += dx * off;
+            y += dy * off;
+            z += dz * off;
+          }
+        }
       }
       B[i * 3] = x;
       B[i * 3 + 1] = y;
@@ -698,7 +723,6 @@ export class AsciiRenderer {
     order.sort((p, q) => B[q * 3 + 2] + B[q * 3 + 5] - (B[p * 3 + 2] + B[p * 3 + 5]));
     const tol = seg * 0.04;
     const wMax = def.ext[2];
-    const lateral = g?.mode === "lateral";
     const sample = (px: number, py: number) => {
       for (let m = 0; m < order.length; m++) {
         const k = order[m];
@@ -715,7 +739,7 @@ export class AsciiRenderer {
         // Each segment owns its span; its joint planes take over as they become reliable, and
         // loosen smoothly (never switch) as the segment turns end-on, so nothing pops.
         const q = B[o + 7];
-        const mg = 0.08 + 0.42 * q;
+        const mg = 0.08 + 0.24 * q;
         if ((k > 0 && along < -mg) || (k < n - 2 && along > 1 + mg)) continue;
         if (k > 0) {
           const qj = Math.min(q, B[o - 1]);
@@ -731,7 +755,11 @@ export class AsciiRenderer {
         const s = (k + along) / (n - 1);
         this.hs = s;
         this.hw = wv;
-        if (!shape(s, wv, c, t, out)) continue;
+        if (!shape(s, wv, c, t, out)) {
+          // Squarely inside a well-seen segment's own span: no other segment owns this pixel.
+          if (q > 0.9 && along >= 0 && along <= 1) return false;
+          continue;
+        }
         // Nearer segments a touch brighter; the travelling flank wave from the gait.
         const zk = (B[a + 2] + B[a + 5]) * 0.5;
         let shade = out.shade * (1 + 0.15 * clamp(zk / (0.3 * L), -1, 1));

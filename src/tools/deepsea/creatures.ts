@@ -372,8 +372,17 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   if (!free) c.bendK += (bendTarget - c.bendK) * Math.min(1, dt * 4);
 
   if (def.spine) {
-    if (c.faceLock || c.pitchLock || def.sprite) c.chain = new Float32Array(0);
-    else stepSpine(c, def.spine, dt);
+    if (def.sprite) c.chain = new Float32Array(0);
+    else {
+      // Behaviours that pose the body (bow-riding, vertical sleep, head sweeps, bill slashes)
+      // drive the head's yaw and pitch; the spine still follows.
+      if (c.faceLock || c.pitchLock) {
+        c.psi = c.yaw;
+        c.theta = clamp(c.pitch, -1.5, 1.5);
+        c.yawDir = 0;
+      }
+      stepSpine(c, def.spine, dt);
+    }
   }
   c.urgent = false;
   if (!def.seabed) {
@@ -605,6 +614,12 @@ function swimYaw(c: Creature, def: Def, sw: SwimParams, sp: SpineParams, dt: num
     c.theta = clamp(c.pitch, -def.maxPitch, def.maxPitch);
     c.yawDir = 0;
   }
+  // Released from a posed behaviour part-way round (or steep): finish onto the nearer side.
+  if (c.yawDir === 0 && Math.abs(Math.sin(c.psi)) > 0.02) {
+    c.yawGoal = Math.cos(c.psi) >= 0 ? 1 : -1;
+    c.yawDir = wrapPi((c.yawGoal > 0 ? 0 : Math.PI) - c.psi) >= 0 ? 1 : -1;
+  }
+  if (Math.abs(c.theta) > def.maxPitch) c.theta += clamp(Math.sign(c.theta) * def.maxPitch - c.theta, -dt, dt);
   const wx = c.wx;
   const wy = c.wy;
   const dm = Math.hypot(wx, wy);
@@ -1250,6 +1265,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.18], tint: [150, 140, 136],
     gait: { mode: "fluke", amp: 0.075, hinge: 0.4, wave: 3.2 },
     swim: { cruise: 30, burst: 70, tHalf: 8, tauM: 1.3, glide: "up", ripple: 0.3 },
+    spine: { n: 10, maxBend: [0.05, 0.1, 0.2], stiff: [26, 12], radius: 0.9 },
     spawn: (c, w) => {
       swimSpawn(0.25, 0.45)(c, w);
       go(c, "cruising");
@@ -1354,6 +1370,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.4], tint: [120, 140, 170], pale: [215, 225, 235],
     gait: { mode: "fluke", amp: 0.08, hinge: 0.4, wave: 3.4 },
     swim: { cruise: 30, burst: 80, tHalf: 10, tauM: 1.3, ripple: 0.3 },
+    spine: { n: 10, maxBend: [0.06, 0.12, 0.22], stiff: [26, 12], radius: 0.8 },
     spawn: (c, w) => {
       swimSpawn(0.2, 0.35)(c, w);
       go(c, "cruising");
@@ -1466,6 +1483,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.36], tint: [52, 56, 66], pale: [228, 232, 238],
     gait: { mode: "fluke", amp: 0.085, hinge: 0.42, wave: 3.6 },
     swim: { cruise: 45, burst: 140, tHalf: 3, tauM: 0.4, ripple: 0.3 },
+    spine: { n: 10, maxBend: [0.06, 0.12, 0.22], stiff: [30, 14], radius: 0.6 },
     spawn: (c, w, i) => {
       podSpawn(0.25, 0.5)(c, w, i);
       go(c, "traveling as a pod");
@@ -1557,6 +1575,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.24], tint: [150, 165, 185], pale: [215, 222, 232],
     gait: { mode: "fluke", amp: 0.09, hinge: 0.45, wave: 3.8 },
     swim: { cruise: 60, burst: 180, tHalf: 1.5, tauM: 0.2, ripple: 0.3 },
+    spine: { n: 10, maxBend: [0.06, 0.12, 0.22], stiff: [30, 14], radius: 0.5 },
     spawn: (c, w, i) => {
       podSpawn(0.15, 0.4)(c, w, i);
       go(c, "porpoising along");
@@ -1735,6 +1754,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.28], tint: [150, 150, 136], pale: [215, 215, 205],
     gait: { mode: "lateral", amp: 0.22, hinge: 0.28, wave: 4.8 }, trim: 0.1,
     swim: { cruise: 40, burst: 140, tHalf: 2, tauM: 0.15, glide: "down", ripple: 0.4 },
+    spine: { n: 10, maxBend: [0.08, 0.16, 0.26], stiff: [30, 14], radius: 0.5 },
     spawn: (c, w, i) => {
       podSpawn(0.35, 0.6)(c, w, i);
       go(c, "schooling");
@@ -1791,6 +1811,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.22], tint: [120, 110, 160], pale: [210, 215, 228],
     gait: { mode: "lateral", amp: 0.17, hinge: 0.68, wave: 2.4 },
     swim: { cruise: 50, burst: 220, tHalf: 2, tauM: 0.15, ripple: 0.4 },
+    spine: { n: 10, maxBend: [0.04, 0.08, 0.22], stiff: [40, 18], radius: 0.7 },
     spawn: (c, w) => {
       swimSpawn(0.6, 0.8)(c, w);
       go(c, "resting in the deep by day");
