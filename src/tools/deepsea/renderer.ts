@@ -9,7 +9,7 @@
  * small ASCII sprites, mirrored when they face left.
  */
 import { clamp, hash3 } from "./math";
-import { DEFS, F_EDGE, F_EYE, F_FIN, F_GLOW, F_MARK, F_MOUTH, F_PALE, F_SPRITE, type Creature, type Def, type Shape } from "./creatures";
+import { DEFS, F_BODY, F_EDGE, F_EYE, F_FIN, F_GLOW, F_MARK, F_MOUTH, F_PALE, F_SPRITE, type Creature, type Def, type Shape } from "./creatures";
 import { SPECIES } from "./species";
 import type { World } from "./world";
 import { translateAnimalName, translateBehaviorState, translatePhase, type OceanLocale } from "./i18n";
@@ -450,20 +450,38 @@ export class AsciiRenderer {
     const r1 = Math.min(rows - 1, Math.floor(maxY / ch));
     if (c0 > c1 || r0 > r1) return;
 
-    const bend = def.bend;
     // Spine follows the climb/dive arc: both ends sit toward the centre of curvature.
     const spine = c.bendK * 0.5;
+    const g = def.gait;
+    const effort = Math.min(c.effort, 1.3);
+    const gAmp = g ? g.amp * (0.25 + 0.75 * effort) : 0;
+    const lateral = g?.mode === "lateral";
+    // Mid-stroke the tail fin is angled away from the viewer and looks shorter.
+    const tailK = lateral ? 1 - 0.32 * effort * Math.abs(Math.cos(c.phase - g!.wave * 0.92)) : 1;
     const sample = (px: number, py: number) => {
       const dx = px - c.x;
       const dy = py - c.y;
-      const s = 0.5 - (dx * fx + dy * fy) / (fs * L);
+      let s = 0.5 - (dx * fx + dy * fy) / (fs * L);
       let wv = (dx * ux + dy * uy) / L;
-      // Whales and dolphins beat their flukes up and down.
-      if (bend) wv -= bend * Math.pow(Math.max(0, s), 2.2) * Math.sin(c.phase - s * 3.5);
       if (spine) wv -= spine * (s - 0.5) * (s - 0.5);
+      let env = 0;
+      let ph = 0;
+      if (g && s > g.hinge) {
+        const e = (s - g.hinge) / (1 - g.hinge);
+        env = e * e;
+        ph = c.phase - g.wave * s;
+        // Flukes are seen in full; a side-to-side sweep only shows its small vertical share.
+        wv -= gAmp * env * Math.sin(ph) * (lateral ? 0.3 : 1);
+        if (lateral && s > 0.8) s = 0.8 + (s - 0.8) / tailK;
+      }
       this.hs = s;
       this.hw = wv;
-      return shape(s, wv, c, t, out);
+      if (!shape(s, wv, c, t, out)) return false;
+      // The flank turns toward and away from the light as the wave runs down the body.
+      if (env > 0 && (out.flag === F_BODY || out.flag === F_FIN || out.flag === F_PALE)) {
+        out.shade = clamp(out.shade * (1 + (lateral ? 0.45 : 0.25) * effort * env * Math.cos(ph)), 0.05, 1);
+      }
+      return true;
     };
 
     for (let r = r0; r <= r1; r++) {
@@ -929,7 +947,7 @@ export class AsciiRenderer {
       ctx.stroke();
       ctx.fillStyle = "rgba(230,240,255,0.9)";
       ctx.fillText(
-        `${c.kind} ${c.state.slice(0, 18)} u=${c.u.toFixed(0)} yaw=${((c.yaw * 180) / Math.PI).toFixed(0)}° κL=${c.bendK.toFixed(2)}`,
+        `${c.kind} ${c.state.slice(0, 18)} u=${c.u.toFixed(0)} e=${c.effort.toFixed(2)} yaw=${((c.yaw * 180) / Math.PI).toFixed(0)}° κL=${c.bendK.toFixed(2)}`,
         c.x + 6,
         c.y + 6,
       );

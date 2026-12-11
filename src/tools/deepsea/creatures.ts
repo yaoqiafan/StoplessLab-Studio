@@ -46,6 +46,8 @@ export interface Creature {
   yaw: number;
   /** Forward swimming speed along the body's horizontal axis (px/s); slightly negative = sculling backwards. */
   u: number;
+  /** Swimming effort (≈0.1 gliding … 1 cruising … 1.6 sprinting): scales tail-beat amplitude, rate and thrust. */
+  effort: number;
   /** Rate of change of `wander` (smooth Ornstein–Uhlenbeck drift). */
   wanderV: number;
   /** Smoothed spine curvature × body length; bends the body along its climb/dive arc. */
@@ -88,6 +90,24 @@ export interface Shape {
   shade: number;
 }
 
+/**
+ * Body wave of a swimmer, in body coordinates (s: 0 nose → 1 tail, w: up).
+ * - `lateral`: sharks and bony fish beat side to side. From the side that sweep is mostly
+ *   toward / away from the viewer, so it shows as a travelling light-and-shade wave on the
+ *   flank, the tail fin foreshortening mid-stroke, and a slight vertical wave (seen from a
+ *   little above). A high `hinge` gives the stiff, tail-only stroke of tunas and swordfish.
+ * - `fluke`: whales and dolphins beat their horizontal flukes up and down: fully visible.
+ */
+export interface Gait {
+  mode: "lateral" | "fluke";
+  /** Tail-tip amplitude in body lengths at full effort. */
+  amp: number;
+  /** Where along the body the wave starts (0 nose … 1 tail). */
+  hinge: number;
+  /** Phase lag nose → tail (rad per body length): ~2π × waves on the body. */
+  wave: number;
+}
+
 export interface Def {
   name: string;
   count: number;
@@ -99,8 +119,12 @@ export interface Def {
   turn: number;
   /** Swim-cycle rate: base + per px/s of speed. */
   beat: [number, number];
-  /** Up-down tail beat in body lengths: whales and dolphins swim with horizontal flukes. */
-  bend: number;
+  /** How the body swims (drawn by the renderer); none = the shape animates itself. */
+  gait?: Gait;
+  /** Nose-up trim when slow (rad): negatively buoyant sharks tilt up to make lift. */
+  trim?: number;
+  /** Stops beating and glides on gentle descents (sharks, deep-diving whales). */
+  glide?: boolean;
   /** Fish keep fear·L + 40 px away; 0 = harmless. */
   fear: number;
   /** Bounding box in body coordinates: s from, s to, |w| max. */
@@ -121,7 +145,7 @@ export interface Def {
 export function makeCreature(kind: Kind, id: number, slot: number): Creature {
   return {
     id, kind, alive: true, respawnAt: 0, x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, accel: 1,
-    L: 100, dir: 1, face: 1, yaw: 0, u: 0, wanderV: 0, bendK: 0, turnHold: 0, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
+    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, turnHold: 0, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
   };
@@ -200,9 +224,22 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
     c.vy += (c.dvy - c.vy) * k;
   }
 
-  c.phase += dt * (def.beat[0] + Math.hypot(c.vx, c.vy) * def.beat[1]);
+  const strokes = !PULSE_FREE.has(c.kind) && !def.sprite;
+  {
+    // Effort: holding speed against drag (∝ speed in body lengths/s) plus whatever extra the
+    // wish asks for. Gliders stop beating on gentle descents and coast on momentum.
+    const sp = Math.hypot(c.vx, c.vy);
+    const short = Math.max(0, Math.hypot(c.dvx, c.dvy) - sp) / (c.L * 0.3);
+    let e = 0.3 + 0.7 * clamp(sp / (c.L * 0.3), 0, 1.4) + clamp(short, 0, 0.8);
+    if (def.glide && c.vy > sp * 0.12 && short < 0.15) e *= 0.2;
+    e = clamp(e, 0.1, 1.6);
+    c.effort += (e - c.effort) * Math.min(1, dt * 2.5);
+  }
+  // Swimmers beat faster when they work harder and nearly stop while gliding.
+  const cadence = strokes ? 0.45 + 0.55 * Math.min(c.effort, 1.4) : 1;
+  c.phase += dt * (def.beat[0] + Math.hypot(c.vx, c.vy) * def.beat[1]) * cadence;
   // Each tail stroke is a push: speed swells and ebbs at twice the beat frequency.
-  const pulse = PULSE_FREE.has(c.kind) ? 1 : 1 + (0.07 / massScale(c, w)) * Math.sin(c.phase * 2);
+  const pulse = strokes ? 1 + (0.07 / massScale(c, w)) * Math.min(c.effort, 1.2) * Math.sin(c.phase * 2) : 1;
   c.x += c.vx * dt * pulse;
   c.y += c.vy * dt * pulse;
 
@@ -210,6 +247,8 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   if (!c.pitchLock && speed > 3) {
     let p = Math.atan2(-c.vy, Math.abs(c.vx));
     if (c.reverse) p = -p;
+    // Sharks sink unless they swim: slow, they angle the nose up to make lift.
+    if (def.trim) p += def.trim * clamp(1 - speed / (c.L * 0.3), 0, 1);
     p = clamp(p, -def.maxPitch, def.maxPitch);
     c.pitch += angleDiff(c.pitch, p) * Math.min(1, dt * 2.2);
   }
@@ -479,8 +518,9 @@ export const DEFS: Record<Kind, Def> = {
   // "creak" as it closes in), and sleeps hanging vertically near the surface.
   sperm: {
     name: "Sperm whale", count: 1, size: (m) => Math.max(320, m * 0.6), depth: [0.62, 0.72],
-    maxPitch: 1.2, turn: 0.7, beat: [0.6, 0.012], bend: 0.025, fear: 0.25,
+    maxPitch: 1.2, turn: 0.7, beat: [0.6, 0.012], fear: 0.25,
     ext: [-0.02, 1.02, 0.18], tint: [150, 140, 136],
+    gait: { mode: "fluke", amp: 0.075, hinge: 0.4, wave: 3.2 }, glide: true,
     spawn: (c, w) => {
       swimSpawn(0.25, 0.45)(c, w);
       go(c, "cruising");
@@ -581,8 +621,9 @@ export const DEFS: Record<Kind, Def> = {
   // the middle, throat pleats ballooning.
   humpback: {
     name: "Humpback whale", count: 1, size: (m) => Math.max(300, m * 0.56), depth: [0.64, 0.74],
-    maxPitch: 1.3, turn: 0.8, beat: [0.6, 0.012], bend: 0.028, fear: 0.25,
+    maxPitch: 1.3, turn: 0.8, beat: [0.6, 0.012], fear: 0.25,
     ext: [-0.02, 1.02, 0.4], tint: [120, 140, 170], pale: [215, 225, 235],
+    gait: { mode: "fluke", amp: 0.08, hinge: 0.4, wave: 3.4 },
     spawn: (c, w) => {
       swimSpawn(0.2, 0.35)(c, w);
       go(c, "cruising");
@@ -691,8 +732,9 @@ export const DEFS: Record<Kind, Def> = {
   // pack it into a tight ball, then taking turns tail-slapping into it.
   orca: {
     name: "Orca", count: 3, size: (m) => Math.max(140, m * 0.3), depth: [0.8, 0.9],
-    maxPitch: 0.9, turn: 1.6, beat: [1.2, 0.02], bend: 0.03, fear: 0.7,
+    maxPitch: 0.9, turn: 1.6, beat: [1.2, 0.02], fear: 0.7,
     ext: [-0.02, 1.02, 0.36], tint: [52, 56, 66], pale: [228, 232, 238],
+    gait: { mode: "fluke", amp: 0.085, hinge: 0.42, wave: 3.6 },
     spawn: (c, w, i) => {
       podSpawn(0.25, 0.5)(c, w, i);
       go(c, "traveling as a pod");
@@ -780,8 +822,9 @@ export const DEFS: Record<Kind, Def> = {
   // the cursor, and herds fish to hunt.
   dolphin: {
     name: "Bottlenose dolphin", count: 4, size: (m) => Math.max(90, m * 0.18), depth: [0.86, 1],
-    maxPitch: 0.8, turn: 2.6, beat: [1.6, 0.03], bend: 0.035, fear: 0.8,
+    maxPitch: 0.8, turn: 2.6, beat: [1.6, 0.03], fear: 0.8,
     ext: [-0.02, 1.02, 0.24], tint: [150, 165, 185], pale: [215, 222, 232],
+    gait: { mode: "fluke", amp: 0.09, hinge: 0.45, wave: 3.8 },
     spawn: (c, w, i) => {
       podSpawn(0.15, 0.4)(c, w, i);
       go(c, "porpoising along");
@@ -889,8 +932,9 @@ export const DEFS: Record<Kind, Def> = {
   // Clears out when orcas show up (they do, in the wild).
   white: {
     name: "Great white shark", count: 1, size: (m) => Math.max(150, m * 0.29), depth: [0.86, 0.95],
-    maxPitch: 0.9, turn: 1.4, beat: [2, 0.04], bend: 0, fear: 0.6,
+    maxPitch: 0.9, turn: 1.4, beat: [2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.24], tint: [150, 160, 176], pale: [222, 226, 232],
+    gait: { mode: "lateral", amp: 0.2, hinge: 0.3, wave: 4.6 }, trim: 0.12, glide: true,
     spawn: (c, w) => {
       swimSpawn(0.35, 0.7)(c, w);
       go(c, "patrolling");
@@ -953,8 +997,9 @@ export const DEFS: Record<Kind, Def> = {
   // heads, scanning for prey buried in the sand by its electric field.
   hammer: {
     name: "Hammerhead shark", count: 2, size: (m) => Math.max(150, m * 0.3), depth: [0.76, 0.86],
-    maxPitch: 0.8, turn: 1.6, beat: [2, 0.04], bend: 0, fear: 0.6,
+    maxPitch: 0.8, turn: 1.6, beat: [2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.28], tint: [150, 150, 136], pale: [215, 215, 205],
+    gait: { mode: "lateral", amp: 0.22, hinge: 0.28, wave: 4.8 }, trim: 0.1, glide: true,
     spawn: (c, w, i) => {
       podSpawn(0.35, 0.6)(c, w, i);
       go(c, "schooling");
@@ -1007,8 +1052,9 @@ export const DEFS: Record<Kind, Def> = {
   // to stun fish, then circles back to pick them up.
   sword: {
     name: "Swordfish", count: 1, size: (m) => Math.max(140, m * 0.27), depth: [0.8, 0.9],
-    maxPitch: 0.8, turn: 1.8, beat: [2.2, 0.04], bend: 0, fear: 0.6,
+    maxPitch: 0.8, turn: 1.8, beat: [2.2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.22], tint: [120, 110, 160], pale: [210, 215, 228],
+    gait: { mode: "lateral", amp: 0.17, hinge: 0.68, wave: 2.4 },
     spawn: (c, w) => {
       swimSpawn(0.6, 0.8)(c, w);
       go(c, "resting in the deep by day");
@@ -1065,7 +1111,7 @@ export const DEFS: Record<Kind, Def> = {
   // backwards again and again through the food.
   manta: {
     name: "Manta ray", count: 1, size: (m) => Math.max(130, m * 0.25), depth: [0.76, 0.86],
-    maxPitch: 0.7, turn: 1, beat: [1.4, 0.01], bend: 0, fear: 0.2,
+    maxPitch: 0.7, turn: 1, beat: [1.4, 0.01], fear: 0.2,
     ext: [-0.02, 1.02, 0.36], tint: [70, 76, 92], pale: [220, 225, 232],
     spawn: (c, w) => {
       swimSpawn(0.2, 0.5)(c, w);
@@ -1129,7 +1175,7 @@ export const DEFS: Record<Kind, Def> = {
   // Sea turtle: slow paddler, surfaces to breathe every minute or so, eats jellyfish.
   turtle: {
     name: "Sea turtle", count: 1, size: (m) => Math.max(100, m * 0.2), depth: [0.9, 1],
-    maxPitch: 0.9, turn: 1.2, beat: [1.2, 0.02], bend: 0, fear: 0,
+    maxPitch: 0.9, turn: 1.2, beat: [1.2, 0.02], fear: 0,
     ext: [-0.04, 0.96, 0.4], tint: [150, 140, 90], pale: [215, 200, 150],
     spawn: (c, w) => {
       swimSpawn(0.25, 0.6)(c, w);
@@ -1215,7 +1261,7 @@ export const DEFS: Record<Kind, Def> = {
   // when a sperm whale comes for it.
   squid: {
     name: "Giant squid", count: 1, size: (m) => Math.max(180, m * 0.38), depth: [0.8, 0.9],
-    maxPitch: 1.2, turn: 2, beat: [1.4, 0.01], bend: 0, fear: 0.5,
+    maxPitch: 1.2, turn: 2, beat: [1.4, 0.01], fear: 0.5,
     ext: [-0.02, 1.36, 0.16], tint: [200, 90, 80], pale: [240, 180, 170],
     spawn: (c, w) => {
       swimSpawn(0.6, 0.85)(c, w);
@@ -1320,7 +1366,7 @@ export const DEFS: Record<Kind, Def> = {
   // predator is near, and if one gets too close, blasts out ink and jets away.
   octopus: {
     name: "Octopus", count: 1, size: (m) => Math.max(110, m * 0.22), depth: [1, 1],
-    maxPitch: 1.7, turn: 2, beat: [1, 0.02], bend: 0, fear: 0.2,
+    maxPitch: 1.7, turn: 2, beat: [1, 0.02], fear: 0.2,
     ext: [-0.02, 1.02, 0.5], tint: [220, 100, 70], pale: [240, 190, 170], seabed: true,
     spawn: (c, w, i) => {
       const rock = w.rocks.length ? w.rocks[(w.rocks.length - 1 - (i % w.rocks.length) + w.rocks.length) % w.rocks.length] : undefined;
@@ -1436,7 +1482,7 @@ export const DEFS: Record<Kind, Def> = {
   // Moon jellyfish: rhythmic bell pulses, otherwise drifting with the current. Glows.
   jelly: {
     name: "Moon jellyfish", count: 6, size: (m) => Math.max(90, m * 0.21), depth: [0.7, 1],
-    maxPitch: 2, turn: 1, beat: [1.2, 0.02], bend: 0, fear: 0,
+    maxPitch: 2, turn: 1, beat: [1.2, 0.02], fear: 0,
     ext: [-0.02, 1.02, 0.32], tint: [180, 170, 255],
     glow: [[180, 160, 255], [120, 220, 255], [255, 160, 220]],
     spawn: (c, w) => {
@@ -1493,7 +1539,7 @@ export const DEFS: Record<Kind, Def> = {
   // gills; lunges at fish that stray within reach, then pulls back in.
   moray: {
     name: "Moray eel", count: 1, size: (m) => Math.max(160, m * 0.3), depth: [1, 1],
-    maxPitch: 1, turn: 1, beat: [1.6, 0], bend: 0, fear: 0.3,
+    maxPitch: 1, turn: 1, beat: [1.6, 0], fear: 0.3,
     ext: [-0.02, 1.02, 0.12], tint: [140, 150, 70], seabed: true,
     spawn: (c, w, i) => {
       const sortedRocks = [...w.rocks].sort((a, b) => b.h - a.h);
@@ -1567,7 +1613,7 @@ export const DEFS: Record<Kind, Def> = {
   // forehead; small fish drift in toward the light and get gulped.
   angler: {
     name: "Anglerfish", count: 1, size: () => 13, depth: [0.95, 1],
-    maxPitch: 0.3, turn: 1, beat: [1, 0], bend: 0, fear: 0,
+    maxPitch: 0.3, turn: 1, beat: [1, 0], fear: 0,
     ext: [0, 1, 0.3], tint: [120, 96, 86],
     glow: [[120, 255, 220]],
     colors: { o: [235, 235, 210], v: [235, 230, 215], "^": [235, 230, 215] },
@@ -1609,7 +1655,7 @@ export const DEFS: Record<Kind, Def> = {
   // another stalk, fluttering its dorsal fin. Pairs perform a synchronised courtship dance.
   seahorse: {
     name: "Seahorse", count: 2, size: () => 8, depth: [1, 1],
-    maxPitch: 0, turn: 1, beat: [2, 0], bend: 0, fear: 0,
+    maxPitch: 0, turn: 1, beat: [2, 0], fear: 0,
     ext: [0, 1, 0.5], tint: [235, 170, 70], seabed: true,
     colors: { o: [30, 20, 10] },
     spawn: (c, w, i) => {
@@ -1686,7 +1732,7 @@ export const DEFS: Record<Kind, Def> = {
   // sink from feeding frenzies above, and runs from the octopus.
   crab: {
     name: "Crab", count: 3, size: () => 11, depth: [1, 1],
-    maxPitch: 0, turn: 10, beat: [1, 0], bend: 0, fear: 0,
+    maxPitch: 0, turn: 10, beat: [1, 0], fear: 0,
     ext: [0, 1, 0.3], tint: [225, 95, 60], seabed: true,
     colors: { o: [250, 245, 220] },
     spawn: (c, w) => {

@@ -37,7 +37,8 @@ import { initPwaFileLaunchBridge } from './tools/reader/launchBridge';
 const AdminModal = lazy(() => import('./components/admin/AdminModal'));
 
 function parseToolIdFromHash(hash: string): string | null {
-  const match = hash.match(/^#tool\/([a-z0-9-]+)$/i);
+  // An optional query after the id (e.g. #tool/deepsea?debug=motion) is the tool's own.
+  const match = hash.match(/^#tool\/([a-z0-9-]+)(?:\?.*)?$/i);
   if (!match) return null;
   const id = match[1].toLowerCase();
   return TOOL_REGISTRY.some((t) => t.id === id) ? id : null;
@@ -199,7 +200,8 @@ function AppShell() {
     setAccountState((s) => ({ ...s, open: false }));
     setActiveToolId(toolId);
     const targetHash = `#tool/${toolId}`;
-    if (window.location.hash !== targetHash) {
+    const hash = window.location.hash;
+    if (hash !== targetHash && !hash.startsWith(`${targetHash}?`)) {
       window.history.replaceState(
         null,
         '',

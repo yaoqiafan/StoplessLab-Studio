@@ -59,10 +59,16 @@ export class OceanEngine {
     // 触屏等无悬停设备拿不到持续的指针位置：探照灯改为自动巡游
     this.renderer.setSpotlightAuto(window.matchMedia('(hover: none)').matches);
     // 运动调参叠加层：地址栏加 ?debug=motion（不入 UI，仅开发调参用）
-    const debugMotion = new URLSearchParams(window.location.search).get('debug') === 'motion';
+    // Accepted before the hash (?debug=motion#tool/deepsea) or after it (#tool/deepsea?debug=motion).
+    const hashQuery = window.location.hash.split('?')[1] ?? '';
+    const debugMotion = [window.location.search, hashQuery].some((q) => new URLSearchParams(q).get('debug') === 'motion');
     this.renderer.setDebugMotion(debugMotion);
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
-    if (debugMotion) (window as unknown as { __deepseaWorld?: World }).__deepseaWorld = this.world;
+    if (debugMotion) {
+      const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
+      dbg.__deepseaWorld = this.world;
+      dbg.__deepseaOverlay = (on) => this.renderer.setDebugMotion(on);
+    }
     if (opts.timeMode) this.world.setTimeMode(opts.timeMode);
     if (typeof opts.daySpeed === 'number') this.world.daySpeed = opts.daySpeed;
     this.paused = Boolean(opts.paused);
