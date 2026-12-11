@@ -305,13 +305,20 @@ export class AsciiRenderer {
     if (this.customCellSize === next) return false;
     this.customCellSize = next;
     if (this.width >= 1 && this.height >= 1) {
-      this.resize(this.width, this.height, this.dpr);
+      this.resize(this.width, this.height + this.band, this.dpr);
       return true;
     }
     return false;
   }
 
-  resize(width: number, height: number, dpr: number) {
+  /** Sky band above the water (CSS px): the world is drawn shifted down by it. */
+  private band = 0;
+
+  /** `height` is the whole canvas; the water (and world) below the sky band is height − band. */
+  resize(fullWidth: number, fullHeight: number, dpr: number, band = this.band) {
+    this.band = band;
+    const width = fullWidth;
+    const height = Math.max(1, fullHeight - band);
     this.width = width;
     this.height = height;
     this.dpr = dpr;
@@ -324,7 +331,9 @@ export class AsciiRenderer {
     this.ch = this.hdPx ? HD_FIELD_H : Math.max(4, Math.round(this.cw * 1.45));
     this.cols = Math.ceil(width / this.cw);
     this.rows = Math.ceil(height / this.ch);
-    for (const c of [this.canvas, this.grid, this.floor]) {
+    this.canvas.width = Math.round(width * dpr);
+    this.canvas.height = Math.round((height + band) * dpr);
+    for (const c of [this.grid, this.floor]) {
       c.width = Math.round(width * dpr);
       c.height = Math.round(height * dpr);
     }
@@ -399,12 +408,14 @@ export class AsciiRenderer {
     this.depositWake(world);
     this.diffuse(dt);
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const by = this.band * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, by);
     this.paintWater(world, t);
+    this.paintSky(world);
     this.paintSpotVolume();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, by);
     ctx.drawImage(this.grid, 0, 0);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, by);
     this.drawParticles(world, false);
 
     ctx.font = this.font;
@@ -413,10 +424,10 @@ export class AsciiRenderer {
     if (this.currents) this.drawCurrents(world, t);
     if (!this.hdPx) this.drawWake();
     this.drawKelp(world);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, by);
     ctx.drawImage(this.floor, 0, 0);
     this.paintSpotFloor();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, by);
     if (this.hdPx) this.drawHd(world, t);
     else {
       this.drawFish(world);
@@ -424,6 +435,7 @@ export class AsciiRenderer {
       this.drawInk();
       this.drawHeat();
     }
+    this.drawSurface(world);
     // Near marine snow drifts in front of the animals.
     this.drawParticles(world, true);
     if (this.debugMotion) this.drawMotionDebug(world);
@@ -1341,6 +1353,96 @@ export class AsciiRenderer {
     }
   }
 
+  /** The sky band down to the surface line (drawn over the water's top where troughs dip). */
+  private paintSky(world: World) {
+    const { ctx, width: W, band } = this;
+    if (band <= 0) return;
+    const sf = world.surface;
+    const n = world.night;
+    const m = (a: number, b: number) => Math.round(a + (b - a) * n);
+    const g = ctx.createLinearGradient(0, -band, 0, 0);
+    // Hazy daylight sky, brightest at the horizon; a deep blue-black by night.
+    g.addColorStop(0, `rgb(${m(96, 5)},${m(136, 9)},${m(168, 20)})`);
+    g.addColorStop(1, `rgb(${m(160, 12)},${m(196, 20)},${m(214, 40)})`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, -band);
+    ctx.lineTo(W, -band);
+    const step = sf.spacing;
+    for (let x = Math.ceil(W / step) * step; x >= 0; x -= step) ctx.lineTo(x, sf.heightAt(x));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /**
+   * The surface line, drawn after the animals. ASCII: one glyph per column picked by where the
+   * line sits within its cell row and by slope, with a faint underside row; HD: a bright line and
+   * a soft underside glow.
+   */
+  private drawSurface(world: World) {
+    const { ctx, width: W, band, cw, ch } = this;
+    if (band <= 0) return;
+    const sf = world.surface;
+    const n = world.night;
+    const lr = Math.round(205 - 150 * n);
+    const lg = Math.round(238 - 170 * n);
+    const lb = Math.round(255 - 150 * n);
+    if (this.hdPx) {
+      const step = sf.spacing;
+      // Underside glow: light coming through the surface.
+      const gl = ctx.createLinearGradient(0, -8, 0, 18);
+      gl.addColorStop(0, `rgba(${lr},${lg},${lb},${(0.22 * (1 - 0.6 * n)).toFixed(3)})`);
+      gl.addColorStop(1, `rgba(${lr},${lg},${lb},0)`);
+      ctx.fillStyle = gl;
+      ctx.beginPath();
+      ctx.moveTo(0, sf.heightAt(0));
+      for (let x = step; x <= W + step; x += step) ctx.lineTo(x, sf.heightAt(x));
+      for (let x = Math.ceil(W / step) * step; x >= 0; x -= step) ctx.lineTo(x, sf.heightAt(x) + 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${lr},${lg},${lb},${(0.8 - 0.35 * n).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, sf.heightAt(0));
+      for (let x = step; x <= W + step; x += step) ctx.lineTo(x, sf.heightAt(x));
+      ctx.stroke();
+      return;
+    }
+    ctx.font = this.font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const cols = Math.ceil(W / cw);
+    // Glyph and brightness per column, then drawn in a few alpha buckets.
+    const glyphs: string[] = new Array(cols);
+    const ys = new Float32Array(cols);
+    const lvl = new Uint8Array(cols);
+    for (let c = 0; c < cols; c++) {
+      const x = c * cw + cw / 2;
+      const y = sf.heightAt(x);
+      const r = Math.floor(y / ch);
+      const frac = y / ch - r;
+      const slope = (sf.slopeAt(x) * cw) / ch;
+      const foam = Math.abs(sf.speedAt(x)) > 55;
+      glyphs[c] = Math.abs(slope) > 0.6 ? (slope < 0 ? "/" : "\\") : foam ? "*" : frac < 0.33 ? "\"" : frac < 0.66 ? "~" : "_";
+      ys[c] = r * ch + ch / 2;
+      // Crests (curving down) catch more light.
+      const curv = sf.heightAt(x - cw) + sf.heightAt(x + cw) - 2 * y;
+      lvl[c] = curv < -0.3 ? 3 : curv < 0.3 ? 2 : 1;
+      if (foam) lvl[c] = 3;
+    }
+    const dim = 1 - 0.45 * n;
+    for (let q = 1; q <= 3; q++) {
+      ctx.fillStyle = `rgba(${lr},${lg},${lb},${((0.45 + 0.17 * q) * dim).toFixed(3)})`;
+      for (let c = 0; c < cols; c++) if (lvl[c] === q) ctx.fillText(glyphs[c], c * cw + cw / 2, ys[c] + 1);
+    }
+    // The underside of the surface: a faint row of light just below the line.
+    ctx.fillStyle = `rgba(${lr},${lg},${lb},${(0.16 * dim).toFixed(3)})`;
+    for (let c = 0; c < cols; c++) {
+      const x = c * cw + cw / 2;
+      ctx.fillText(Math.abs(sf.slopeAt(x)) > 0.15 ? ":" : lvl[c] === 3 ? "-" : ".", x, ys[c] + ch + 1);
+    }
+  }
+
   private paintFloor(world: World) {
     const g = this.floor.getContext("2d");
     if (!g) return;
@@ -1859,6 +1961,7 @@ export class AsciiRenderer {
     ctx.globalCompositeOperation = "lighter";
     ctx.globalAlpha = Math.min(1, 0.7 * s.gain);
     ctx.drawImage(sc, ox, oy);
+    // (drawn under the band-shifted identity transform set by render())
     ctx.restore();
   }
 
@@ -1926,6 +2029,7 @@ export class AsciiRenderer {
     ctx.textBaseline = "top";
 
     if (this.showHud) {
+      // Just under the surface, in the water (the sky band is too bright behind light text).
       const phaseLabel = translatePhase(world.phase, locale);
       ctx.fillStyle = "rgba(170,205,235,0.68)";
       ctx.fillText(locale === "zh" ? `深海生态 · ${phaseLabel}` : `DEEP OCEAN · ${phaseLabel}`, 16, 14);
@@ -1939,6 +2043,7 @@ export class AsciiRenderer {
       );
     }
 
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, this.band * this.dpr);
     const p = world.pointer;
     if (!this.showHoverLabel || !p.active) return;
     const pc = Math.floor(p.x / cw);

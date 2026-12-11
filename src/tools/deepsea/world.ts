@@ -16,6 +16,7 @@ import { angleDiff, clamp, current, lerp, noise1, ouStep, rand, randInt, TAU } f
 import { KRILL, pickSpecies, SPECIES } from "./species";
 import { DEFS, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
 import type { OceanPhase, OceanTimeMode } from "./i18n";
+import { SurfaceSim } from "./surface";
 
 export interface Fish {
   x: number;
@@ -185,9 +186,13 @@ export class World {
     else if (mode === "dawn") this.dayTime = DAY_LENGTH * 0.75;
   }
 
+  /** The sea surface (y = 0) as a rippling line; see surface.ts. */
+  readonly surface = new SurfaceSim();
+
   resize(width: number, height: number, cellW: number, cellH: number) {
     this.width = width;
     this.height = height;
+    this.surface.resize(width);
     this.applyCellMetrics(cellW, cellH);
     // ponytail: a resize re-seeds everything; keep state across resizes if that ever bothers anyone.
     this.seed();
@@ -506,6 +511,8 @@ export class World {
 
   splash(x: number, y: number) {
     this.emit("splash", x, y);
+    // At (or above) the surface: a drop into the water.
+    if (y < 60) this.surface.impulse(x, 200, 14);
     const r = 240;
     for (const f of this.fish) {
       if (!f.alive) continue;
@@ -541,6 +548,7 @@ export class World {
     this.stepFish(dt);
     this.stepParticles(dt);
     this.respawnFish();
+    this.stepSurface(dt);
   }
 
   private stepCreatures(dt: number) {
@@ -804,6 +812,25 @@ export class World {
       f.x = clamp(f.x + f.vx * dt, -60, W + 60);
       f.y = clamp(f.y + f.vy * dt, -60, H + 60);
     }
+  }
+
+  private stepSurface(dt: number) {
+    const sf = this.surface;
+    sf.gain = 1 - 0.4 * this.night;
+    // Animals swimming just under the surface drag ripples along behind them.
+    for (const c of this.creatures) {
+      if (!c.alive) continue;
+      const def = DEFS[c.kind];
+      if (def.seabed || def.sprite) continue;
+      const top = c.y - c.L * 0.12;
+      if (top > 14) continue;
+      const near = 1 - Math.max(0, top) / 14;
+      // ~25 px/s of surface velocity per second at 100 px/s: a wake of a few pixels.
+      const amt = (Math.abs(c.vy) + 0.2 * Math.abs(c.vx)) * 0.25 * near * dt;
+      const back = c.face >= 0 ? -1 : 1;
+      sf.impulse(c.x + back * c.L * 0.3, amt, c.L * 0.15);
+    }
+    sf.step(dt, this.time);
   }
 
   private stepParticles(dt: number) {

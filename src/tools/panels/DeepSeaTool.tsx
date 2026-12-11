@@ -534,6 +534,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             interactive
             spotlight={spotlight}
             currents={currents}
+            surface
             onPhaseChange={setLivePhase}
           />
         ) : (
@@ -614,6 +615,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               interactive
               spotlight={spotlight}
               currents={currents}
+              surface
               onPhaseChange={setLivePhase}
             />
 

@@ -24,6 +24,8 @@ export interface AsciiDeepSeaCanvasProps {
   spotlight?: SpotlightMode;
   /** 流线平流洋流层（默认关闭，禅意背景等复用场景不受影响） */
   currents?: boolean;
+  /** 顶部海面与波纹（默认关闭） */
+  surface?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
   className?: string;
 }
@@ -42,6 +44,7 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   interactive = true,
   spotlight = 'off',
   currents = false,
+  surface = false,
   onPhaseChange,
   className = '',
 }) => {
@@ -74,6 +77,7 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       interactive,
       spotlight,
       currents,
+      surface,
       onPhaseChange: (p) => onPhaseRef.current?.(p),
     });
     engineRef.current = engine;

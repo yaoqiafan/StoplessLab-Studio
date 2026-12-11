@@ -6,6 +6,7 @@
 import type { Kind } from './creatures';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 import { AsciiRenderer, type SpotlightMode } from './renderer';
+import { clamp } from './math';
 import { World } from './world';
 
 const STEP = 1 / 60;
@@ -27,6 +28,8 @@ export interface OceanEngineOptions {
   spotlight?: SpotlightMode;
   /** 流线平流洋流层（默认关闭） */
   currents?: boolean;
+  /** 顶部海面（空气带 + 波纹水面线），默认关闭 */
+  surface?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
@@ -42,6 +45,9 @@ export class OceanEngine {
   private lastPhase: OceanPhase | null = null;
   private onPhaseChange?: (phase: OceanPhase) => void;
   private reducedMotion: MediaQueryList;
+  /** Height of the sky band above the water (CSS px); 0 with ?fx=nosurface. */
+  private band = 0;
+  private surfaceOn = false;
   private resizeObserver: ResizeObserver;
   private intersectionObserver: IntersectionObserver;
   private disposed = false;
@@ -77,6 +83,7 @@ export class OceanEngine {
     if (typeof opts.daySpeed === 'number') this.world.daySpeed = opts.daySpeed;
     this.paused = Boolean(opts.paused);
     this.interactive = opts.interactive ?? true;
+    this.surfaceOn = (opts.surface ?? false) && !/nosurface/.test(window.location.search + window.location.hash);
     this.onPhaseChange = opts.onPhaseChange;
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -215,8 +222,12 @@ export class OceanEngine {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer.resize(rect.width, rect.height, dpr);
-    this.world.resize(rect.width, rect.height, this.renderer.cellWidth, this.renderer.cellHeight);
+    // A thin band of sky above the water so the surface line can be seen; the world below
+    // keeps y = 0 at the surface.
+    this.band = this.surfaceOn ? Math.round(clamp(rect.height * 0.06, 28, 70)) : 0;
+    this.renderer.resize(rect.width, rect.height, dpr, this.band);
+    this.world.resize(rect.width, rect.height - this.band, this.renderer.cellWidth, this.renderer.cellHeight);
+    this.world.surface.hMax = Math.max(4, this.band * 0.6);
     if (this.reducedMotion.matches || this.paused) this.drawStill();
   }
 
@@ -266,13 +277,19 @@ export class OceanEngine {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
-    return { x, y, inside };
+    // World coordinates: the water starts below the sky band.
+    return { x, y: y - this.band, inside };
   }
 
   private onPointerMove = (e: PointerEvent) => {
     if (!this.interactive) return;
     const { x, y, inside } = this.toLocal(e);
     const p = this.world.pointer;
+    // Sweeping the pointer along the surface drags ripples (mouse only; taps splash instead).
+    if (inside && p.active && this.band > 0 && Math.abs(y) < 40 && !this.paused) {
+      const dx = Math.abs(x - p.x);
+      if (dx > 0.5) this.world.surface.impulse(x, Math.min(60, dx * 1.2), 10);
+    }
     p.x = x;
     p.y = y;
     p.active = inside && e.pointerType !== 'touch';
