@@ -68,6 +68,25 @@ const CURRENT_LANES = [
 ];
 const CURRENT_GLYPHS = "~-,._~-";
 
+/** At or below this cell size the scene is drawn as real pixels (no glyphs), smoothed when scaled up. */
+export const HD_MAX = 4;
+/** In HD mode the fields (wakes, ink), fish spacing and sprite scale keep a classic 6×9 grid. */
+const HD_FIELD_W = 6;
+const HD_FIELD_H = 9;
+const byte = (v: number) => (v <= 0 ? 0 : v >= 255 ? 255 : v | 0);
+/** RGBA → little-endian ImageData word. */
+const pack = (r: number, g: number, b: number, a = 255) => ((byte(a) << 24) | (byte(b) << 16) | (byte(g) << 8) | byte(r)) >>> 0;
+
+/** Source-over blend of a translucent ImageData word onto another. */
+function blend(dst: number, src: number, a: number) {
+  const k = a / 255;
+  const m = 1 - k;
+  const r = (src & 255) * k + (dst & 255) * m;
+  const g = ((src >>> 8) & 255) * k + ((dst >>> 8) & 255) * m;
+  const b = ((src >>> 16) & 255) * k + ((dst >>> 16) & 255) * m;
+  return pack(r, g, b, Math.max(a, dst >>> 24));
+}
+
 const rgb = (r: number, g: number, b: number) => `rgb(${Math.min(255, r) | 0},${Math.min(255, g) | 0},${Math.min(255, b) | 0})`;
 
 function mirrorLine(s: string) {
@@ -156,6 +175,19 @@ export class AsciiRenderer {
   private pt = { x: 0, y: 0 };
   private pt2 = { x: 0, y: 0 };
 
+  /** HD pixel size in CSS px (0 = glyph mode). Creatures and fish are written straight into a bitmap. */
+  private hdPx = 0;
+  private hdCols = 0;
+  private hdRows = 0;
+  private hdCanvas: HTMLCanvasElement | null = null;
+  private hdImg: ImageData | null = null;
+  private hdBuf = new Uint32Array(0);
+  /** HD: ink and bite heat drawn as a smooth, upscaled field instead of glyph blocks. */
+  private fieldCanvas: HTMLCanvasElement | null = null;
+  private fieldImg: ImageData | null = null;
+  private fieldBuf = new Uint32Array(0);
+  private spriteBlob = new Float32Array(0);
+
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) throw new Error("2D canvas unavailable");
@@ -176,9 +208,9 @@ export class AsciiRenderer {
     if (family) this.fontFamily = family;
   }
 
-  /** null = 按画布宽度自动适配（7–11px）；否则使用用户指定的像素格宽（3–18px） */
+  /** null = 按画布宽度自动适配（7–11px）；否则使用用户指定的像素格宽（2–18px，≤4px 为高清像素模式） */
   setCellSize(size: number | null) {
-    const next = size === null ? null : clamp(Math.round(size), 3, 18);
+    const next = size === null ? null : clamp(Math.round(size), 2, 18);
     if (this.customCellSize === next) return false;
     this.customCellSize = next;
     if (this.width >= 1 && this.height >= 1) {
@@ -192,11 +224,13 @@ export class AsciiRenderer {
     this.width = width;
     this.height = height;
     this.dpr = dpr;
-    this.cw =
+    const size =
       this.customCellSize !== null
-        ? clamp(Math.round(this.customCellSize), 3, 18)
+        ? clamp(Math.round(this.customCellSize), 2, 18)
         : clamp(Math.round(width / 160), 7, 11);
-    this.ch = Math.max(4, Math.round(this.cw * 1.45));
+    this.hdPx = size <= HD_MAX ? size : 0;
+    this.cw = this.hdPx ? HD_FIELD_W : size;
+    this.ch = this.hdPx ? HD_FIELD_H : Math.max(4, Math.round(this.cw * 1.45));
     this.cols = Math.ceil(width / this.cw);
     this.rows = Math.ceil(height / this.ch);
     for (const c of [this.canvas, this.grid, this.floor]) {
@@ -221,10 +255,31 @@ export class AsciiRenderer {
     if (g) {
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, this.grid.width, this.grid.height);
-      const gridAlpha = this.cw <= 4 ? 0 : this.cw === 5 ? 0.015 : 0.03;
+      const gridAlpha = this.hdPx || this.cw <= 4 ? 0 : this.cw === 5 ? 0.015 : 0.03;
       if (gridAlpha > 0) paintGrid(g, width, height, this.cw, this.ch, dpr, gridAlpha);
     }
+    this.setupHd(width, height);
     this.floorVersion = -1;
+  }
+
+  private setupHd(width: number, height: number) {
+    if (!this.hdPx) {
+      this.hdImg = this.fieldImg = null;
+      this.hdBuf = this.fieldBuf = new Uint32Array(0);
+      return;
+    }
+    this.hdCols = Math.ceil(width / this.hdPx);
+    this.hdRows = Math.ceil(height / this.hdPx);
+    this.hdCanvas ??= document.createElement("canvas");
+    this.hdCanvas.width = this.hdCols;
+    this.hdCanvas.height = this.hdRows;
+    this.hdImg = new ImageData(this.hdCols, this.hdRows);
+    this.hdBuf = new Uint32Array(this.hdImg.data.buffer);
+    this.fieldCanvas ??= document.createElement("canvas");
+    this.fieldCanvas.width = this.cols;
+    this.fieldCanvas.height = this.rows;
+    this.fieldImg = new ImageData(this.cols, this.rows);
+    this.fieldBuf = new Uint32Array(this.fieldImg.data.buffer);
   }
 
   private get font() {
@@ -246,11 +301,12 @@ export class AsciiRenderer {
 
     this.consumeEvents(world);
     this.stepRings(dt);
+    // The spotlight is needed while rasterizing: HD mode shades each pixel as it is written.
+    this.updateSpot(world, t);
     this.rasterize(world, t);
     this.depositWake(world);
     this.diffuse(dt);
 
-    this.updateSpot(world, t);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.paintWater(world, t);
     this.paintSpotVolume();
@@ -263,16 +319,19 @@ export class AsciiRenderer {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     if (this.currents) this.drawCurrents(world, t);
-    this.drawWake();
+    if (!this.hdPx) this.drawWake();
     this.drawKelp(world);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.floor, 0, 0);
     this.paintSpotFloor();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.drawFish(world);
-    this.drawCreatures(world, t);
-    this.drawInk();
-    this.drawHeat();
+    if (this.hdPx) this.drawHd(world, t);
+    else {
+      this.drawFish(world);
+      this.drawCreatures(world, t);
+      this.drawInk();
+      this.drawHeat();
+    }
     if (this.debugMotion) this.drawMotionDebug(world);
     this.drawHud(world);
   }
@@ -397,6 +456,11 @@ export class AsciiRenderer {
     const { cFlag, cOwner, orderIdx } = this;
     cFlag.fill(0);
     cOwner.fill(0);
+    if (this.hdPx) {
+      this.hdBuf.fill(0);
+      // Fish first: the big animals are painted over them.
+      this.drawFishHd(world);
+    }
     orderIdx.length = 0;
     const creatures = world.creatures;
     for (let idx = 0; idx < creatures.length; idx++) {
@@ -409,13 +473,21 @@ export class AsciiRenderer {
       const c = creatures[idx];
       const def = DEFS[c.kind];
       const owner = idx + 1;
-      if (def.sprite) this.stampSprite(c, def, t, owner);
+      if (this.hdPx) {
+        if (def.hd) this.rasterizeModelHd(c, def, t, owner, world.night);
+        else if (def.sprite) this.stampSpriteHd(c, def, t, owner, world.night);
+        else this.rasterizeBodyHd(c, def, t, owner, world.night);
+      } else if (def.sprite) this.stampSprite(c, def, t, owner);
       else this.rasterizeBody(c, def, t, owner);
     }
   }
 
-  private rasterizeBody(c: Creature, def: Def, t: number, owner: number) {
-    const { cFlag, cShade, cKey, cOwner, cw, ch, cols, rows, out } = this;
+  /**
+   * Body-space sampler for a creature: maps a screen point to (s, w), applies the spine
+   * bend and swim gait, and runs the species shape. Also returns the screen bounding box.
+   */
+  private bodySampler(c: Creature, def: Def, t: number) {
+    const { out } = this;
     const shape = def.shape!;
     const L = c.L;
     const sgn = c.face >= 0 ? 1 : -1;
@@ -444,12 +516,6 @@ export class AsciiRenderer {
         maxY = Math.max(maxY, py);
       }
     }
-    const c0 = Math.max(0, Math.floor(minX / cw));
-    const c1 = Math.min(cols - 1, Math.floor(maxX / cw));
-    const r0 = Math.max(0, Math.floor(minY / ch));
-    const r1 = Math.min(rows - 1, Math.floor(maxY / ch));
-    if (c0 > c1 || r0 > r1) return;
-
     // Spine follows the climb/dive arc: both ends sit toward the centre of curvature.
     const spine = c.bendK * 0.5;
     const g = def.gait;
@@ -483,6 +549,17 @@ export class AsciiRenderer {
       }
       return true;
     };
+    return { minX, maxX, minY, maxY, sample };
+  }
+
+  private rasterizeBody(c: Creature, def: Def, t: number, owner: number) {
+    const { cFlag, cShade, cKey, cOwner, cw, ch, cols, rows, out } = this;
+    const { minX, maxX, minY, maxY, sample } = this.bodySampler(c, def, t);
+    const c0 = Math.max(0, Math.floor(minX / cw));
+    const c1 = Math.min(cols - 1, Math.floor(maxX / cw));
+    const r0 = Math.max(0, Math.floor(minY / ch));
+    const r1 = Math.min(rows - 1, Math.floor(maxY / ch));
+    if (c0 > c1 || r0 > r1) return;
 
     for (let r = r0; r <= r1; r++) {
       for (let col = c0; col <= c1; col++) {
@@ -541,6 +618,374 @@ export class AsciiRenderer {
     }
   }
 
+  // ── HD pixel mode ───────────────────────────────────────────────────
+
+  /** Marks the coarse field cell under an HD pixel, so hover labels, wakes and fish still see the animal. */
+  private markField(x: number, y: number, owner: number) {
+    const col = Math.floor(x / this.cw);
+    const row = Math.floor(y / this.ch);
+    if (col < 0 || row < 0 || col >= this.cols || row >= this.rows) return;
+    const i = row * this.cols + col;
+    this.cFlag[i] = F_BODY;
+    this.cOwner[i] = owner;
+  }
+
+  /** Skin colour of one HD pixel: cylinder shading from the shape, countershading, grain, a soft sheen. */
+  private skinPixel(c: Creature, def: Def, flag: number, shade: number, key: number, x: number, y: number, night: number, t: number) {
+    const lit = 1 + this.spotBoost(x, y);
+    const dim = (0.55 + 0.45 * c.depth) * (1 - 0.3 * night) * (1 - 0.82 * c.camo) * lit;
+    const [tr, tg, tb] = def.tint;
+    const glowRgb = def.glow?.[c.slot % def.glow.length];
+    if (flag === F_GLOW) {
+      const [gr, gg, gb] = glowRgb ?? def.tint;
+      const pulse = 0.75 + 0.25 * Math.sin(t * 2 + c.id) + c.aux * 0.4;
+      const v = (0.35 + shade * 0.75) * pulse * (0.95 + 0.4 * night) * (0.6 + 0.4 * c.depth) * (1 + (lit - 1) * 0.5);
+      const k = 0.7 + v * 0.5;
+      return pack(gr * k, gg * k, gb * k, (0.25 + v * 0.6) * 255);
+    }
+    if (flag === F_EYE) return pack(8, 8, 10);
+    if (flag === F_MOUTH) return pack(46 * dim, 12 * dim, 16 * dim);
+    // Skin grain rides with the body (key is body-anchored).
+    const grain = 0.93 + ((key >>> 3) & 15) * 0.009;
+    if (flag === F_PALE) {
+      const [pr, pg, pb] = def.pale ?? DEFAULT_PALE;
+      const k = (0.45 + 0.5 * shade) * dim * grain;
+      return pack(pr * k, pg * k, pb * k);
+    }
+    if (flag === F_MARK) {
+      const k = (0.32 + 0.4 * shade) * dim * grain;
+      return pack(tr * k * 0.75, tg * k * 0.75, tb * k * 0.75);
+    }
+    const fin = flag === F_FIN;
+    const k = (fin ? 0.16 + 0.62 * shade : 0.16 + 0.84 * shade) * dim * grain;
+    // Wet skin: a faint sheen along the lit crest of the back.
+    const sheen = fin ? 0 : Math.max(0, shade - 0.78) * 2.2 * 60 * dim;
+    return pack(tr * k + sheen, tg * k + sheen, tb * k + sheen, fin ? 232 : 255);
+  }
+
+  private rasterizeBodyHd(c: Creature, def: Def, t: number, owner: number, night: number) {
+    const { hdPx: P, hdCols, hdRows, hdBuf, out } = this;
+    const { minX, maxX, minY, maxY, sample } = this.bodySampler(c, def, t);
+    const x0 = Math.max(0, Math.floor(minX / P));
+    const x1 = Math.min(hdCols - 1, Math.floor(maxX / P));
+    const y0 = Math.max(0, Math.floor(minY / P));
+    const y1 = Math.min(hdRows - 1, Math.floor(maxY / P));
+    for (let py = y0; py <= y1; py++) {
+      const y = (py + 0.5) * P;
+      for (let px = x0; px <= x1; px++) {
+        const x = (px + 0.5) * P;
+        if (!sample(x, y)) continue;
+        const key = (hash3(Math.round(this.hs * 90), Math.round(this.hw * 70), c.id) * 4294967295) >>> 0;
+        const v = this.skinPixel(c, def, out.flag, out.shade, key, x, y, night, t);
+        const i = py * hdCols + px;
+        const a = v >>> 24;
+        hdBuf[i] = a === 255 || !hdBuf[i] ? v : blend(hdBuf[i], v, a);
+        this.markField(x, y, owner);
+      }
+    }
+  }
+
+  /** HD model of a sprite creature: local frame u forward / v up in body lengths, no pitch. */
+  private rasterizeModelHd(c: Creature, def: Def, t: number, owner: number, night: number) {
+    const { hdPx: P, hdCols, hdRows, hdBuf, out } = this;
+    const L = c.L;
+    const face = c.face >= 0 ? 1 : -1;
+    const x0 = Math.max(0, Math.floor((c.x - L * 0.62) / P));
+    const x1 = Math.min(hdCols - 1, Math.ceil((c.x + L * 0.62) / P));
+    const y0 = Math.max(0, Math.floor((c.y - L * 0.75) / P));
+    const y1 = Math.min(hdRows - 1, Math.ceil((c.y + L * 0.75) / P));
+    const model = def.hd!;
+    for (let py = y0; py <= y1; py++) {
+      const y = (py + 0.5) * P;
+      const v = (c.y - y) / L;
+      for (let px = x0; px <= x1; px++) {
+        const x = (px + 0.5) * P;
+        const u = ((x - c.x) / L) * face;
+        if (!model(u, v, c, t, out)) continue;
+        const key = (hash3(Math.round(u * 90), Math.round(v * 70), c.id) * 4294967295) >>> 0;
+        const val = this.skinPixel(c, def, out.flag, out.shade, key, x, y, night, t);
+        const i = py * hdCols + px;
+        const a = val >>> 24;
+        hdBuf[i] = a === 255 || !hdBuf[i] ? val : blend(hdBuf[i], val, a);
+        this.markField(x, y, owner);
+      }
+    }
+  }
+
+  /**
+   * Hand-drawn sprites (anglerfish, seahorse, crab) in HD: every character becomes a soft
+   * blob and the blobs melt into one smooth, shaded body (a metaball field), keeping the
+   * sprite's layout, colours and animation frames.
+   */
+  private stampSpriteHd(c: Creature, def: Def, t: number, owner: number, night: number) {
+    const { cw, ch, hdPx: P, hdCols, hdRows, hdBuf } = this;
+    const lines = def.sprite!(c, t);
+    const width = Math.max(...lines.map((l) => l.length));
+    const height = lines.length;
+    const col0 = Math.round(c.x / cw - width / 2);
+    const row0 = Math.round(c.y / ch - height / 2);
+    const n = width * height;
+    if (this.spriteBlob.length < n * 5) this.spriteBlob = new Float32Array(n * 5);
+    const B = this.spriteBlob; // per char cell: on, r, g, b, glow
+    const glowRgb = def.glow?.[c.slot % def.glow.length];
+    const dim = (0.55 + 0.45 * c.depth) * (1 - 0.3 * night) * (1 - 0.82 * c.camo);
+    for (let r = 0; r < height; r++) {
+      const line = c.face < 0 ? mirrorLine(lines[r].padEnd(width)) : lines[r];
+      for (let k = 0; k < width; k++) {
+        const o = (r * width + k) * 5;
+        const chr = line[k] ?? " ";
+        if (chr === " ") {
+          B[o] = 0;
+          continue;
+        }
+        const lit = 1 + this.spotBoost((col0 + k + 0.5) * cw, (row0 + r + 0.5) * ch);
+        B[o] = 1;
+        B[o + 4] = 0;
+        if (chr === "*" && glowRgb) {
+          const pulse = c.state === "digesting" ? 0.25 : 0.7 + 0.3 * Math.sin(t * 5);
+          B[o + 1] = glowRgb[0] * pulse + 60;
+          B[o + 2] = glowRgb[1] * pulse + 60;
+          B[o + 3] = glowRgb[2] * pulse + 60;
+          B[o + 4] = 1;
+        } else {
+          const col = def.colors?.[chr];
+          const kk = col ? Math.min(1.6, lit) * (0.6 + 0.4 * dim) : dim * lit;
+          const [cr, cg, cb] = col ?? def.tint;
+          B[o + 1] = cr * kk;
+          B[o + 2] = cg * kk;
+          B[o + 3] = cb * kk;
+        }
+      }
+    }
+    const xa = Math.max(0, Math.floor(((col0 - 1) * cw) / P));
+    const xb = Math.min(hdCols - 1, Math.ceil(((col0 + width + 1) * cw) / P));
+    const ya = Math.max(0, Math.floor(((row0 - 1) * ch) / P));
+    const yb = Math.min(hdRows - 1, Math.ceil(((row0 + height + 1) * ch) / P));
+    for (let py = ya; py <= yb; py++) {
+      const y = (py + 0.5) * P;
+      const gy = y / ch - row0 - 0.5;
+      const rc = Math.round(gy);
+      for (let px = xa; px <= xb; px++) {
+        const x = (px + 0.5) * P;
+        const gx = x / cw - col0 - 0.5;
+        const kc = Math.round(gx);
+        let F = 0;
+        let gradY = 0;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let glow = 0;
+        for (let r = rc - 1; r <= rc + 1; r++) {
+          if (r < 0 || r >= height) continue;
+          for (let k = kc - 1; k <= kc + 1; k++) {
+            if (k < 0 || k >= width) continue;
+            const o = (r * width + k) * 5;
+            if (!B[o]) continue;
+            const dx = gx - k;
+            const dy = gy - r;
+            const wgt = Math.exp(-(dx * dx + dy * dy) * 2.4);
+            F += wgt;
+            gradY -= dy * wgt;
+            sr += B[o + 1] * wgt;
+            sg += B[o + 2] * wgt;
+            sb += B[o + 3] * wgt;
+            glow += B[o + 4] * wgt;
+          }
+        }
+        if (F < 0.45) continue;
+        // Up-facing surface (field grows downward) catches the light from above.
+        const ny = clamp(gradY / F, -1, 1);
+        const core = Math.min(1, (F - 0.45) * 1.6);
+        const g = glow / F;
+        const k = ((0.5 + 0.5 * core) * (0.78 + 0.32 * ny)) * (1 - g) + g * 1.1;
+        hdBuf[py * hdCols + px] = pack((sr / F) * k, (sg / F) * k, (sb / F) * k);
+        this.markField(x, y, owner);
+      }
+    }
+  }
+
+  /** Fish in HD: tiny shaded bodies with a tail, pointing where they swim. */
+  private drawFishHd(world: World) {
+    const { hdPx: P, hdCols, hdRows, hdBuf, fishStamp, fishOwner } = this;
+    const frame = ++this.frameId;
+    const night = world.night;
+    const t = world.time;
+    for (let n = 0; n < world.fish.length; n++) {
+      const f = world.fish[n];
+      if (!f.alive) continue;
+      const ci = this.cellIndex(f.x, f.y);
+      if (ci >= 0 && fishStamp[ci] !== frame) {
+        fishStamp[ci] = frame;
+        fishOwner[ci] = n;
+      }
+      const sp = SPECIES[f.species];
+      const glint = clamp(Math.abs(f.turn) / 3.5, 0, 1);
+      let v = 0.35 + (0.4 * (f.depth - 0.55)) / 0.45 + 0.3 * Math.max(glint, f.alarm);
+      if (sp.glow) v = (0.55 + 0.45 * Math.sin(t * 3 + f.phase)) * (0.6 + 0.6 * night);
+      else v *= 1 - 0.35 * night;
+      v = clamp(v * (1 + this.spotBoost(f.x, f.y)), 0.12, 1.3);
+      const len = (sp.name === "Krill" ? 3.2 : 6.5) * (0.75 + 0.35 * f.depth);
+      const half = len * 0.5;
+      const hh = len * 0.19;
+      const spd = Math.hypot(f.vx, f.vy);
+      const ux = spd > 1 ? f.vx / spd : f.vx >= 0 ? 1 : -1;
+      const uy = spd > 1 ? f.vy / spd : 0;
+      // Tail beat: the tail tip swings across the body axis.
+      const beat = Math.sin(f.phase * 3 + t * (6 + spd * 0.08)) * 0.35;
+      const [r, g, b] = sp.rgb;
+      const x0 = Math.max(0, Math.floor((f.x - len) / P));
+      const x1 = Math.min(hdCols - 1, Math.floor((f.x + len) / P));
+      const y0 = Math.max(0, Math.floor((f.y - len) / P));
+      const y1 = Math.min(hdRows - 1, Math.floor((f.y + len) / P));
+      for (let py = y0; py <= y1; py++) {
+        const dy = (py + 0.5) * P - f.y;
+        for (let px = x0; px <= x1; px++) {
+          const dx = (px + 0.5) * P - f.x;
+          const a = dx * ux + dy * uy;
+          let bb = -dx * uy + dy * ux;
+          let k: number;
+          if ((a / half) ** 2 + (bb / hh) ** 2 <= 1) {
+            // Back darker, belly silvery.
+            k = v * (0.85 + 0.35 * clamp(dy / hh, -1, 1));
+          } else {
+            const tail = -a - len * 0.38;
+            if (tail < 0 || tail > len * 0.3) continue;
+            bb -= beat * tail;
+            if (Math.abs(bb) > hh * 0.25 + tail * 0.9) continue;
+            k = v * 0.7;
+          }
+          const i = py * hdCols + px;
+          hdBuf[i] = sp.glow ? pack(r * k + 30, g * k + 30, b * k + 30) : pack(r * k, g * k, b * k);
+        }
+      }
+    }
+  }
+
+  private drawHd(world: World, t: number) {
+    const { ctx, hdCanvas, hdImg, hdCols, hdRows, hdPx: P } = this;
+    if (!hdCanvas || !hdImg) return;
+    hdCanvas.getContext("2d")!.putImageData(hdImg, 0, 0);
+    ctx.imageSmoothingEnabled = P > 1;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(hdCanvas, 0, 0, hdCols * P, hdRows * P);
+    // Bioluminescent bodies bloom into the water around them.
+    ctx.globalCompositeOperation = "lighter";
+    const night = world.night;
+    for (const c of world.creatures) {
+      const def = DEFS[c.kind];
+      if (!c.alive || !def.glow || (def.sprite && !def.hdGlow)) continue;
+      const [r, g, b] = def.glow[c.slot % def.glow.length];
+      let gx = c.x;
+      let gy = c.y;
+      let R = c.L * 0.6;
+      let a = 0.09 * (0.6 + 0.7 * night) * (0.75 + 0.25 * Math.sin(t * 2 + c.id) + c.aux * 0.3);
+      if (def.hdGlow) {
+        // A point light: the lure.
+        gx += def.hdGlow[0] * c.L * (c.face >= 0 ? 1 : -1);
+        gy -= def.hdGlow[1] * c.L;
+        R = c.L * 0.5;
+        a = (c.state === "digesting" ? 0.08 : 0.26) * (0.85 + 0.15 * Math.sin(t * 5));
+      }
+      const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, R);
+      grad.addColorStop(0, `rgba(${r},${g},${b},${a.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(gx - R, gy - R, R * 2, R * 2);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    this.drawFieldsHd();
+  }
+
+  /** Ink clouds and bite heat as a smooth field, upscaled with filtering. */
+  private drawFieldsHd() {
+    const { ctx, ink, heat, energy, cFlag, fieldBuf, fieldCanvas, fieldImg, cols, rows, cw, ch } = this;
+    if (!fieldCanvas || !fieldImg) return;
+    let any = false;
+    for (let i = 0; i < fieldBuf.length; i++) {
+      const v = ink[i];
+      const h = heat[i];
+      if (v < 0.04 && h < 0.06) {
+        // Wakes and sonar rings: a faint shimmer in open water (not painted over animals).
+        const e = energy[i];
+        if (e > 0.35 && !cFlag[i]) {
+          fieldBuf[i] = pack(120, 220, 255, Math.min(0.32, (e - 0.35) * 0.4) * 255);
+          any = true;
+        } else fieldBuf[i] = 0;
+        continue;
+      }
+      any = true;
+      // Heat: a faint warm cloud where something was eaten (kept subtle: it is a hint, not a blob).
+      fieldBuf[i] = h > v ? pack(200, 70, 50, Math.min(1, h) * 70) : pack(6, 3, 12, Math.min(0.94, v * 1.4) * 255);
+    }
+    if (!any) return;
+    fieldCanvas.getContext("2d")!.putImageData(fieldImg, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(fieldCanvas, 0, 0, cols * cw, rows * ch);
+  }
+
+  /** HD kelp: swaying stems with alternating blades instead of glyph columns. */
+  private drawKelpHd(world: World) {
+    const { ctx, pt: p } = this;
+    const alpha = 0.85 - 0.3 * world.night;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const k of world.kelp) {
+      const steps = Math.max(4, Math.ceil(k.h / 7));
+      ctx.beginPath();
+      for (let j = 0; j <= steps; j++) {
+        world.kelpPoint(k, j / steps, p);
+        if (j === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = `rgba(34,104,62,${alpha.toFixed(2)})`;
+      ctx.stroke();
+      for (let j = 1; j < steps; j += 2) {
+        world.kelpPoint(k, j / steps, p);
+        const side = ((j >> 1) & 1) * 2 - 1;
+        const g = 100 + 70 * (j / steps);
+        const lit = 1 + this.spotBoost(p.x, p.y) * 0.8;
+        ctx.fillStyle = `rgba(${(44 * lit) | 0},${Math.min(255, g * lit) | 0},${(72 * lit) | 0},${Math.min(1, alpha * lit).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(p.x + side * 4.5, p.y - 1, 5.5, 1.8, side * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  /** HD seabed: layered value noise for rock and sand, lit along the top edge. */
+  private paintFloorHd(world: World, g: CanvasRenderingContext2D) {
+    const { hdPx: P, hdCols, hdRows } = this;
+    const img = new ImageData(hdCols, hdRows);
+    const buf = new Uint32Array(img.data.buffer);
+    for (let x = 0; x < hdCols; x++) {
+      const wx = (x + 0.5) * P;
+      const fy = world.floorAt(wx);
+      const sand = world.baseAt(wx);
+      for (let y = Math.max(0, Math.floor(fy / P)); y < hdRows; y++) {
+        const wy = (y + 0.5) * P;
+        const inside = wy - fy;
+        if (inside < 0) continue;
+        const nz = 0.5 * hash3(Math.floor(wx / 9), Math.floor(wy / 7), 11) + 0.3 * hash3(Math.floor(wx / 3.5), Math.floor(wy / 3), 12) + 0.2 * hash3(Math.floor(wx), Math.floor(wy), 13);
+        const fade = 0.5 + 0.5 * clamp(1 - inside / 260, 0, 1);
+        const rim = inside < 2.5 ? 1.45 : inside < 5 ? 1.15 : 1;
+        if (wy < sand - 4) {
+          const v = (30 + nz * 48) * fade * rim;
+          buf[y * hdCols + x] = pack(v, v + 3, v + 9);
+        } else {
+          const k = (0.42 + 0.4 * nz) * fade * rim;
+          buf[y * hdCols + x] = pack(150 * k, 136 * k, 108 * k);
+        }
+      }
+    }
+    const tmp = document.createElement("canvas");
+    tmp.width = hdCols;
+    tmp.height = hdRows;
+    tmp.getContext("2d")!.putImageData(img, 0, 0);
+    g.imageSmoothingEnabled = P > 1;
+    g.drawImage(tmp, 0, 0, hdCols * P, hdRows * P);
+  }
+
   // ── painting ────────────────────────────────────────────────────────
 
   private paintWater(world: World, t: number) {
@@ -592,6 +1037,11 @@ export class AsciiRenderer {
     grad.addColorStop(1, "rgb(4,5,7)");
     g.fillStyle = grad;
     g.fill();
+    if (this.hdPx) {
+      this.paintFloorHd(world, g);
+      this.paintDens(world, g);
+      return;
+    }
 
     g.font = this.cw <= 4 ? this.spriteFont : this.font;
     g.textAlign = "center";
@@ -626,7 +1076,12 @@ export class AsciiRenderer {
         g.fillText(glyph, x, y + 1);
       }
     }
-    // The moray's den: a dark hole in the rock.
+    this.paintDens(world, g);
+  }
+
+  /** The moray's den: a dark hole in the rock. */
+  private paintDens(world: World, g: CanvasRenderingContext2D) {
+    const { cw, ch } = this;
     for (const c of world.creatures) {
       if (c.kind !== "moray") continue;
       g.fillStyle = "rgb(2,2,4)";
@@ -674,6 +1129,7 @@ export class AsciiRenderer {
   }
 
   private drawKelp(world: World) {
+    if (this.hdPx) return this.drawKelpHd(world);
     const { ctx, cw, ch, pt: p, pt2: q } = this;
     const alpha = (0.85 - 0.3 * world.night).toFixed(2);
     for (const k of world.kelp) {
@@ -1062,7 +1518,7 @@ export class AsciiRenderer {
    */
   private drawCurrents(world: World, t: number) {
     const { ctx, width: W, height: H, cw, ch } = this;
-    const drawGlyphs = cw >= 5;
+    const drawGlyphs = cw >= 5 && !this.hdPx;
     const spacing = Math.max(cw * 3, W / 30);
     const span = W + spacing;
     const night = world.night;

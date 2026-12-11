@@ -365,7 +365,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             )}
           </div>
 
-          {/* 像素格大小调节（3px 超细腻微像素 – 18px 大颗粒复古） */}
+          {/* 像素格大小调节（2–4px 高清写实像素 · 5–11px 经典 ASCII · 12–18px 大颗粒复古） */}
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/35 px-2 py-1 text-[11px] text-slate-300">
             <Grid3x3 className="h-3 w-3 text-sky-300 shrink-0" />
             <span className="hidden xl:inline">{pick('像素', 'Cell')}</span>
@@ -373,8 +373,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               type="range"
               data-deepsea-cell-slider=""
               aria-label={pick('调节 ASCII 像素格大小', 'Adjust ASCII pixel cell size')}
-              title={pick('3–4px 超细腻高精像素 · 5–11px 经典 ASCII · 12–18px 粗颗粒复古', '3-4px Ultra-fine HD · 5-11px Classic ASCII · 12-18px Retro chunky')}
-              min={3}
+              title={pick('2–4px 高清写实像素 · 5–11px 经典 ASCII · 12–18px 粗颗粒复古', '2-4px HD realistic pixels · 5-11px Classic ASCII · 12-18px Retro chunky')}
+              min={2}
               max={18}
               step={1}
               value={cellSize ?? 9}

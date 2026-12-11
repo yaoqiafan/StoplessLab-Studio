@@ -139,6 +139,13 @@ export interface Def {
   think: (c: Creature, w: World, dt: number) => void;
   shape?: (s: number, w: number, c: Creature, t: number, out: Shape) => boolean;
   sprite?: (c: Creature, t: number) => string[];
+  /**
+   * HD-mode model for a sprite creature (the sprite stays for glyph mode). Local frame in
+   * body lengths: u forward (toward the face), v up, origin at the sprite centre.
+   */
+  hd?: (u: number, v: number, c: Creature, t: number, out: Shape) => boolean;
+  /** HD: where the creature's light (e.g. the anglerfish's lure) blooms, in the same frame. */
+  hdGlow?: [number, number];
   colors?: Record<string, [number, number, number]>;
 }
 
@@ -451,8 +458,16 @@ function hit(out: Shape, flag: number, shade: number) {
   return true;
 }
 
-/** Lit from the surface: the back is brighter than the belly. */
-const lit = (w: number, top: number, bot: number) => 0.25 + 0.6 * clamp((w + bot) / (top + bot || 1), 0, 1);
+/**
+ * Lit from the surface: the body's cross-section is treated as a cylinder, so the light
+ * from above-front wraps round the back and falls off toward the belly (and the very top
+ * edge darkens slightly as it turns away), instead of a flat linear ramp.
+ */
+const lit = (w: number, top: number, bot: number) => {
+  const ny = clamp(((w + bot) / (top + bot || 1)) * 2 - 1, -1, 1);
+  const d = 0.72 * ny + 0.69 * Math.sqrt(1 - ny * ny);
+  return 0.22 + 0.68 * clamp(d, 0, 1);
+};
 
 /** Half-thickness profile: rounds up to `h` at `peak`, eases down to `hEnd` at `end`; −1 past it. */
 function prof(s: number, peak: number, h: number, end: number, hEnd: number, nose: number) {
@@ -479,6 +494,18 @@ interface FishBody {
   low: [number, number];
   eye: [number, number, number];
   belly: number;
+  /** Shark gill slits: from / to along the body (five slits). */
+  gills?: [number, number];
+}
+
+/**
+ * A fin: triangle base a–b and tip t, with the trailing edge (b→t) curved inward by
+ * `sweep` (body lengths at mid-edge), which gives the falcate, swept-back look of real fins.
+ */
+function fin(s: number, w: number, ax: number, ay: number, bx: number, by: number, tx: number, ty: number, sweep: number) {
+  if (!tri(s, w, ax, ay, bx, by, tx, ty)) return false;
+  const d = segDist(s, w, bx, by, tx, ty);
+  return d >= sweep * 4 * segT * (1 - segT);
 }
 
 /** Sharks and swordfish: torpedo body, dorsal, pectoral, crescent tail, white belly. */
@@ -495,20 +522,186 @@ function fishShape(p: FishBody) {
     const bot = h * 0.92;
     if (h > 0 && w <= top && w >= -bot) {
       if (Math.abs(s - p.eye[0]) < p.eye[2] && Math.abs(w - p.eye[1]) < p.eye[2] * 1.2) return hit(out, F_EYE, 0);
+      if (p.gills && s > p.gills[0] && s < p.gills[1] && w < top * 0.5 && w > -bot * 0.45) {
+        // Five slits, each a thin curved line.
+        const g = ((s - p.gills[0]) / (p.gills[1] - p.gills[0])) * 4.6 + 0.2 - (w / top) * 0.25;
+        if (Math.abs(g - Math.round(g)) < 0.11) return hit(out, F_MARK, 0.35);
+      }
       if (c.open > 0.05 && s < p.eye[0] + 0.07 && w < -bot * 0.15 && w > -bot * 0.15 - c.open * 0.06) return hit(out, F_MOUTH, 0);
       if (w < -bot * p.belly) return hit(out, F_PALE, 0.7);
       return hit(out, F_BODY, lit(w, top, bot));
     }
     const flex = 1 + 0.12 * Math.sin(c.phase);
     const [d0, d1, dt, dw] = p.dorsal;
-    if (tri(s, w, d0, 0.02, d1, 0.02, dt, dw)) return hit(out, F_FIN, 0.62);
+    if (fin(s, w, d0, 0.02, d1, 0.02, dt, dw, 0.018)) return hit(out, F_FIN, 0.62);
     const [q0, q1, qt, qw] = p.pect;
-    if (tri(s, w, q0, -0.02, q1, -0.02, qt, qw)) return hit(out, F_FIN, 0.38);
-    if (tri(s, w, 0.83, 0.012, 0.9, -0.004, p.up[0], p.up[1] * flex)) return hit(out, F_FIN, 0.5);
-    if (tri(s, w, 0.83, -0.012, 0.9, 0.004, p.low[0], p.low[1] * flex)) return hit(out, F_FIN, 0.4);
+    if (fin(s, w, q0, -0.02, q1, -0.02, qt, qw, 0.014)) return hit(out, F_FIN, 0.38);
+    // Crescent tail: both lobes swept back from the tail stalk.
+    if (fin(s, w, 0.83, 0.012, 0.9, -0.004, p.up[0], p.up[1] * flex, 0.022)) return hit(out, F_FIN, 0.5);
+    if (fin(s, w, 0.83, -0.012, 0.9, 0.004, p.low[0], p.low[1] * flex, 0.018)) return hit(out, F_FIN, 0.4);
     if (s > 0.83 && s < 0.92 && Math.abs(w) < 0.016) return hit(out, F_BODY, 0.5);
     return false;
   };
+}
+
+
+// ── HD model helpers ───────────────────────────────────────────────────
+
+let segT = 0;
+/** Distance from (px, py) to segment a→b; the position along it is left in `segT` (0…1). */
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const L2 = dx * dx + dy * dy || 1e-9;
+  segT = clamp(((px - ax) * dx + (py - ay) * dy) / L2, 0, 1);
+  return Math.hypot(px - ax - dx * segT, py - ay - dy * segT);
+}
+
+/** A tapered tube along a polyline [x, y, radius, …]; on a hit `tubeK` is the arc position (0…1) and `tubeN` the offset across it (−1…1). */
+let tubeK = 0;
+let tubeN = 0;
+function tube(px: number, py: number, pts: number[]) {
+  const n = pts.length / 3 - 1;
+  for (let i = 0; i < n; i++) {
+    const o = i * 3;
+    const d = segDist(px, py, pts[o], pts[o + 1], pts[o + 3], pts[o + 4]);
+    const r = pts[o + 2] + (pts[o + 5] - pts[o + 2]) * segT;
+    if (d <= r) {
+      tubeK = (i + segT) / n;
+      // Which side of the axis: light from above makes the upper/front side brighter.
+      const ax = pts[o + 3] - pts[o];
+      const ay = pts[o + 4] - pts[o + 1];
+      const side = Math.sign((px - pts[o]) * ay - (py - pts[o + 1]) * ax) || 1;
+      tubeN = (side * d) / r;
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Shade for a round cross-section seen from the side: `n` −1…1 across, 1 = facing the light. */
+const roundLit = (n: number) => 0.22 + 0.68 * clamp(0.7 * n + 0.7 * Math.sqrt(Math.max(0, 1 - n * n)), 0, 1);
+
+const ANGLER_LURE: [number, number] = [0.3, 0.27];
+
+/** Anglerfish: a huge head and gaping underslung jaw full of needle teeth, a stubby body, and the glowing esca on its rod. */
+function anglerHd(u: number, v: number, c: Creature, t: number, out: Shape) {
+  const gape = 0.035 + c.aux * 0.16 + 0.012 * Math.sin(t * 0.8 + c.id);
+  // Esca (the lure) and the rod (illicium) arching forward from the forehead.
+  const [lx, ly] = ANGLER_LURE;
+  const er = Math.hypot(u - lx, v - ly);
+  if (er < 0.04) return hit(out, F_GLOW, 1 - er / 0.05);
+  const rx = 0.02 + (lx - 0.02) * clamp((v - 0.13) / (ly - 0.13), 0, 1);
+  const bow = 0.06 * Math.sin(Math.PI * clamp((v - 0.13) / (ly - 0.13), 0, 1));
+  if (v > 0.13 && v < ly && Math.abs(u - rx + bow) < 0.009) return hit(out, F_FIN, 0.5);
+  // Tail fin fanning behind the body.
+  if (u < -0.3 && u > -0.5) {
+    const k = (-0.3 - u) / 0.2;
+    if (Math.abs(v + 0.03 + 0.02 * Math.sin(c.phase * 2)) < 0.04 + 0.1 * k) return hit(out, F_FIN, 0.45 + 0.1 * Math.sin(v * 40));
+  }
+  // Body: a rounded, heavy head tapering to the tail stalk.
+  const bx = u - 0.0;
+  const by = v + 0.03;
+  const top = 0.17 * Math.sqrt(Math.max(0, 1 - ((bx - 0.02) / 0.34) ** 2));
+  const bot = 0.15 * Math.sqrt(Math.max(0, 1 - ((bx - 0.02) / 0.34) ** 2));
+  const inBody = by <= top && by >= -bot;
+  // Mouth: the jaw line runs back from the front, opening downward; teeth line both jaws.
+  const jawY = -0.035;
+  if (u > 0.06 && u < 0.37) {
+    const m = (u - 0.06) / 0.31;
+    const open = gape * m;
+    if (by < jawY && by > jawY - open && inBody) {
+      const tooth = Math.abs(((u * 70) % 1) - 0.5) < 0.18;
+      if (tooth && (by > jawY - 0.03 || by < jawY - open + 0.03)) return hit(out, F_PALE, 0.9);
+      return hit(out, F_MOUTH, 0);
+    }
+    // Underbite: the lower jaw juts past the upper.
+    if (by <= jawY - open && by > jawY - open - 0.05 && u < 0.39 && inBody === false && by > -bot - 0.04) return hit(out, F_BODY, 0.35);
+  }
+  if (!inBody) {
+    // Small pectoral fin behind the head.
+    if (tri(u, v, -0.08, -0.06, -0.02, -0.08, -0.15, -0.16)) return hit(out, F_FIN, 0.4);
+    return false;
+  }
+  if (Math.hypot(u - 0.13, v - 0.06) < 0.028) return hit(out, F_EYE, 0);
+  const n = clamp((by + bot) / (top + bot), 0, 1) * 2 - 1;
+  // Mottled, warty skin.
+  if (hash3(Math.floor(u * 26), Math.floor(v * 26), c.id) < 0.16) return hit(out, F_MARK, roundLit(n));
+  return hit(out, F_BODY, roundLit(n) * 0.85);
+}
+
+/** Seahorse: upright, horse-like head with a tube snout, ringed bony trunk, curled prehensile tail and a fluttering dorsal fin. */
+function seahorseHd(u: number, v: number, c: Creature, t: number, out: Shape) {
+  const anchored = c.state === "tail anchored to kelp";
+  // Eye and head.
+  if (Math.hypot(u - 0.06, v - 0.5) < 0.03) return hit(out, F_EYE, 0);
+  if (((u - 0.03) / 0.12) ** 2 + ((v - 0.5) / 0.09) ** 2 < 1) return hit(out, F_BODY, roundLit(clamp((v - 0.5) / 0.09, -1, 1)));
+  // Tube snout and the little coronet on top of the head.
+  if (segDist(u, v, 0.1, 0.49, 0.36, 0.44) < 0.035) return hit(out, F_BODY, 0.62);
+  if (tri(u, v, -0.04, 0.56, 0.04, 0.57, -0.02, 0.66)) return hit(out, F_BODY, 0.7);
+  // Dorsal fin on the back, rippling fast when swimming.
+  const fan = anchored ? 0.3 : 1;
+  if (u < -0.08 && u > -0.25 && v > -0.05 && v < 0.18) {
+    const ripple = 0.03 * fan * Math.sin(v * 60 - t * 40);
+    if (u > -0.2 + ripple - 0.06 * Math.sin(((v + 0.05) / 0.23) * Math.PI)) return hit(out, F_FIN, 0.55 + 0.25 * Math.sin(v * 90));
+  }
+  // Trunk and tail, ending in a curl.
+  const curl = 0.08;
+  const pts = [-0.01, 0.43, 0.075, -0.05, 0.3, 0.1, 0.0, 0.12, 0.15, 0.04, -0.06, 0.13, 0.0, -0.22, 0.085, -0.06, -0.36, 0.055, -0.05, -0.48, 0.035];
+  if (tube(u, v, pts)) {
+    // Bony rings across the trunk.
+    if (Math.abs(((tubeK * 15) % 1) - 0.5) > 0.4) return hit(out, F_MARK, roundLit(-tubeN) * 0.9);
+    return hit(out, F_BODY, roundLit(-tubeN));
+  }
+  const cx = 0.03;
+  const cy = -0.52;
+  const rr = Math.hypot(u - cx, v - cy);
+  const ang = Math.atan2(v - cy, u - cx);
+  // The curl sweeps from the back round under and up the front.
+  if (Math.abs(rr - curl * (0.55 + 0.45 * ((ang + Math.PI) / (2 * Math.PI)))) < 0.028 && !(ang > 0.2 && ang < 2.2)) return hit(out, F_BODY, 0.5);
+  return false;
+}
+
+/** Crab seen from the front: domed carapace, stalked eyes, two raised claws and four jointed legs a side. */
+function crabHd(u: number, v: number, c: Creature, t: number, out: Shape) {
+  const picking = c.state === "picking at the sand";
+  const walk = picking ? 0 : 1;
+  const au = Math.abs(u);
+  const side = u >= 0 ? 1 : -1;
+  // Eyes on stalks.
+  if (Math.hypot(au - 0.07, v - 0.19) < 0.026) return hit(out, F_EYE, 0);
+  if (au > 0.06 && au < 0.08 && v > 0.08 && v < 0.19) return hit(out, F_BODY, 0.6);
+  // Carapace: domed on top, flatter below, with a dark rim.
+  if (v > -0.09 && (u / 0.29) ** 2 + (v / (v > 0 ? 0.13 : 0.09)) ** 2 < 1) {
+    const n = clamp(v / 0.13, -1, 1);
+    if ((u / 0.29) ** 2 + (v / (v > 0 ? 0.13 : 0.09)) ** 2 > 0.82) return hit(out, F_MARK, 0.4);
+    if (hash3(Math.floor(u * 40), Math.floor(v * 40), c.id) < 0.08) return hit(out, F_PALE, 0.5);
+    return hit(out, F_BODY, roundLit(n));
+  }
+  // Claws: arm up and out, then a heavy pincer; picking claws dip to the sand in turn.
+  const dip = picking ? 0.14 * Math.max(0, Math.sin(t * 6 + (side > 0 ? 0 : Math.PI))) : 0;
+  const ex = 0.36;
+  const ey = 0.13 - dip;
+  if (segDist(au, v, 0.24, 0.0, 0.33, ey - 0.02) < 0.03) return hit(out, F_BODY, 0.55);
+  const pr = Math.hypot((au - ex) / 0.075, (v - ey - 0.05) / 0.085);
+  if (pr < 1) {
+    // The gap between the fingers opens and closes.
+    const snap = picking ? 0.5 + 0.5 * Math.sin(t * 12) : 0.3;
+    if (v > ey + 0.06 && Math.abs(au - ex) < 0.012 + 0.02 * snap) return false;
+    return hit(out, F_BODY, roundLit(clamp((v - ey - 0.05) / 0.085, -1, 1)) * 1.05);
+  }
+  // Legs: four a side, knee up, tip on the sand; walking legs step in alternation.
+  for (let k = 0; k < 4; k++) {
+    const ph = t * 16 + k * 1.6 + (side > 0 ? 0 : Math.PI) + c.id;
+    const lift = walk * Math.max(0, Math.sin(ph)) * 0.05;
+    const hx = 0.16 + k * 0.035;
+    const kx = 0.3 + k * 0.045;
+    const ky = 0.02 - k * 0.012 + lift;
+    const tx = 0.36 + k * 0.05 + walk * 0.02 * Math.cos(ph);
+    const ty = -0.27 + lift;
+    if (segDist(au, v, hx, -0.05, kx, ky) < 0.017 || segDist(au, v, kx, ky, tx, ty) < 0.013) return hit(out, F_BODY, 0.42 + 0.08 * k);
+  }
+  return false;
 }
 
 // ── the cast ───────────────────────────────────────────────────────────
@@ -989,7 +1182,7 @@ export const DEFS: Record<Kind, Def> = {
     shape: fishShape({
       thick: 0.105, nose: 0.55, peak: 0.22,
       dorsal: [0.36, 0.5, 0.46, 0.22], pect: [0.22, 0.32, 0.37, -0.21],
-      up: [1, 0.19], low: [0.97, -0.15], eye: [0.075, 0.03, 0.012], belly: 0.2,
+      up: [1, 0.19], low: [0.97, -0.15], eye: [0.075, 0.03, 0.012], belly: 0.2, gills: [0.19, 0.26],
     }),
   },
 
@@ -1044,7 +1237,7 @@ export const DEFS: Record<Kind, Def> = {
     shape: fishShape({
       thick: 0.085, nose: 0.25, peak: 0.2,
       dorsal: [0.3, 0.42, 0.4, 0.27], pect: [0.2, 0.29, 0.33, -0.17],
-      up: [1, 0.22], low: [0.95, -0.1], eye: [0.012, 0, 0.014], belly: 0.3,
+      up: [1, 0.22], low: [0.95, -0.1], eye: [0.012, 0, 0.014], belly: 0.3, gills: [0.17, 0.24],
     }),
   },
 
@@ -1617,6 +1810,9 @@ export const DEFS: Record<Kind, Def> = {
     ext: [0, 1, 0.3], tint: [120, 96, 86],
     glow: [[120, 255, 220]],
     colors: { o: [235, 235, 210], v: [235, 230, 215], "^": [235, 230, 215] },
+    pale: [232, 226, 205],
+    hd: anglerHd,
+    hdGlow: ANGLER_LURE,
     spawn: (c, w) => {
       c.x = rand(0.15, 0.85) * w.width;
       c.homeY = c.y = w.floorAt(c.x) * 0.86;
@@ -1658,6 +1854,8 @@ export const DEFS: Record<Kind, Def> = {
     maxPitch: 0, turn: 1, beat: [2, 0], fear: 0,
     ext: [0, 1, 0.5], tint: [235, 170, 70], seabed: true,
     colors: { o: [30, 20, 10] },
+    pale: [250, 215, 140],
+    hd: seahorseHd,
     spawn: (c, w, i) => {
       // Neighbouring stalks (kelp is sorted by x), so a pair can find each other.
       c.home = w.kelp.length ? (Math.floor(w.kelp.length / 2) + i) % w.kelp.length : 0;
@@ -1735,6 +1933,8 @@ export const DEFS: Record<Kind, Def> = {
     maxPitch: 0, turn: 10, beat: [1, 0], fear: 0,
     ext: [0, 1, 0.3], tint: [225, 95, 60], seabed: true,
     colors: { o: [250, 245, 220] },
+    pale: [250, 190, 150],
+    hd: crabHd,
     spawn: (c, w) => {
       c.dir = Math.random() < 0.5 ? 1 : -1;
       c.x = w.time > 1 ? (c.dir > 0 ? -20 : w.width + 20) : rand(0.1, 0.9) * w.width;
