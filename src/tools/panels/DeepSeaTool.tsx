@@ -82,7 +82,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
   const [presetId, setPresetId] = useState<string>('full');
   const [speciesCounts, setSpeciesCounts] = useState<SpeciesCounts>(() => ({ ...DEFAULT_SPECIES_COUNTS }));
   const [fishCount, setFishCount] = useState<number | null>(null);
-  const [cellSize, setCellSize] = useState<number | null>(null); // null = auto (7-11px)
+  const [cellSize, setCellSize] = useState<number | null>(null); // null = auto (7-9px)
   const [timeMode, setTimeMode] = useState<OceanTimeMode>('auto');
   const [livePhase, setLivePhase] = useState<OceanPhase>('day');
   const [daySpeed, setDaySpeed] = useState<number>(1);
@@ -365,7 +365,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             )}
           </div>
 
-          {/* 像素格大小调节（2–4px 高清写实像素 · 5–11px 经典 ASCII · 12–18px 大颗粒复古） */}
+          {/* 像素格大小调节（2–4px 高清写实像素 · 5–9px 经典 ASCII） */}
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/35 px-2 py-1 text-[11px] text-slate-300">
             <Grid3x3 className="h-3 w-3 text-sky-300 shrink-0" />
             <span className="hidden xl:inline">{pick('像素', 'Cell')}</span>
@@ -373,9 +373,9 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               type="range"
               data-deepsea-cell-slider=""
               aria-label={pick('调节 ASCII 像素格大小', 'Adjust ASCII pixel cell size')}
-              title={pick('2–4px 高清写实像素 · 5–11px 经典 ASCII · 12–18px 粗颗粒复古', '2-4px HD realistic pixels · 5-11px Classic ASCII · 12-18px Retro chunky')}
+              title={pick('2–4px 高清写实像素 · 5–9px 经典 ASCII', '2-4px HD realistic pixels · 5-9px Classic ASCII')}
               min={2}
-              max={18}
+              max={9}
               step={1}
               value={cellSize ?? 9}
               onChange={(e) => setCellSize(Number(e.target.value))}
@@ -645,8 +645,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
                 <Grid3x3 className="h-3 w-3 text-sky-300" />
                 <input
                   type="range"
-                  min={3}
-                  max={18}
+                  min={2}
+                  max={9}
                   step={1}
                   value={cellSize ?? 9}
                   onChange={(e) => setCellSize(Number(e.target.value))}

@@ -52,6 +52,18 @@ export interface Creature {
   wanderV: number;
   /** Smoothed spine curvature × body length; bends the body along its climb/dive arc. */
   bendK: number;
+  /**
+   * Direction of travel in the screen plane (rad, 0 = right, π/2 = up). Free swimmers turn
+   * round by sweeping this through vertical: nose up and over (or down and under) in a
+   * visible arc, the way a fish seen from the side turns, instead of shrinking nose-on.
+   */
+  heading: number;
+  /** Sideways (vertical) drift from fins and buoyancy, on top of swimming along the heading (px/s). */
+  heave: number;
+  /** Height squash while the body passes through vertical mid-turn (the roll that keeps it upright). */
+  roll: number;
+  /** Committed rotation direction of the current turn (+1 counter-clockwise, −1 clockwise, 0 none). */
+  turnDir: number;
   /** How long a (weak) wish to reverse has persisted; animals commit to a turn, they don't dither. */
   turnHold: number;
   faceWant: number;
@@ -152,7 +164,7 @@ export interface Def {
 export function makeCreature(kind: Kind, id: number, slot: number): Creature {
   return {
     id, kind, alive: true, respawnAt: 0, x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, accel: 1,
-    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, turnHold: 0, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
+    L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, heading: 0, heave: 0, roll: 1, turnDir: 0, turnHold: 0, faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
   };
@@ -196,7 +208,10 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
     c.face += clamp(c.faceWant - c.face, -turn, turn);
     c.yaw = Math.acos(clamp(c.face, -1, 1));
     c.u = Math.abs(c.vx);
-  } else {
+    c.heading = bodyToHeading(c);
+  } else if (c.pitchLock) {
+    // The behaviour poses the body (head sweeps, vertical sleep, bill slashes): plain easing,
+    // and any change of facing is the old depth-plane yaw.
     // A behaviour (or respawn) may have set `face` directly: adopt it.
     if (Math.abs(Math.cos(c.yaw) - c.face) > 0.05) c.yaw = Math.acos(clamp(c.face, -1, 1));
     const travel = c.reverse ? -1 : 1; // body axis vs. direction of travel
@@ -229,6 +244,9 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
     c.u += (uTarget - c.u) * k;
     c.vx = c.u * c.face * travel;
     c.vy += (c.dvy - c.vy) * k;
+    c.heading = bodyToHeading(c);
+  } else {
+    swimHeading(c, def, w, dt, k, pitchBefore);
   }
 
   const strokes = !PULSE_FREE.has(c.kind) && !def.sprite;
@@ -251,7 +269,9 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   c.y += c.vy * dt * pulse;
 
   const speed = Math.hypot(c.vx, c.vy);
-  if (!c.pitchLock && speed > 3) {
+  const free = !c.faceLock && !def.sprite && !c.pitchLock;
+  if (!free) c.roll = 1;
+  if (!free && !c.pitchLock && speed > 3) {
     let p = Math.atan2(-c.vy, Math.abs(c.vx));
     if (c.reverse) p = -p;
     // Sharks sink unless they swim: slow, they angle the nose up to make lift.
@@ -261,12 +281,13 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
   }
   // Spine curvature from how fast the nose is rising or falling along the path.
   let bendTarget = 0;
-  if (!c.pitchLock && !c.reverse && !def.sprite && speed > 6) {
+  if (free) bendTarget = c.bendK; // set by swimHeading
+  else if (!c.pitchLock && !c.reverse && !def.sprite && speed > 6) {
     // κ = dθ/ds; the speed floor (half a body length per second) keeps hovering animals from
     // reading a tiny path radius out of a slow pitch change.
     bendTarget = clamp((((c.pitch - pitchBefore) / dt) / Math.max(speed, c.L * 0.5)) * c.L, -0.6, 0.6);
   }
-  c.bendK += (bendTarget - c.bendK) * Math.min(1, dt * 4);
+  if (!free) c.bendK += (bendTarget - c.bendK) * Math.min(1, dt * 4);
 
   if (!def.seabed) {
     const floor = w.floorAt(c.x) - c.L * 0.16 - 8;
@@ -279,6 +300,102 @@ export function integrate(c: Creature, def: Def, w: World, dt: number) {
       if (c.vy < 0) c.vy = 0;
     }
   }
+}
+
+
+const wrapPi = (a: number) => {
+  a %= TAU;
+  if (a > Math.PI) a -= TAU;
+  else if (a < -Math.PI) a += TAU;
+  return a;
+};
+
+/** Travel direction implied by the body's facing and pitch. */
+function bodyToHeading(c: Creature) {
+  const travel = c.reverse ? Math.PI : 0;
+  const body = c.face >= 0 ? c.pitch : Math.PI - c.pitch;
+  return wrapPi(body + travel);
+}
+
+/**
+ * Free swimming: thrust along the body, steering by rotating the heading at the species'
+ * turn rate. A reversal is a tight arc through vertical (nose up and over, or down and
+ * under, wherever there is room or the animal wants to go), with the body bent into the
+ * turn and briefly seen from the back as it rolls upright. Fins and buoyancy add a small
+ * vertical drift, so hovering adjustments don't need the whole body to tilt.
+ */
+function swimHeading(c: Creature, def: Def, w: World, dt: number, k: number, pitchBefore: number) {
+  // A behaviour (or respawn) may have set `face` directly: adopt it.
+  const flipped = c.reverse ? -1 : 1;
+  if (Math.sign(Math.cos(c.heading)) * flipped !== Math.sign(c.face || 1) && Math.abs(Math.cos(c.heading)) > 0.3 && c.turnDir === 0) {
+    c.heading = bodyToHeading(c);
+  }
+  const backMax = Math.min(25, c.L * 0.12);
+  const dm = Math.hypot(c.dvx, c.dvy);
+  const before = c.heading;
+  let d = 0;
+  if (dm > 3) {
+    // Wanted direction, flattened to the species' cruising pitch.
+    let want = Math.atan2(-c.dvy, c.dvx);
+    const right = Math.cos(want) >= 0;
+    const p = clamp(right ? want : wrapPi(Math.PI - want), -def.maxPitch, def.maxPitch);
+    want = right ? p : Math.PI - p;
+    d = wrapPi(want - c.heading);
+    if (Math.abs(d) > 2) {
+      // A reversal. Weak wishes must persist first (no dithering over a target); then commit to a side.
+      c.turnHold += dt;
+      const strong = dm > Math.max(45, c.u * 0.5 + 25);
+      if (c.turnDir === 0 && (strong || c.turnHold > 0.3)) {
+        const goingRight = Math.cos(c.heading) >= 0;
+        const floor = w.floorAt(c.x);
+        // Turn upward unless the animal wants to go down, or there is no room above.
+        let up = c.dvy < -8 ? true : c.dvy > 8 ? false : c.y > floor * 0.45;
+        if (c.y < c.L * 0.6 + 20) up = false;
+        if (c.y > floor - c.L * 0.6) up = true;
+        // Counter-clockwise is nose-up when heading right, nose-down when heading left.
+        c.turnDir = up === goingRight ? 1 : -1;
+      }
+      if (c.turnDir !== 0) d = c.turnDir > 0 ? (d < 0 ? d + TAU : d) : d > 0 ? d - TAU : d;
+      else d = 0;
+    } else {
+      c.turnHold = 0;
+      if (Math.abs(d) < 0.25) c.turnDir = 0;
+    }
+  } else {
+    c.turnHold = 0;
+  }
+  // Big bodies turn more slowly; everyone turns a bit faster when slow (fins do the work).
+  const rate = def.turn * HALF_PI * 1.15 * (1.25 - 0.25 * clamp(c.u / (c.L * 0.5), 0, 1));
+  c.heading = wrapPi(c.heading + clamp(d, -rate * dt, rate * dt));
+  const left = wrapPi(d - (c.heading - before));
+  // Speed: what lies ahead of the wish; keep ~40% through a turn so it is an arc, not a pivot.
+  const align = Math.cos(left);
+  const uTarget = c.turnDir !== 0 ? Math.max(dm * 0.4, dm * align) : dm < backMax * 1.5 ? clamp(dm * align, -backMax, dm) : dm * Math.max(0.4, align);
+  c.u += (uTarget - c.u) * k;
+  const hx = Math.cos(c.heading);
+  const hy = -Math.sin(c.heading);
+  // Vertical drift: whatever vertical wish the heading doesn't deliver, within the fins' reach.
+  const heaveMax = Math.min(22, c.L * 0.1);
+  const heaveWant = c.turnDir !== 0 ? 0 : clamp(c.dvy - c.u * hy, -heaveMax, heaveMax);
+  c.heave += (heaveWant - c.heave) * k;
+  c.vx = c.u * hx;
+  c.vy = c.u * hy + c.heave;
+  // Body pose from the heading.
+  const body = wrapPi(c.heading + (c.reverse ? Math.PI : 0));
+  const bx = Math.cos(body);
+  // Facing only flips a little past vertical, so an animal hanging near vertical doesn't flicker mirror-wise.
+  if (bx > 0.12) c.face = 1;
+  else if (bx < -0.12) c.face = -1;
+  c.faceWant = c.face;
+  c.yaw = c.face > 0 ? 0 : Math.PI;
+  c.pitch = c.face > 0 ? body : wrapPi(Math.PI - body);
+  // Passing through vertical the body rolls to stay upright: briefly seen from the back, narrower.
+  c.roll = clamp(Math.abs(bx) / 0.32, 0.35, 1);
+  // Spine bends into the turn: curvature = turn rate / speed (floored at half a body length/s).
+  const turnRate = wrapPi(c.heading - before) / dt;
+  const bendTarget = clamp(((c.face * turnRate) / Math.max(Math.abs(c.u), c.L * 0.5)) * c.L, -0.6, 0.6) * (c.reverse ? -1 : 1);
+  c.bendK += (bendTarget - c.bendK) * Math.min(1, dt * 5);
+  void pitchBefore;
 }
 
 /**
@@ -304,6 +421,9 @@ export function respawn(c: Creature, w: World) {
     c.x = c.dir > 0 ? -c.L * 0.5 : w.width + c.L * 0.5;
     c.face = c.faceWant = c.dir;
     c.yaw = c.dir > 0 ? 0 : Math.PI;
+    c.heading = c.dir > 0 ? 0 : Math.PI;
+    c.pitch = 0;
+    c.turnDir = 0;
     c.u = 20;
     c.vx = c.dir * 20;
   }

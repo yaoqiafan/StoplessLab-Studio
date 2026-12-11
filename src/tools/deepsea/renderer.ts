@@ -208,9 +208,9 @@ export class AsciiRenderer {
     if (family) this.fontFamily = family;
   }
 
-  /** null = 按画布宽度自动适配（7–11px）；否则使用用户指定的像素格宽（2–18px，≤4px 为高清像素模式） */
+  /** null = 按画布宽度自动适配（7–9px）；否则使用用户指定的像素格宽（2–9px，≤4px 为高清像素模式） */
   setCellSize(size: number | null) {
-    const next = size === null ? null : clamp(Math.round(size), 2, 18);
+    const next = size === null ? null : clamp(Math.round(size), 2, 9);
     if (this.customCellSize === next) return false;
     this.customCellSize = next;
     if (this.width >= 1 && this.height >= 1) {
@@ -226,8 +226,8 @@ export class AsciiRenderer {
     this.dpr = dpr;
     const size =
       this.customCellSize !== null
-        ? clamp(Math.round(this.customCellSize), 2, 18)
-        : clamp(Math.round(width / 160), 7, 11);
+        ? clamp(Math.round(this.customCellSize), 2, 9)
+        : clamp(Math.round(width / 160), 7, 9);
     this.hdPx = size <= HD_MAX ? size : 0;
     this.cw = this.hdPx ? HD_FIELD_W : size;
     this.ch = this.hdPx ? HD_FIELD_H : Math.max(4, Math.round(this.cw * 1.45));
@@ -518,6 +518,7 @@ export class AsciiRenderer {
     }
     // Spine follows the climb/dive arc: both ends sit toward the centre of curvature.
     const spine = c.bendK * 0.5;
+    const roll = c.roll;
     const g = def.gait;
     const effort = Math.min(c.effort, 1.3);
     const gAmp = g ? g.amp * (0.25 + 0.75 * effort) : 0;
@@ -528,7 +529,7 @@ export class AsciiRenderer {
       const dx = px - c.x;
       const dy = py - c.y;
       let s = 0.5 - (dx * fx + dy * fy) / (fs * L);
-      let wv = (dx * ux + dy * uy) / L;
+      let wv = (dx * ux + dy * uy) / (L * roll);
       if (spine) wv -= spine * (s - 0.5) * (s - 0.5);
       let env = 0;
       let ph = 0;
