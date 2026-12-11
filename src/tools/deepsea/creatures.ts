@@ -1644,7 +1644,7 @@ export const DEFS: Record<Kind, Def> = {
   // school, spirals up blowing a ring of bubbles that traps it, then lunges up through
   // the middle, throat pleats ballooning.
   humpback: {
-    name: "Humpback whale", count: 1, size: (m) => Math.max(300, m * 0.56), depth: [0.64, 0.74],
+    name: "Humpback whale", count: 1, size: (m) => Math.max(300, m * 0.55), depth: [0.64, 0.74],
     maxPitch: 1.3, turn: 0.8, beat: [0.6, 0.012], fear: 0.25,
     ext: [-0.02, 1.02, 0.4], tint: [120, 140, 170], pale: [215, 225, 235],
     gait: { mode: "fluke", amp: 0.08, hinge: 0.4, wave: 3.4 },
@@ -1757,7 +1757,7 @@ export const DEFS: Record<Kind, Def> = {
   // Orca pod: travels in formation; hunts by "carousel feeding" — circling a school to
   // pack it into a tight ball, then taking turns tail-slapping into it.
   orca: {
-    name: "Orca", count: 3, size: (m) => Math.max(140, m * 0.3), depth: [0.8, 0.9],
+    name: "Orca", count: 3, size: (m) => Math.max(170, m * 0.36), depth: [0.8, 0.9],
     maxPitch: 0.9, turn: 1.6, beat: [1.2, 0.02], fear: 0.7,
     ext: [-0.02, 1.02, 0.36], tint: [52, 56, 66], pale: [228, 232, 238],
     gait: { mode: "fluke", amp: 0.085, hinge: 0.42, wave: 3.6 },
@@ -1849,7 +1849,7 @@ export const DEFS: Record<Kind, Def> = {
   // Dolphin pod: porpoises along, rides the bow wave of passing whales, gets curious about
   // the cursor, and herds fish to hunt.
   dolphin: {
-    name: "Bottlenose dolphin", count: 4, size: (m) => Math.max(90, m * 0.18), depth: [0.86, 1],
+    name: "Bottlenose dolphin", count: 4, size: (m) => Math.max(100, m * 0.2), depth: [0.86, 1],
     maxPitch: 0.8, turn: 2.6, beat: [1.6, 0.03], fear: 0.8,
     ext: [-0.02, 1.02, 0.24], tint: [150, 165, 185], pale: [215, 222, 232],
     gait: { mode: "fluke", amp: 0.09, hinge: 0.45, wave: 3.8 },
@@ -1961,7 +1961,7 @@ export const DEFS: Record<Kind, Def> = {
   // Great white: patrols, stalks prey from below, then bursts up in an ambush strike.
   // Clears out when orcas show up (they do, in the wild).
   white: {
-    name: "Great white shark", count: 1, size: (m) => Math.max(150, m * 0.29), depth: [0.86, 0.95],
+    name: "Great white shark", count: 1, size: (m) => Math.max(140, m * 0.29), depth: [0.86, 0.95],
     maxPitch: 0.9, turn: 1.4, beat: [2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.24], tint: [150, 160, 176], pale: [222, 226, 232],
     gait: { mode: "lateral", amp: 0.2, hinge: 0.3, wave: 4.6 }, trim: 0.12,
@@ -2028,7 +2028,7 @@ export const DEFS: Record<Kind, Def> = {
   // Hammerheads: school in loose groups by day, then sweep the seabed with their wide
   // heads, scanning for prey buried in the sand by its electric field.
   hammer: {
-    name: "Hammerhead shark", count: 2, size: (m) => Math.max(150, m * 0.3), depth: [0.76, 0.86],
+    name: "Hammerhead shark", count: 2, size: (m) => Math.max(130, m * 0.27), depth: [0.76, 0.86],
     maxPitch: 0.8, turn: 1.6, beat: [2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.28], tint: [150, 150, 136], pale: [215, 215, 205],
     gait: { mode: "lateral", amp: 0.22, hinge: 0.28, wave: 4.8 }, trim: 0.1,
@@ -2085,7 +2085,7 @@ export const DEFS: Record<Kind, Def> = {
   // Swordfish: deep by day, rises to feed at night; slashes through schools with its bill
   // to stun fish, then circles back to pick them up.
   sword: {
-    name: "Swordfish", count: 1, size: (m) => Math.max(140, m * 0.27), depth: [0.8, 0.9],
+    name: "Swordfish", count: 1, size: (m) => Math.max(120, m * 0.24), depth: [0.8, 0.9],
     maxPitch: 0.8, turn: 1.8, beat: [2.2, 0.04], fear: 0.6,
     ext: [-0.02, 1.02, 0.22], tint: [120, 110, 160], pale: [210, 215, 228],
     gait: { mode: "lateral", amp: 0.17, hinge: 0.68, wave: 2.4 },
@@ -2146,7 +2146,7 @@ export const DEFS: Record<Kind, Def> = {
   // Manta ray: glides on slow wingbeats; over a krill swarm it somersaults, looping
   // backwards again and again through the food.
   manta: {
-    name: "Manta ray", count: 1, size: (m) => Math.max(130, m * 0.25), depth: [0.76, 0.86],
+    name: "Manta ray", count: 1, size: (m) => Math.max(130, m * 0.27), depth: [0.76, 0.86],
     maxPitch: 0.7, turn: 1, beat: [1.4, 0.01], fear: 0.2,
     ext: [-0.02, 1.02, 0.36], tint: [70, 76, 92], pale: [220, 225, 232],
     swim: { cruise: 30, burst: 80, tHalf: 4, tauM: 0.5, ripple: 0.2 },
@@ -2211,7 +2211,7 @@ export const DEFS: Record<Kind, Def> = {
 
   // Sea turtle: slow paddler, surfaces to breathe every minute or so, eats jellyfish.
   turtle: {
-    name: "Sea turtle", count: 1, size: (m) => Math.max(100, m * 0.2), depth: [0.9, 1],
+    name: "Sea turtle", count: 1, size: (m) => Math.max(80, m * 0.15), depth: [0.9, 1],
     maxPitch: 0.9, turn: 1.2, beat: [1.2, 0.02], fear: 0,
     ext: [-0.04, 0.96, 0.4], tint: [150, 140, 90], pale: [215, 200, 150],
     swim: { cruise: 25, burst: 70, tHalf: 1.5, tauM: 0.4, ripple: 0.3 },
@@ -2298,7 +2298,7 @@ export const DEFS: Record<Kind, Def> = {
   // creeps up on prey arms-first and snaps out its two long tentacles. Inks and jets
   // when a sperm whale comes for it.
   squid: {
-    name: "Giant squid", count: 1, size: (m) => Math.max(180, m * 0.38), depth: [0.8, 0.9],
+    name: "Giant squid", count: 1, size: (m) => Math.max(190, m * 0.42), depth: [0.8, 0.9],
     maxPitch: 1.2, turn: 2, beat: [1.4, 0.01], fear: 0.5,
     ext: [-0.02, 1.36, 0.16], tint: [200, 90, 80], pale: [240, 180, 170],
     spawn: (c, w) => {
@@ -2401,7 +2401,7 @@ export const DEFS: Record<Kind, Def> = {
   // Octopus: crawls the seabed on its arms, forages, hunts crabs, camouflages when a
   // predator is near, and if one gets too close, blasts out ink and jets away.
   octopus: {
-    name: "Octopus", count: 1, size: (m) => Math.max(110, m * 0.22), depth: [1, 1],
+    name: "Octopus", count: 1, size: (m) => Math.max(80, m * 0.15), depth: [1, 1],
     maxPitch: 1.7, turn: 2, beat: [1, 0.02], fear: 0.2,
     ext: [-0.02, 1.02, 0.5], tint: [220, 100, 70], pale: [240, 190, 170], seabed: true,
     spawn: (c, w, i) => {
@@ -2534,7 +2534,7 @@ export const DEFS: Record<Kind, Def> = {
 
   // Moon jellyfish: rhythmic bell pulses, otherwise drifting with the current. Glows.
   jelly: {
-    name: "Moon jellyfish", count: 6, size: (m) => Math.max(90, m * 0.21), depth: [0.7, 1],
+    name: "Moon jellyfish", count: 6, size: (m) => Math.max(55, m * 0.11), depth: [0.7, 1],
     maxPitch: 2, turn: 1, beat: [1.2, 0.02], fear: 0,
     ext: [-0.02, 1.02, 0.42], tint: [180, 170, 255],
     glow: [[180, 160, 255], [120, 220, 255], [255, 160, 220]],
@@ -2615,7 +2615,7 @@ export const DEFS: Record<Kind, Def> = {
   // Moray eel: lives in a rock den, head out, gaping rhythmically to pump water over its
   // gills; lunges at fish that stray within reach, then pulls back in.
   moray: {
-    name: "Moray eel", count: 1, size: (m) => Math.max(160, m * 0.3), depth: [1, 1],
+    name: "Moray eel", count: 1, size: (m) => Math.max(95, m * 0.17), depth: [1, 1],
     maxPitch: 1, turn: 1, beat: [1.6, 0], fear: 0.3,
     ext: [-0.02, 1.02, 0.12], tint: [140, 150, 70], seabed: true,
     spawn: (c, w, i) => {
@@ -2689,7 +2689,7 @@ export const DEFS: Record<Kind, Def> = {
   // Anglerfish: hangs almost motionless in the dark, dangling a glowing lure from its
   // forehead; small fish drift in toward the light and get gulped.
   angler: {
-    name: "Anglerfish", count: 1, size: () => 13, depth: [0.95, 1],
+    name: "Anglerfish", count: 1, size: () => 10, depth: [0.95, 1],
     maxPitch: 0.3, turn: 1, beat: [1, 0], fear: 0,
     ext: [0, 1, 0.3], tint: [120, 96, 86],
     glow: [[120, 255, 220]],
@@ -2734,7 +2734,7 @@ export const DEFS: Record<Kind, Def> = {
   // Seahorse: grips kelp with its tail and sways; now and then swims slowly upright to
   // another stalk, fluttering its dorsal fin. Pairs perform a synchronised courtship dance.
   seahorse: {
-    name: "Seahorse", count: 2, size: () => 8, depth: [1, 1],
+    name: "Seahorse", count: 2, size: () => 6, depth: [1, 1],
     maxPitch: 0, turn: 1, beat: [2, 0], fear: 0,
     ext: [0, 1, 0.5], tint: [235, 170, 70], seabed: true,
     colors: { o: [30, 20, 10] },
@@ -2813,7 +2813,7 @@ export const DEFS: Record<Kind, Def> = {
   // Crab: scuttles sideways along the seabed, picks at the sand, scavenges scraps that
   // sink from feeding frenzies above, and runs from the octopus.
   crab: {
-    name: "Crab", count: 3, size: () => 11, depth: [1, 1],
+    name: "Crab", count: 3, size: () => 7, depth: [1, 1],
     maxPitch: 0, turn: 10, beat: [1, 0], fear: 0,
     ext: [0, 1, 0.3], tint: [225, 95, 60], seabed: true,
     colors: { o: [250, 245, 220] },

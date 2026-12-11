@@ -89,6 +89,9 @@ function blend(dst: number, src: number, a: number) {
 
 const rgb = (r: number, g: number, b: number) => `rgb(${Math.min(255, r) | 0},${Math.min(255, g) | 0},${Math.min(255, b) | 0})`;
 
+/** Fog depth for a fish: its narrow 0.55–1 range stretched so the far ones sit with the far whales. */
+const fishFogZ = (zn: number, glow: boolean) => (glow ? 0.75 + 0.25 * zn : 0.45 + 0.55 * zn);
+
 /** Marine snow layers: depth, flake size, base alpha. */
 const SNOW_LAYERS = [
   { z: 0.4, size: 1, a: 0.15 },
@@ -1139,7 +1142,9 @@ export class AsciiRenderer {
       if (sp.glow) v = (0.55 + 0.45 * Math.sin(t * 3 + f.phase)) * (0.6 + 0.6 * night);
       else v *= 1 - 0.35 * night;
       v = clamp(v * (1 + this.spotBoost(f.x, f.y)), 0.12, 1.3);
-      const len = (sp.name === "Krill" ? 3.2 : 6.5) * (0.75 + 0.35 * f.depth);
+      // Fish depth spans 0.55–1: far ones half size and faded, near ones a little larger.
+      const zn = clamp((f.depth - 0.55) / 0.45, 0, 1);
+      const len = (sp.name === "Krill" ? 3.2 : 6.5) * (this.fogOn ? 0.5 + 0.7 * zn : 0.75 + 0.35 * f.depth);
       const half = len * 0.5;
       const hh = len * 0.19;
       const spd = Math.hypot(f.vx, f.vy);
@@ -1148,7 +1153,7 @@ export class AsciiRenderer {
       // Tail beat: the tail tip swings across the body axis.
       const beat = Math.sin(f.phase * 3 + t * (6 + spd * 0.08)) * 0.35;
       const [r, g, b] = sp.rgb;
-      this.fogSet(sp.glow ? 1 - (1 - f.depth) * 0.5 : f.depth);
+      this.fogSet(fishFogZ(zn, !!sp.glow));
       const x0 = Math.max(0, Math.floor((f.x - len) / P));
       const x1 = Math.min(hdCols - 1, Math.floor((f.x + len) / P));
       const y0 = Math.max(0, Math.floor((f.y - len) / P));
@@ -1511,11 +1516,13 @@ export class AsciiRenderer {
       let col = `rgba(${r},${g},${b},`;
       if (this.fogOn && !sp.glow) {
         // Fade into the water with distance; far fish read only as specks.
-        this.fogSet(f.depth);
+        this.fogSet(fishFogZ(clamp((f.depth - 0.55) / 0.45, 0, 1), false));
         col = this.fogRgb(r, g, b, fy).replace("rgb(", "rgba(").replace(")", ",");
       }
       ctx.fillStyle = `${col}${clamp(v, 0.1, 1).toFixed(2)})`;
-      const glyph = this.fogOn && f.depth < 0.7 && cw >= 5 ? "." : sp.glyph;
+      // Far fish are specks, middle ones small dashes, only near ones show their species glyph.
+      const zn = (f.depth - 0.55) / 0.45;
+      const glyph = !this.fogOn || cw < 5 || sp.glow ? sp.glyph : zn < 0.35 ? "." : zn < 0.7 ? "-" : sp.glyph;
       ctx.fillText(glyph, (i % cols) * cw + cw / 2, fy + 1);
     }
   }
