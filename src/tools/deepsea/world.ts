@@ -17,7 +17,7 @@ import { KRILL, pickSpecies, SPECIES } from "./species";
 import { DEFS, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
 import type { OceanPhase, OceanTimeMode } from "./i18n";
 import { SurfaceSim } from "./surface";
-import { M_REF, type WorldMode } from "./camera";
+import { M_REF, OCEAN_H, OCEAN_SCREENS, OCEAN_W, type WorldMode } from "./camera";
 
 export interface Fish {
   x: number;
@@ -81,6 +81,11 @@ export interface Spot {
 }
 
 interface Threat {
+  /** Box around the line grown by r: a fish outside it is out of reach (a cheap first test). */
+  bx0: number;
+  bx1: number;
+  by0: number;
+  by1: number;
   x0: number;
   y0: number;
   x1: number;
@@ -161,18 +166,29 @@ export class World {
     return this.mode === "ocean" ? M_REF : Math.min(this.width, this.height);
   }
 
+  /** How many screens wide the world is: 1 in the tank. Counts scale with it to keep the density. */
+  get screens() {
+    return this.mode === "ocean" ? OCEAN_SCREENS : 1;
+  }
+
+  /** One screen's width of world: how far animals look for prey and schools. */
+  get span() {
+    return this.width / this.screens;
+  }
+
   private targetCountFor(kind: Kind): number {
     if (this.counts) {
       const v = this.counts[kind];
-      return v === undefined ? 0 : clamp(Math.round(v), 0, 30);
+      return v === undefined ? 0 : clamp(Math.round(v), 0, 30) * this.screens;
     }
     if (this.only && !this.only.includes(kind)) return 0;
-    return DEFS[kind].count;
+    return DEFS[kind].count * this.screens;
   }
 
   private targetFishTotal(): number {
-    if (this.customFishCount !== null) return clamp(Math.round(this.customFishCount), 0, 400);
-    return clamp(Math.round((this.width * this.height) / 4200), 90, 360);
+    const n = this.screens;
+    if (this.customFishCount !== null) return clamp(Math.round(this.customFishCount), 0, 400) * n;
+    return clamp(Math.round((this.width * this.height) / 4200 / n), 90, 360) * n;
   }
 
   /** 0 midday → 1 midnight. */
@@ -204,6 +220,21 @@ export class World {
   readonly surface = new SurfaceSim();
 
   resize(width: number, height: number, cellW: number, cellH: number) {
+    if (this.mode === "ocean") {
+      // The ocean has a fixed size and is seeded once; a new window only moves the camera.
+      const fresh = this.width === 0;
+      if (fresh) {
+        this.width = OCEAN_W;
+        this.height = OCEAN_H;
+        this.surface.resize(OCEAN_W);
+      }
+      const cellChanged = cellW !== this.cw || cellH !== this.ch;
+      if (fresh) {
+        this.applyCellMetrics(cellW, cellH);
+        this.seed();
+      } else if (cellChanged) this.updateCellSize(cellW, cellH);
+      return;
+    }
     this.width = width;
     this.height = height;
     this.surface.resize(width);
@@ -351,7 +382,7 @@ export class World {
     }
 
     this.particles = [];
-    const snow = clamp(Math.round((W * H) / 6000), 60, 300);
+    const snow = clamp(Math.round((W * H) / 6000 / this.screens), 60, 300) * this.screens;
     for (let i = 0; i < snow; i++) {
       // Three layers of marine snow: far ones small and slow, near ones larger and faster.
       const r = Math.random();
@@ -370,7 +401,7 @@ export class World {
     this.basePx = new Float32Array(n);
     const base = H - clamp(H * 0.08, 40, 90);
     this.rocks = [];
-    const rockCount = W > 1000 ? 3 : 2;
+    const rockCount = this.mode === "ocean" ? 3 * this.screens : W > 1000 ? 3 : 2;
     for (let i = 0; i < rockCount; i++) {
       this.rocks.push({ x: (W * (i + 0.5)) / rockCount + rand(-W * 0.07, W * 0.07), w: rand(130, 220), h: rand(50, 100) });
     }
@@ -582,7 +613,15 @@ export class World {
         const fx = (c.face >= 0 ? 1 : -1) * Math.cos(c.pitch);
         const fy = -Math.sin(c.pitch);
         const half = c.L * 0.45;
-        this.threats.push({ x0: c.x + fx * half, y0: c.y + fy * half, x1: c.x - fx * half, y1: c.y - fy * half, r: def.fear * c.L + 40, fx, fy });
+        const x0 = c.x + fx * half;
+        const y0 = c.y + fy * half;
+        const x1 = c.x - fx * half;
+        const y1 = c.y - fy * half;
+        const r = def.fear * c.L + 40;
+        this.threats.push({
+          bx0: Math.min(x0, x1) - r, bx1: Math.max(x0, x1) + r, by0: Math.min(y0, y1) - r, by1: Math.max(y0, y1) + r,
+          x0, y0, x1, y1, r, fx, fy,
+        });
       }
     }
   }
@@ -715,6 +754,7 @@ export class World {
       // Predators: distance to the nearest point on each animal's head-to-tail line.
       let fear = 0;
       for (const th of threats) {
+        if (f.x < th.bx0 || f.x > th.bx1 || f.y < th.by0 || f.y > th.by1) continue;
         const segX = th.x1 - th.x0;
         const segY = th.y1 - th.y0;
         const u = clamp(((f.x - th.x0) * segX + (f.y - th.y0) * segY) / (segX * segX + segY * segY || 1), 0, 1);

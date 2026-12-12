@@ -1658,7 +1658,7 @@ export const DEFS: Record<Kind, Def> = {
       roam(c, w, c.L * 0.7, dt);
       switch (c.state) {
         case "diving to hunt squid": {
-          const sq = near(w, c, "squid", w.width * 1.5);
+          const sq = near(w, c, "squid", w.span * 1.5);
           const hx = headX(c);
           const hy = headY(c);
           let d = Infinity;
@@ -1871,7 +1871,7 @@ export const DEFS: Record<Kind, Def> = {
           c.timer -= dt;
           if (c.hunger > 0.5 && c.timer <= 0) {
             c.timer = 2;
-            const sc = w.school(c.x, c.y, w.width * 0.6, null);
+            const sc = w.school(c.x, c.y, w.span * 0.6, null);
             if (sc.n > 14) {
               c.tx = sc.x;
               c.ty = sc.y;
@@ -1926,7 +1926,7 @@ export const DEFS: Record<Kind, Def> = {
         if (c.mode === 0) {
           if (c.hunger > 0.5 && c.timer <= 0) {
             c.timer = 2;
-            const sc = w.school(c.x, c.y, w.width * 0.7, false);
+            const sc = w.school(c.x, c.y, w.span * 0.7, false);
             if (sc.n > 15) {
               c.tx = sc.x;
               c.ty = sc.y;

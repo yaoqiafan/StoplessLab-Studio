@@ -7,6 +7,7 @@ import type { Kind } from './creatures';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 import { AsciiRenderer, type SpotlightMode } from './renderer';
 import { Camera, type WorldMode } from './camera';
+import { CameraRig } from './camrig';
 import { clamp } from './math';
 import { World } from './world';
 
@@ -42,6 +43,14 @@ export class OceanEngine {
   /** World ↔ screen. Identity in the tank. */
   private camera = new Camera();
   private pt = { x: 0, y: 0 };
+  /** Ocean mode only: moves the camera (zoom, drag, keys). */
+  private rig: CameraRig | null = null;
+  /** Pointers down on the canvas (ocean mode): screen position and time of the last move. */
+  private touches = new Map<number, { x: number; y: number; t: number }>();
+  /** The current press: where and when it started, how far it travelled. */
+  private press: { x: number; y: number; t0: number; moved: number; multi: boolean } | null = null;
+  private pinch: { dist: number; zoom: number } | null = null;
+  private homed = false;
   private raf = 0;
   private last = 0;
   private acc = 0;
@@ -96,6 +105,19 @@ export class OceanEngine {
     this.surfaceOn = (opts.surface ?? false) && !/nosurface/.test(window.location.search + window.location.hash);
     this.onPhaseChange = opts.onPhaseChange;
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (this.world.mode === 'ocean') {
+      this.rig = new CameraRig(this.camera);
+      this.rig.reduced = this.reducedMotion.matches;
+      canvas.style.touchAction = 'none';
+      if (canvas.tabIndex < 0) canvas.tabIndex = 0;
+      canvas.addEventListener('wheel', this.onWheel, { passive: false });
+      canvas.addEventListener('pointerup', this.onPointerUp);
+      canvas.addEventListener('pointercancel', this.onPointerUp);
+      canvas.addEventListener('dblclick', this.onDoubleClick);
+      canvas.addEventListener('keydown', this.onKey);
+      canvas.addEventListener('keyup', this.onKey);
+      canvas.addEventListener('blur', this.onKeysOff);
+    }
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -211,6 +233,17 @@ export class OceanEngine {
     window.removeEventListener('pointerdown', this.onPointerDown);
     document.documentElement.removeEventListener('pointerleave', this.onPointerLeave);
     window.removeEventListener('blur', this.onPointerLeave);
+    if (this.rig) {
+      const c = this.canvas;
+      c.removeEventListener('wheel', this.onWheel);
+      c.removeEventListener('pointerup', this.onPointerUp);
+      c.removeEventListener('pointercancel', this.onPointerUp);
+      c.removeEventListener('dblclick', this.onDoubleClick);
+      c.removeEventListener('keydown', this.onKey);
+      c.removeEventListener('keyup', this.onKey);
+      c.removeEventListener('blur', this.onKeysOff);
+      c.style.touchAction = '';
+    }
   }
 
   private emitPhaseIfChanged() {
@@ -235,12 +268,24 @@ export class OceanEngine {
     // A thin band of sky above the water so the surface line can be seen; the world below
     // keeps y = 0 at the surface.
     this.band = this.surfaceOn ? Math.round(clamp(rect.height * 0.06, 28, 70)) : 0;
-    // The renderer's grid covers the whole canvas; the camera puts the calm surface (world y = 0)
-    // at the bottom of the sky band.
-    this.camera.reset(rect.width, rect.height);
-    this.camera.y = rect.height / 2 - this.band;
-    this.renderer.resize(rect.width, rect.height, dpr, this.band);
-    this.world.resize(rect.width, rect.height - this.band, this.renderer.cellWidth, this.renderer.cellHeight);
+    if (this.rig) {
+      // The ocean keeps its size and the camera its place; only the view changes.
+      this.renderer.resize(rect.width, rect.height, dpr, this.band);
+      this.world.resize(rect.width, rect.height - this.band, this.renderer.cellWidth, this.renderer.cellHeight);
+      this.rig.setExtent({ width: this.world.width, top: -Math.max(this.band, 40), bottom: this.world.height + 60 });
+      this.rig.resizeView(rect.width, rect.height);
+      if (!this.homed) {
+        this.rig.home(this.band);
+        this.homed = true;
+      }
+    } else {
+      // The renderer's grid covers the whole canvas; the camera puts the calm surface (world y = 0)
+      // at the bottom of the sky band.
+      this.camera.reset(rect.width, rect.height);
+      this.camera.y = rect.height / 2 - this.band;
+      this.renderer.resize(rect.width, rect.height, dpr, this.band);
+      this.world.resize(rect.width, rect.height - this.band, this.renderer.cellWidth, this.renderer.cellHeight);
+    }
     this.world.surface.hMax = Math.max(4, this.band * 0.6);
     if (this.reducedMotion.matches || this.paused) this.drawStill();
   }
@@ -255,6 +300,7 @@ export class OceanEngine {
   private frame = (now: number) => {
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
+    this.rig?.step(dt);
     this.acc += dt;
     let steps = 0;
     while (this.acc >= STEP && steps < MAX_STEPS) {
@@ -278,6 +324,7 @@ export class OceanEngine {
   }
 
   private onMotionPreference = () => {
+    if (this.rig) this.rig.reduced = this.reducedMotion.matches;
     if (this.reducedMotion.matches) {
       cancelAnimationFrame(this.raf);
       this.drawStill();
@@ -298,10 +345,11 @@ export class OceanEngine {
 
   private onPointerMove = (e: PointerEvent) => {
     if (!this.interactive) return;
+    if (this.rig && this.touches.has(e.pointerId)) this.dragMove(e);
     const { x, y, inside } = this.toLocal(e);
     const p = this.world.pointer;
     // Sweeping the pointer along the surface drags ripples (mouse only; taps splash instead).
-    if (inside && p.active && this.band > 0 && Math.abs(y) < 40 && !this.paused) {
+    if (inside && p.active && !this.press && this.band > 0 && Math.abs(y) < 40 && !this.paused) {
       const dx = Math.abs(x - p.x);
       if (dx > 0.5) this.world.surface.impulse(x, Math.min(60, dx * 1.2), 10);
     }
@@ -312,11 +360,158 @@ export class OceanEngine {
   };
 
   private onPointerDown = (e: PointerEvent) => {
-    if (!this.interactive || this.paused) return;
+    if (!this.interactive) return;
     // 点击盖在画布上的工具条按钮时不惊散鱼群
     if (e.target !== this.canvas) return;
+    if (this.rig) {
+      this.dragStart(e);
+      return;
+    }
+    if (this.paused) return;
     const { x, y, inside } = this.toLocal(e);
     if (inside && !this.reducedMotion.matches) this.world.splash(x, y);
+  };
+
+  // ── ocean camera input ─────────────────────────────────────────────
+
+  private screenPoint(e: { clientX: number; clientY: number }) {
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  /** Draw at once when no frame loop is running (paused or reduced motion). */
+  private redrawIfIdle() {
+    if (this.paused || this.reducedMotion.matches || !this.raf) {
+      this.rig?.step(0);
+      this.renderer.render(this.world, 0);
+    }
+  }
+
+  private dragStart(e: PointerEvent) {
+    const rig = this.rig!;
+    const s = this.screenPoint(e);
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* the pointer may already be gone */
+    }
+    this.touches.set(e.pointerId, { x: s.x, y: s.y, t: e.timeStamp });
+    if (this.touches.size === 1) {
+      this.press = { x: s.x, y: s.y, t0: e.timeStamp, moved: 0, multi: false };
+      rig.beginDrag();
+    } else if (this.touches.size === 2) {
+      // Two fingers: pinch to zoom around their midpoint.
+      const [a, b] = [...this.touches.values()];
+      this.pinch = { dist: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), zoom: this.camera.zoom };
+      if (this.press) this.press.multi = true;
+    }
+  }
+
+  private dragMove(e: PointerEvent) {
+    const rig = this.rig!;
+    const t = this.touches.get(e.pointerId)!;
+    const s = this.screenPoint(e);
+    const dx = s.x - t.x;
+    const dy = s.y - t.y;
+    const dtMs = e.timeStamp - t.t;
+    if (this.pinch && this.touches.size >= 2) {
+      const [a0, b0] = [...this.touches.values()];
+      const mx0 = (a0.x + b0.x) / 2;
+      const my0 = (a0.y + b0.y) / 2;
+      t.x = s.x;
+      t.y = s.y;
+      t.t = e.timeStamp;
+      const [a, b] = [...this.touches.values()];
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      // The midpoint's travel pans; the spread zooms around it.
+      rig.dragBy(mx - mx0, my - my0, dtMs);
+      rig.pinchTo(mx, my, (this.pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y)) / this.pinch.dist);
+    } else {
+      t.x = s.x;
+      t.y = s.y;
+      t.t = e.timeStamp;
+      rig.dragBy(dx, dy, dtMs);
+    }
+    if (this.press) this.press.moved += Math.hypot(dx, dy);
+    this.redrawIfIdle();
+  }
+
+  private onPointerUp = (e: PointerEvent) => {
+    const rig = this.rig;
+    const t = this.touches.get(e.pointerId);
+    if (!rig || !t) return;
+    this.touches.delete(e.pointerId);
+    if (this.touches.size >= 2) return;
+    if (this.touches.size === 1) {
+      // One finger left of a pinch: carry on dragging with it, no glide from the pinch.
+      this.pinch = null;
+      const [rest] = [...this.touches.values()];
+      rest.t = e.timeStamp;
+      rig.beginDrag();
+      return;
+    }
+    this.pinch = null;
+    const press = this.press;
+    this.press = null;
+    // Resting before letting go means no glide.
+    rig.endDrag(e.timeStamp - t.t > 80 || e.type === 'pointercancel');
+    // A short press that barely moved is a click: the old splash.
+    if (press && !press.multi && press.moved < 5 && e.timeStamp - press.t0 < 250 && e.type === 'pointerup' && !this.paused && !this.reducedMotion.matches) {
+      const { x, y, inside } = this.toLocal(e);
+      if (inside) this.world.splash(x, y);
+    }
+    this.redrawIfIdle();
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    if (!this.interactive || !this.rig) return;
+    e.preventDefault();
+    const s = this.screenPoint(e);
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * this.camera.viewH : e.deltaY;
+    this.rig.wheel(s.x, s.y, dy, e.ctrlKey);
+    this.redrawIfIdle();
+  };
+
+  private onDoubleClick = (e: MouseEvent) => {
+    if (!this.interactive || !this.rig) return;
+    const s = this.screenPoint(e);
+    this.rig.zoomAt(s.x, s.y, 2);
+    this.redrawIfIdle();
+  };
+
+  private keys = new Set<string>();
+
+  private onKey = (e: KeyboardEvent) => {
+    const rig = this.rig;
+    if (!rig || !this.interactive || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const known = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'a', 'd', 'w', 's', 'q', 'e', '+', '=', '-', '_', 'Home'];
+    if (!known.includes(k)) return;
+    e.preventDefault();
+    if (k === 'Home') {
+      if (e.type === 'keydown') rig.home(this.band);
+      this.redrawIfIdle();
+      return;
+    }
+    if (e.type === 'keydown') this.keys.add(k);
+    else this.keys.delete(k);
+    const has = (...ks: string[]) => ks.some((x) => this.keys.has(x));
+    rig.keyX = (has('ArrowRight', 'd') ? 1 : 0) - (has('ArrowLeft', 'a') ? 1 : 0);
+    rig.keyY = (has('ArrowDown', 's') ? 1 : 0) - (has('ArrowUp', 'w') ? 1 : 0);
+    rig.keyZoom = (has('+', '=', 'e') ? 1 : 0) - (has('-', '_', 'q') ? 1 : 0);
+    if (this.paused || this.reducedMotion.matches) {
+      // No frame loop: one step per key press.
+      rig.step(e.type === 'keydown' ? 0.12 : 0);
+      if (e.type === 'keydown') rig.vx = rig.vy = 0;
+      this.renderer.render(this.world, 0);
+    }
+  };
+
+  private onKeysOff = () => {
+    if (!this.rig) return;
+    this.keys.clear();
+    this.rig.keyX = this.rig.keyY = this.rig.keyZoom = 0;
   };
 
   private onPointerLeave = () => {

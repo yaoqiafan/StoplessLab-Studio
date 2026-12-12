@@ -16,6 +16,14 @@ export type WorldMode = "tank" | "ocean";
 /** Reference length for body sizes in ocean mode (sizes no longer follow the window). */
 export const M_REF = 1080;
 
+/**
+ * The explorable ocean (?world=ocean), first version: a flat-bottomed strip four screens wide,
+ * one screen deep, seeded once and simulated in full. Depth zones come in a later stage.
+ */
+export const OCEAN_SCREENS = 4;
+export const OCEAN_W = 1920 * OCEAN_SCREENS;
+export const OCEAN_H = 1000;
+
 /** Pinhole distances in units of the slice range: s(1) = 1, s(0) ≈ 0.55. */
 export const D_EYE = 1.2;
 export const D_RANGE = 1;

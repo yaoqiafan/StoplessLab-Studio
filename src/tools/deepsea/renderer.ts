@@ -215,6 +215,11 @@ export class AsciiRenderer {
   private ownCam = true;
   private view: Affine = { k: 1, ox: 0, oy: 0 };
   private floorCamVersion = -1;
+  /** Ocean mode: the screen offset the cell fields (wake, ink, heat) were laid down at. */
+  private fieldO = { x: 0, y: 0, k: 0 };
+  /** Reused bitmap for the HD seabed. */
+  private floorImg: ImageData | null = null;
+  private floorTmp: HTMLCanvasElement | null = null;
 
   /** Use the engine's camera (otherwise the renderer keeps an identity camera of its own). */
   setCamera(cam: Camera) {
@@ -455,6 +460,10 @@ export class AsciiRenderer {
       this.floorCamVersion = this.cam.version;
     }
 
+    if (world.mode === "ocean") {
+      this.followFields();
+      this.optics.maxShafts = Math.round(6 * world.screens);
+    }
     this.consumeEvents(world);
     this.stepRings(dt);
     this.buildFog(world);
@@ -501,6 +510,52 @@ export class AsciiRenderer {
   }
 
   // ── fields ──────────────────────────────────────────────────────────
+
+  /**
+   * The wake, ink and heat fields are screen cells. When the ocean camera pans by whole cells the
+   * fields move with it; a zoom of more than 3 % clears them.
+   */
+  private followFields() {
+    this.viewSet(1);
+    const { k, ox, oy } = this.view;
+    const f = this.fieldO;
+    const { cw, ch } = this;
+    if (f.k === 0 || Math.abs(k / f.k - 1) > 0.03) {
+      if (f.k !== 0) {
+        this.energy.fill(0);
+        this.ink.fill(0);
+        this.heat.fill(0);
+      }
+      f.x = ox;
+      f.y = oy;
+      f.k = k;
+      return;
+    }
+    const dc = Math.round((ox - f.x) / cw);
+    const dr = Math.round((oy - f.y) / ch);
+    if (dc === 0 && dr === 0) return;
+    f.x += dc * cw;
+    f.y += dr * ch;
+    for (const field of [this.energy, this.ink, this.heat]) this.shiftField(field, dc, dr);
+  }
+
+  private shiftField(a: Float32Array, dc: number, dr: number) {
+    const { cols, rows } = this;
+    if (Math.abs(dc) >= cols || Math.abs(dr) >= rows) {
+      a.fill(0);
+      return;
+    }
+    const t = this.energyTmp.length === a.length ? this.energyTmp : new Float32Array(a.length);
+    t.fill(0);
+    for (let r = 0; r < rows; r++) {
+      const nr = r + dr;
+      if (nr < 0 || nr >= rows) continue;
+      const c0 = Math.max(0, -dc);
+      const c1 = Math.min(cols, cols - dc);
+      if (c1 > c0) t.set(a.subarray(r * cols + c0, r * cols + c1), nr * cols + c0 + dc);
+    }
+    a.set(t);
+  }
 
   private cellIndex(x: number, y: number) {
     const c = Math.floor(x / this.cw);
@@ -644,8 +699,19 @@ export class AsciiRenderer {
     }
     orderIdx.length = 0;
     const creatures = world.creatures;
+    // The ocean is wider than the view: animals well off screen are skipped.
+    const cull = world.mode === "ocean";
+    const { width: SW, height: SH } = this;
     for (let idx = 0; idx < creatures.length; idx++) {
-      if (creatures[idx].alive) orderIdx.push(idx);
+      const c = creatures[idx];
+      if (!c.alive) continue;
+      if (cull) {
+        this.viewSet(c.depth);
+        const p = this.toScreen(c.x, c.y, this.pt);
+        const m = c.L * this.view.k * 1.3 + 40;
+        if (p.x < -m || p.x > SW + m || p.y < -m || p.y > SH + m) continue;
+      }
+      orderIdx.push(idx);
     }
     // Far (dim) animals first so near ones swim over them.
     orderIdx.sort((a, b) => creatures[a].depth - creatures[b].depth);
@@ -1386,8 +1452,15 @@ export class AsciiRenderer {
   /** HD seabed: layered value noise for rock and sand, lit along the top edge. */
   private paintFloorHd(world: World, g: CanvasRenderingContext2D) {
     const { hdPx: P, hdCols, hdRows } = this;
-    const img = new ImageData(hdCols, hdRows);
+    if (!this.floorImg || this.floorImg.width !== hdCols || this.floorImg.height !== hdRows) {
+      this.floorImg = new ImageData(hdCols, hdRows);
+      this.floorTmp = document.createElement("canvas");
+      this.floorTmp.width = hdCols;
+      this.floorTmp.height = hdRows;
+    }
+    const img = this.floorImg;
     const buf = new Uint32Array(img.data.buffer);
+    buf.fill(0);
     // Texture and depth into the rock are in world units, so the seabed rides with the world.
     const { k: vk, ox, oy } = this.view;
     const ik = 1 / vk;
@@ -1411,9 +1484,7 @@ export class AsciiRenderer {
         }
       }
     }
-    const tmp = document.createElement("canvas");
-    tmp.width = hdCols;
-    tmp.height = hdRows;
+    const tmp = this.floorTmp!;
     tmp.getContext("2d")!.putImageData(img, 0, 0);
     g.imageSmoothingEnabled = P > 1;
     g.drawImage(tmp, 0, 0, hdCols * P, hdRows * P);
@@ -1695,6 +1766,10 @@ export class AsciiRenderer {
     g.textAlign = "center";
     g.textBaseline = "middle";
     const floorStep = this.cw <= 4 ? 2 : 1;
+    // In the ocean the speckle is keyed to whole world cells, so it pans with the seabed.
+    const ocean = world.mode === "ocean";
+    const hc = ocean ? Math.round(-ox / cw) : 0;
+    const hr = ocean ? Math.round(-oy / ch) : 0;
     for (let c = 0; c < cols; c += floorStep) {
       const x = (c + 0.5) * cw;
       const fy = floorY(x);
@@ -1704,7 +1779,7 @@ export class AsciiRenderer {
       for (let r = r0; r < rows; r += floorStep) {
         const y = (r + 0.5) * ch;
         const rock = y < sand - 4;
-        const h = hash3(c, r, 77);
+        const h = hash3(c + hc, r + hr, 77);
         let glyph: string;
         let color: string;
         if (r === r0) {
@@ -1749,6 +1824,9 @@ export class AsciiRenderer {
     // Snow: batched by layer and 4 alpha steps instead of a colour string per flake.
     // Without the depth effects everything stays behind the animals, as before.
     const layers = front ? (this.fogOn ? SNOW_LAYERS.slice(2) : []) : this.fogOn ? SNOW_LAYERS.slice(0, 2) : SNOW_LAYERS;
+    // The ocean is wider than the view: flakes off screen are skipped.
+    const cull = world.mode === "ocean";
+    const { width: SW, height: SH } = this;
     for (const L of layers) {
       this.viewSet(L.z);
       const { k: vk, ox, oy } = this.view;
@@ -1759,7 +1837,10 @@ export class AsciiRenderer {
         for (let n = 0; n < ps.length; n++) {
           const p = ps[n];
           if (p.kind !== 0 || (p.z ?? 1) !== L.z || p.life < lo || p.life >= hi) continue;
-          ctx.fillRect(p.x * vk + ox, p.y * vk + oy, L.size, L.size);
+          const sx = p.x * vk + ox;
+          const sy = p.y * vk + oy;
+          if (cull && (sx < -4 || sx > SW + 4 || sy < -4 || sy > SH + 4)) continue;
+          ctx.fillRect(sx, sy, L.size, L.size);
         }
       }
     }

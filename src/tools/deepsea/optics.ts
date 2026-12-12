@@ -70,6 +70,8 @@ export class Optics {
   mid = new Float32Array(0);
   floor = new Float32Array(0);
   shafts: Shaft[] = [];
+  /** Most shafts at once (the ocean, being several screens wide, raises it). */
+  maxShafts = MAX_SHAFTS;
   private rawMid = new Float32Array(0);
   private rawFloor = new Float32Array(0);
   private tmp = new Float32Array(0);
@@ -188,7 +190,7 @@ export class Optics {
       if (best) peaks.push({ x: i * BIN, s: Math.min(1, v * 4) });
     }
     peaks.sort((a, b) => b.s - a.s);
-    peaks.length = Math.min(peaks.length, MAX_SHAFTS);
+    peaks.length = Math.min(peaks.length, this.maxShafts);
 
     const ka = 1 - Math.exp(-dt / TAU_ANCHOR);
     const fade = 1 - Math.exp(-dt / 0.6);
@@ -210,7 +212,7 @@ export class Optics {
         const cap = 30 * dt;
         best.x += step > cap ? cap : step < -cap ? -cap : step;
         best.s += (p.s - best.s) * ka;
-      } else if (this.shafts.length < MAX_SHAFTS + 3) {
+      } else if (this.shafts.length < this.maxShafts + 3) {
         this.shafts.push({ x: p.x, a: 0, s: p.s, live: true });
       }
     }
