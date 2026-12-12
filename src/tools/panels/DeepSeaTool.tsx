@@ -26,6 +26,7 @@ import { useEscapeLayer } from '../../utils/useEscapeLayer';
 import type { Kind } from '../deepsea/creatures';
 import type { SpotlightMode } from '../deepsea/renderer';
 import { AsciiDeepSeaCanvas } from '../deepsea/AsciiDeepSeaCanvas';
+import type { WorldMode } from '../deepsea/camera';
 import {
   CREATURE_CATALOG,
   DEFAULT_SPECIES_COUNTS,
@@ -59,6 +60,12 @@ const SPOTLIGHT_META: Record<SpotlightMode, { zh: string; en: string; cls: strin
   amber: { zh: '暖光手电', en: 'Torch', cls: 'border-amber-300/50 bg-amber-500/20 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.3)]' },
 };
 
+/** The explorable ocean is developed behind ?world=ocean (before or after the hash). */
+function readWorldMode(): WorldMode {
+  const hashQuery = window.location.hash.split('?')[1] ?? '';
+  return [window.location.search, hashQuery].some((q) => new URLSearchParams(q).get('world') === 'ocean') ? 'ocean' : 'tank';
+}
+
 /** 输入控件聚焦时不响应单键快捷键 */
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -91,6 +98,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
   const [fullscreen, setFullscreen] = useState<boolean>(false);
   const [spotlight, setSpotlight] = useState<SpotlightMode>('off');
   const [currents, setCurrents] = useState<boolean>(true);
+  const [worldMode] = useState<WorldMode>(readWorldMode);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const cycleSpotlight = () => {
@@ -535,6 +543,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             spotlight={spotlight}
             currents={currents}
             surface
+            mode={worldMode}
             onPhaseChange={setLivePhase}
           />
         ) : (
@@ -616,6 +625,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               spotlight={spotlight}
               currents={currents}
               surface
+              mode={worldMode}
               onPhaseChange={setLivePhase}
             />
 

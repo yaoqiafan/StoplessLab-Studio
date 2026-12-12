@@ -256,7 +256,7 @@ const PULSE_FREE = new Set<Kind>(["jelly", "squid", "octopus", "moray", "angler"
  * √(body length / screen), so a sperm whale leans into a turn while a dolphin darts.
  */
 function massScale(c: Creature, w: World) {
-  const ref = Math.min(w.width, w.height) || 600;
+  const ref = w.sizeRef || 600;
   return clamp(Math.sqrt(c.L / ref / 0.3), 0.8, 1.45);
 }
 
@@ -538,7 +538,7 @@ function filterIntent(c: Creature, w: World, dt: number) {
     c.iwx = c.iwy = 0;
     return;
   }
-  const ref = Math.min(w.width, w.height) || 600;
+  const ref = w.sizeRef || 600;
   const om = clamp(4.2 - (c.L / ref) * 5, 1.2, 4);
   const h = Math.min(dt, 0.05);
   c.iwx += (om * om * (rx - c.wx) - 2 * om * c.iwx) * h;

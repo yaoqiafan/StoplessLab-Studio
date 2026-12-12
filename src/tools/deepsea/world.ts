@@ -17,6 +17,7 @@ import { KRILL, pickSpecies, SPECIES } from "./species";
 import { DEFS, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
 import type { OceanPhase, OceanTimeMode } from "./i18n";
 import { SurfaceSim } from "./surface";
+import { M_REF, type WorldMode } from "./camera";
 
 export interface Fish {
   x: number;
@@ -142,9 +143,19 @@ export class World {
     private only?: string[],
     counts?: Partial<Record<Kind, number>>,
     fishCount?: number | null,
+    /** "tank": one screen, world = screen. "ocean": the explorable world behind the camera. */
+    readonly mode: WorldMode = "tank",
   ) {
     if (counts) this.counts = { ...counts };
     if (fishCount !== undefined) this.customFishCount = fishCount;
+  }
+
+  /**
+   * Length that body sizes and their inertia are scaled to: the tank follows its window,
+   * the ocean uses a fixed reference so sizes are world constants.
+   */
+  get sizeRef() {
+    return this.mode === "ocean" ? M_REF : Math.min(this.width, this.height);
   }
 
   private targetCountFor(kind: Kind): number {
@@ -227,7 +238,7 @@ export class World {
   setSpeciesCounts(counts: Partial<Record<Kind, number>>) {
     this.counts = { ...counts };
     if (this.width < 1 || this.height < 1) return;
-    const minSide = Math.min(this.width, this.height);
+    const minSide = this.sizeRef;
     const removed = new Set<Creature>();
     let morayChanged = false;
 
@@ -329,7 +340,7 @@ export class World {
       const def = DEFS[kind];
       for (let i = 0; i < count; i++) {
         const c = makeCreature(kind, this.nextCreatureId++, i);
-        c.L = def.sprite ? def.size(0) * this.cw : def.size(Math.min(W, H));
+        c.L = def.sprite ? def.size(0) * this.cw : def.size(this.sizeRef);
         c.depth = rand(def.depth[0], def.depth[1]);
         def.spawn(c, this, i);
         this.creatures.push(c);

@@ -3,6 +3,7 @@ import type { Kind } from './creatures';
 import { OceanEngine } from './engine';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 import type { SpotlightMode } from './renderer';
+import type { WorldMode } from './camera';
 
 export interface AsciiDeepSeaCanvasProps {
   /** 兼容模式：undefined 表示完整 20 物种；否则仅生成指定物种（当未传 speciesCounts 时生效） */
@@ -26,6 +27,8 @@ export interface AsciiDeepSeaCanvasProps {
   currents?: boolean;
   /** 顶部海面与波纹（默认关闭） */
   surface?: boolean;
+  /** tank：一屏水缸（默认，专注页背景用它）；ocean：可漫游的大世界（开发中） */
+  mode?: WorldMode;
   onPhaseChange?: (phase: OceanPhase) => void;
   className?: string;
 }
@@ -45,6 +48,7 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   spotlight = 'off',
   currents = false,
   surface = false,
+  mode = 'tank',
   onPhaseChange,
   className = '',
 }) => {
@@ -78,6 +82,7 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       spotlight,
       currents,
       surface,
+      mode,
       onPhaseChange: (p) => onPhaseRef.current?.(p),
     });
     engineRef.current = engine;
@@ -86,7 +91,7 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [legacyOnlyKey]);
+  }, [legacyOnlyKey, mode]);
 
   useEffect(() => {
     if (speciesCounts) engineRef.current?.setSpeciesCounts(speciesCounts);

@@ -6,6 +6,7 @@
 import type { Kind } from './creatures';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 import { AsciiRenderer, type SpotlightMode } from './renderer';
+import { Camera, type WorldMode } from './camera';
 import { clamp } from './math';
 import { World } from './world';
 
@@ -30,12 +31,17 @@ export interface OceanEngineOptions {
   currents?: boolean;
   /** 顶部海面（空气带 + 波纹水面线），默认关闭 */
   surface?: boolean;
+  /** tank：一屏水缸（默认）；ocean：可漫游的大世界（开发中，?world=ocean） */
+  mode?: WorldMode;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
 export class OceanEngine {
   private world: World;
   private renderer: AsciiRenderer;
+  /** World ↔ screen. Identity in the tank. */
+  private camera = new Camera();
+  private pt = { x: 0, y: 0 };
   private raf = 0;
   private last = 0;
   private acc = 0;
@@ -53,8 +59,9 @@ export class OceanEngine {
   private disposed = false;
 
   constructor(private canvas: HTMLCanvasElement, opts: OceanEngineOptions = {}) {
-    this.world = new World(opts.only, opts.speciesCounts, opts.fishCount);
+    this.world = new World(opts.only, opts.speciesCounts, opts.fishCount, opts.mode ?? 'tank');
     this.renderer = new AsciiRenderer(canvas);
+    this.renderer.setCamera(this.camera);
     this.renderer.setFontFamily(getComputedStyle(canvas).fontFamily);
     if (opts.cellSize !== undefined) this.renderer.setCellSize(opts.cellSize);
     this.renderer.setLocale(opts.locale ?? 'zh');
@@ -78,6 +85,7 @@ export class OceanEngine {
       dbg.__deepseaWorld = this.world;
       dbg.__deepseaOverlay = (on) => this.renderer.setDebugMotion(on);
       (dbg as unknown as { __deepseaRenderer?: unknown }).__deepseaRenderer = this.renderer;
+      (dbg as unknown as { __deepseaCamera?: Camera }).__deepseaCamera = this.camera;
     }
     if (opts.timeMode) this.world.setTimeMode(opts.timeMode);
     if (typeof opts.daySpeed === 'number') this.world.daySpeed = opts.daySpeed;
@@ -225,6 +233,7 @@ export class OceanEngine {
     // A thin band of sky above the water so the surface line can be seen; the world below
     // keeps y = 0 at the surface.
     this.band = this.surfaceOn ? Math.round(clamp(rect.height * 0.06, 28, 70)) : 0;
+    this.camera.reset(rect.width, Math.max(1, rect.height - this.band));
     this.renderer.resize(rect.width, rect.height, dpr, this.band);
     this.world.resize(rect.width, rect.height - this.band, this.renderer.cellWidth, this.renderer.cellHeight);
     this.world.surface.hMax = Math.max(4, this.band * 0.6);
@@ -277,8 +286,10 @@ export class OceanEngine {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
-    // World coordinates: the water starts below the sky band.
-    return { x, y: y - this.band, inside };
+    // The water starts below the sky band; the camera maps that view to world coordinates
+    // (on the focal plane, z = 1).
+    const p = this.camera.unproject(x, y - this.band, 1, this.pt);
+    return { x: p.x, y: p.y, inside };
   }
 
   private onPointerMove = (e: PointerEvent) => {

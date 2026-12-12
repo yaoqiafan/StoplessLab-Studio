@@ -13,6 +13,7 @@ import { DEFS, F_BODY, F_EDGE, F_EYE, F_FIN, F_GLOW, F_MARK, F_MOUTH, F_PALE, F_
 import { SPECIES } from "./species";
 import type { World } from "./world";
 import { translateAnimalName, translateBehaviorState, translatePhase, type OceanLocale } from "./i18n";
+import { Camera, type Affine } from "./camera";
 
 const ACCENTS = ["#e0892c", "#e03a32", "#b44ae0", "#33c8cc", "#3cb54a", "#3150e8", "#d9c14a"];
 // Sparse glyphs on bright skin, dense glyphs in shadow, so the texture reinforces the shading.
@@ -206,6 +207,33 @@ export class AsciiRenderer {
   private pt = { x: 0, y: 0 };
   private pt2 = { x: 0, y: 0 };
 
+  // ── camera ────────────────────────────────────────────────────────────
+  // Everything in the World is in world coordinates; the grid and all drawing are on the screen.
+  // `view` is the current layer's mapping, set per layer like the fog (screen = world · k + o).
+  private cam = new Camera();
+  private ownCam = true;
+  private view: Affine = { k: 1, ox: 0, oy: 0 };
+  private floorCamVersion = -1;
+
+  /** Use the engine's camera (otherwise the renderer keeps an identity camera of its own). */
+  setCamera(cam: Camera) {
+    this.cam = cam;
+    this.ownCam = false;
+  }
+
+  /** Sets the mapping for things at depth z. */
+  private viewSet(z: number) {
+    this.cam.affine(z, this.view);
+  }
+
+  /** World → screen with the current layer's mapping. */
+  private toScreen(x: number, y: number, out: { x: number; y: number }) {
+    const v = this.view;
+    out.x = x * v.k + v.ox;
+    out.y = y * v.k + v.oy;
+    return out;
+  }
+
   /** HD pixel size in CSS px (0 = glyph mode). Creatures and fish are written straight into a bitmap. */
   private hdPx = 0;
   private hdCols = 0;
@@ -359,6 +387,7 @@ export class AsciiRenderer {
       if (gridAlpha > 0) paintGrid(g, width, height, this.cw, this.ch, dpr, gridAlpha);
     }
     this.setupHd(width, height);
+    if (this.ownCam) this.cam.reset(width, height);
     this.floorVersion = -1;
   }
 
@@ -394,9 +423,10 @@ export class AsciiRenderer {
     const { ctx, dpr, cols } = this;
     if (cols === 0) return;
     const t = world.time;
-    if (this.floorVersion !== world.version) {
+    if (this.floorVersion !== world.version || this.floorCamVersion !== this.cam.version) {
       this.paintFloor(world);
       this.floorVersion = world.version;
+      this.floorCamVersion = this.cam.version;
     }
 
     this.consumeEvents(world);
@@ -465,15 +495,19 @@ export class AsciiRenderer {
     }
   }
 
+  /** Events are in world coordinates; the fields they mark are screen cells. Rings stay in world units. */
   private consumeEvents(world: World) {
+    this.viewSet(1);
+    const p = this.pt;
     for (const e of world.events) {
+      this.toScreen(e.x, e.y, p);
       switch (e.kind) {
         case "eat":
-          this.stamp(this.heat, e.x, e.y, 2, 1);
-          this.stamp(this.energy, e.x, e.y, 3, 0.9);
+          this.stamp(this.heat, p.x, p.y, 2, 1);
+          this.stamp(this.energy, p.x, p.y, 3, 0.9);
           break;
         case "splash":
-          this.stamp(this.energy, e.x, e.y, 6, 1.4);
+          this.stamp(this.energy, p.x, p.y, 6, 1.4);
           break;
         case "click": // echolocation: a quick, tight sonar ping
           this.rings.push({ x: e.x, y: e.y, r: 4, v: 420, max: 260, a: 0.7 });
@@ -482,11 +516,11 @@ export class AsciiRenderer {
           this.rings.push({ x: e.x, y: e.y, r: 10, v: 90, max: 520, a: 0.5 });
           break;
         case "slap":
-          this.stamp(this.energy, e.x, e.y, 4, 1.2);
+          this.stamp(this.energy, p.x, p.y, 4, 1.2);
           this.rings.push({ x: e.x, y: e.y, r: 4, v: 260, max: 140, a: 0.8 });
           break;
         case "ink":
-          this.stamp(this.ink, e.x, e.y, 5, 1.8);
+          this.stamp(this.ink, p.x, p.y, 5, 1.8);
           break;
       }
     }
@@ -495,6 +529,8 @@ export class AsciiRenderer {
 
   private stepRings(dt: number) {
     const { rings, energy, cw } = this;
+    this.viewSet(1);
+    const { k: vk, ox, oy } = this.view;
     for (let k = rings.length - 1; k >= 0; k--) {
       const ring = rings[k];
       ring.r += ring.v * dt;
@@ -503,20 +539,25 @@ export class AsciiRenderer {
         continue;
       }
       const level = 0.46 + ring.a * (1 - ring.r / ring.max);
-      const steps = Math.max(8, Math.ceil((ring.r * Math.PI * 2) / cw));
+      const rx = ring.x * vk + ox;
+      const ry = ring.y * vk + oy;
+      const rr = ring.r * vk;
+      const steps = Math.max(8, Math.ceil((rr * Math.PI * 2) / cw));
       for (let s = 0; s < steps; s++) {
         const a = (s / steps) * Math.PI * 2;
-        const i = this.cellIndex(ring.x + Math.cos(a) * ring.r, ring.y + Math.sin(a) * ring.r * 0.8);
+        const i = this.cellIndex(rx + Math.cos(a) * rr, ry + Math.sin(a) * rr * 0.8);
         if (i >= 0 && energy[i] < level) energy[i] = level;
       }
     }
   }
 
   private depositWake(world: World) {
-    const { energy } = this;
+    const { energy, pt: p } = this;
     for (const f of world.fish) {
       if (!f.alive) continue;
-      const i = this.cellIndex(f.x, f.y);
+      this.viewSet(f.depth);
+      this.toScreen(f.x, f.y, p);
+      const i = this.cellIndex(p.x, p.y);
       if (i >= 0) energy[i] = Math.min(1.6, energy[i] + 0.012 + f.alarm * 0.03);
     }
     for (const c of world.creatures) {
@@ -526,10 +567,16 @@ export class AsciiRenderer {
       // The tail sweeps the most water.
       const fx = (c.face >= 0 ? 1 : -1) * Math.cos(c.pitch);
       const fy = -Math.sin(c.pitch);
-      const i = this.cellIndex(c.x - fx * c.L * 0.45, c.y - fy * c.L * 0.45);
+      this.viewSet(c.depth);
+      this.toScreen(c.x - fx * c.L * 0.45, c.y - fy * c.L * 0.45, p);
+      const i = this.cellIndex(p.x, p.y);
       if (i >= 0) energy[i] = Math.min(1.6, energy[i] + 0.05 + speed * 0.0015);
     }
-    if (world.pointer.active) this.stamp(energy, world.pointer.x, world.pointer.y, 1, 0.08);
+    if (world.pointer.active) {
+      this.viewSet(1);
+      this.toScreen(world.pointer.x, world.pointer.y, p);
+      this.stamp(energy, p.x, p.y, 1, 0.08);
+    }
   }
 
   /** Blur + decay, so wakes spread like ripples and ink billows out and slowly clears. */
@@ -580,6 +627,7 @@ export class AsciiRenderer {
       const def = DEFS[c.kind];
       const owner = idx + 1;
       this.fogSet(c.depth);
+      this.viewSet(c.depth);
       if (this.hdPx) {
         if (def.hd) this.rasterizeModelHd(c, def, t, owner, world.night);
         else if (def.sprite) this.stampSpriteHd(c, def, t, owner, world.night);
@@ -885,17 +933,20 @@ export class AsciiRenderer {
   private rasterizeBody(c: Creature, def: Def, t: number, owner: number) {
     const { cFlag, cShade, cKey, cOwner, cw, ch, cols, rows, out } = this;
     const { minX, maxX, minY, maxY, sample } = this.bodySampler(c, def, t);
-    const c0 = Math.max(0, Math.floor(minX / cw));
-    const c1 = Math.min(cols - 1, Math.floor(maxX / cw));
-    const r0 = Math.max(0, Math.floor(minY / ch));
-    const r1 = Math.min(rows - 1, Math.floor(maxY / ch));
+    // The sampler works in world coordinates: screen cells map back through the layer's view.
+    const { k: vk, ox, oy } = this.view;
+    const ik = 1 / vk;
+    const c0 = Math.max(0, Math.floor((minX * vk + ox) / cw));
+    const c1 = Math.min(cols - 1, Math.floor((maxX * vk + ox) / cw));
+    const r0 = Math.max(0, Math.floor((minY * vk + oy) / ch));
+    const r1 = Math.min(rows - 1, Math.floor((maxY * vk + oy) / ch));
     if (c0 > c1 || r0 > r1) return;
 
     for (let r = r0; r <= r1; r++) {
       for (let col = c0; col <= c1; col++) {
         const x = col * cw;
         const y = r * ch;
-        const centerHit = sample(x + cw / 2, y + ch / 2);
+        const centerHit = sample((x + cw / 2 - ox) * ik, (y + ch / 2 - oy) * ik);
         const flag = out.flag;
         const shade = out.shade;
         const s = this.hs;
@@ -903,7 +954,7 @@ export class AsciiRenderer {
         let hits = centerHit ? 1 : 0;
         let mask = 0;
         for (let k = 0; k < SUBSAMPLES.length; k += 2) {
-          if (sample(x + SUBSAMPLES[k] * cw, y + SUBSAMPLES[k + 1] * ch)) {
+          if (sample((x + SUBSAMPLES[k] * cw - ox) * ik, (y + SUBSAMPLES[k + 1] * ch - oy) * ik)) {
             hits++;
             mask |= 1 << (k >> 1);
           }
@@ -929,8 +980,9 @@ export class AsciiRenderer {
     const { cFlag, cChar, cOwner, cKey, cw, ch, cols, rows } = this;
     const lines = def.sprite!(c, t);
     const width = Math.max(...lines.map((l) => l.length));
-    const col0 = Math.round(c.x / cw - width / 2);
-    const row0 = Math.round(c.y / ch - lines.length / 2);
+    const { x: sx, y: sy } = this.toScreen(c.x, c.y, this.pt);
+    const col0 = Math.round(sx / cw - width / 2);
+    const row0 = Math.round(sy / ch - lines.length / 2);
     for (let r = 0; r < lines.length; r++) {
       const line = c.face < 0 ? mirrorLine(lines[r].padEnd(width)) : lines[r];
       const row = row0 + r;
@@ -996,15 +1048,18 @@ export class AsciiRenderer {
   private rasterizeBodyHd(c: Creature, def: Def, t: number, owner: number, night: number) {
     const { hdPx: P, hdCols, hdRows, hdBuf, out } = this;
     const { minX, maxX, minY, maxY, sample } = this.bodySampler(c, def, t);
-    const x0 = Math.max(0, Math.floor(minX / P));
-    const x1 = Math.min(hdCols - 1, Math.floor(maxX / P));
-    const y0 = Math.max(0, Math.floor(minY / P));
-    const y1 = Math.min(hdRows - 1, Math.floor(maxY / P));
+    const { k: vk, ox, oy } = this.view;
+    const ik = 1 / vk;
+    const x0 = Math.max(0, Math.floor((minX * vk + ox) / P));
+    const x1 = Math.min(hdCols - 1, Math.floor((maxX * vk + ox) / P));
+    const y0 = Math.max(0, Math.floor((minY * vk + oy) / P));
+    const y1 = Math.min(hdRows - 1, Math.floor((maxY * vk + oy) / P));
     for (let py = y0; py <= y1; py++) {
       const y = (py + 0.5) * P;
+      const wy = (y - oy) * ik;
       for (let px = x0; px <= x1; px++) {
         const x = (px + 0.5) * P;
-        if (!sample(x, y)) continue;
+        if (!sample((x - ox) * ik, wy)) continue;
         const key = (hash3(Math.round(this.hs * 90), Math.round(this.hw * 70), c.id) * 4294967295) >>> 0;
         const v = this.skinPixel(c, def, out.flag, out.shade, key, x, y, night, t);
         const i = py * hdCols + px;
@@ -1020,17 +1075,19 @@ export class AsciiRenderer {
     const { hdPx: P, hdCols, hdRows, hdBuf, out } = this;
     const L = c.L;
     const face = c.face >= 0 ? 1 : -1;
-    const x0 = Math.max(0, Math.floor((c.x - L * 0.62) / P));
-    const x1 = Math.min(hdCols - 1, Math.ceil((c.x + L * 0.62) / P));
-    const y0 = Math.max(0, Math.floor((c.y - L * 0.75) / P));
-    const y1 = Math.min(hdRows - 1, Math.ceil((c.y + L * 0.75) / P));
+    const { k: vk, ox, oy } = this.view;
+    const ik = 1 / vk;
+    const x0 = Math.max(0, Math.floor(((c.x - L * 0.62) * vk + ox) / P));
+    const x1 = Math.min(hdCols - 1, Math.ceil(((c.x + L * 0.62) * vk + ox) / P));
+    const y0 = Math.max(0, Math.floor(((c.y - L * 0.75) * vk + oy) / P));
+    const y1 = Math.min(hdRows - 1, Math.ceil(((c.y + L * 0.75) * vk + oy) / P));
     const model = def.hd!;
     for (let py = y0; py <= y1; py++) {
       const y = (py + 0.5) * P;
-      const v = (c.y - y) / L;
+      const v = (c.y - (y - oy) * ik) / L;
       for (let px = x0; px <= x1; px++) {
         const x = (px + 0.5) * P;
-        const u = ((x - c.x) / L) * face;
+        const u = (((x - ox) * ik - c.x) / L) * face;
         if (!model(u, v, c, t, out)) continue;
         const key = (hash3(Math.round(u * 90), Math.round(v * 70), c.id) * 4294967295) >>> 0;
         const val = this.skinPixel(c, def, out.flag, out.shade, key, x, y, night, t);
@@ -1052,8 +1109,9 @@ export class AsciiRenderer {
     const lines = def.sprite!(c, t);
     const width = Math.max(...lines.map((l) => l.length));
     const height = lines.length;
-    const col0 = Math.round(c.x / cw - width / 2);
-    const row0 = Math.round(c.y / ch - height / 2);
+    const { x: sx, y: sy } = this.toScreen(c.x, c.y, this.pt);
+    const col0 = Math.round(sx / cw - width / 2);
+    const row0 = Math.round(sy / ch - height / 2);
     const n = width * height;
     if (this.spriteBlob.length < n * 5) this.spriteBlob = new Float32Array(n * 5);
     const B = this.spriteBlob; // per char cell: on, r, g, b, glow
@@ -1143,7 +1201,10 @@ export class AsciiRenderer {
     for (let n = 0; n < world.fish.length; n++) {
       const f = world.fish[n];
       if (!f.alive) continue;
-      const ci = this.cellIndex(f.x, f.y);
+      this.viewSet(f.depth);
+      const vk = this.view.k;
+      const { x: fx, y: fy } = this.toScreen(f.x, f.y, this.pt);
+      const ci = this.cellIndex(fx, fy);
       if (ci >= 0 && fishStamp[ci] !== frame) {
         fishStamp[ci] = frame;
         fishOwner[ci] = n;
@@ -1153,10 +1214,10 @@ export class AsciiRenderer {
       let v = 0.35 + (0.4 * (f.depth - 0.55)) / 0.45 + 0.3 * Math.max(glint, f.alarm);
       if (sp.glow) v = (0.55 + 0.45 * Math.sin(t * 3 + f.phase)) * (0.6 + 0.6 * night);
       else v *= 1 - 0.35 * night;
-      v = clamp(v * (1 + this.spotBoost(f.x, f.y)), 0.12, 1.3);
+      v = clamp(v * (1 + this.spotBoost(fx, fy)), 0.12, 1.3);
       // Fish depth spans 0.55–1: far ones half size and faded, near ones a little larger.
       const zn = clamp((f.depth - 0.55) / 0.45, 0, 1);
-      const len = (sp.name === "Krill" ? 3.2 : 6.5) * (this.fogOn ? 0.5 + 0.7 * zn : 0.75 + 0.35 * f.depth);
+      const len = (sp.name === "Krill" ? 3.2 : 6.5) * (this.fogOn ? 0.5 + 0.7 * zn : 0.75 + 0.35 * f.depth) * vk;
       const half = len * 0.5;
       const hh = len * 0.19;
       const spd = Math.hypot(f.vx, f.vy);
@@ -1166,14 +1227,14 @@ export class AsciiRenderer {
       const beat = Math.sin(f.phase * 3 + t * (6 + spd * 0.08)) * 0.35;
       const [r, g, b] = sp.rgb;
       this.fogSet(fishFogZ(zn, !!sp.glow));
-      const x0 = Math.max(0, Math.floor((f.x - len) / P));
-      const x1 = Math.min(hdCols - 1, Math.floor((f.x + len) / P));
-      const y0 = Math.max(0, Math.floor((f.y - len) / P));
-      const y1 = Math.min(hdRows - 1, Math.floor((f.y + len) / P));
+      const x0 = Math.max(0, Math.floor((fx - len) / P));
+      const x1 = Math.min(hdCols - 1, Math.floor((fx + len) / P));
+      const y0 = Math.max(0, Math.floor((fy - len) / P));
+      const y1 = Math.min(hdRows - 1, Math.floor((fy + len) / P));
       for (let py = y0; py <= y1; py++) {
-        const dy = (py + 0.5) * P - f.y;
+        const dy = (py + 0.5) * P - fy;
         for (let px = x0; px <= x1; px++) {
-          const dx = (px + 0.5) * P - f.x;
+          const dx = (px + 0.5) * P - fx;
           const a = dx * ux + dy * uy;
           let bb = -dx * uy + dy * ux;
           let k: number;
@@ -1208,6 +1269,8 @@ export class AsciiRenderer {
       const def = DEFS[c.kind];
       if (!c.alive || !def.glow || (def.sprite && !def.hdGlow)) continue;
       const [r, g, b] = def.glow[c.slot % def.glow.length];
+      this.viewSet(c.depth);
+      const vk = this.view.k;
       let gx = c.x;
       let gy = c.y;
       let R = c.L * 0.6;
@@ -1219,6 +1282,10 @@ export class AsciiRenderer {
         R = c.L * 0.5;
         a = (c.state === "digesting" ? 0.08 : 0.26) * (0.85 + 0.15 * Math.sin(t * 5));
       }
+      this.toScreen(gx, gy, this.pt);
+      gx = this.pt.x;
+      gy = this.pt.y;
+      R *= vk;
       const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, R);
       grad.addColorStop(0, `rgba(${r},${g},${b},${a.toFixed(3)})`);
       grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
@@ -1260,27 +1327,29 @@ export class AsciiRenderer {
   private drawKelpHd(world: World) {
     const { ctx, pt: p } = this;
     const alpha = 0.85 - 0.3 * world.night;
+    this.viewSet(1);
+    const vk = this.view.k;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (const k of world.kelp) {
       const steps = Math.max(4, Math.ceil(k.h / 7));
       ctx.beginPath();
       for (let j = 0; j <= steps; j++) {
-        world.kelpPoint(k, j / steps, p);
+        this.toScreen(world.kelpPoint(k, j / steps, p).x, p.y, p);
         if (j === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.2 * vk;
       ctx.strokeStyle = `rgba(34,104,62,${alpha.toFixed(2)})`;
       ctx.stroke();
       for (let j = 1; j < steps; j += 2) {
-        world.kelpPoint(k, j / steps, p);
+        this.toScreen(world.kelpPoint(k, j / steps, p).x, p.y, p);
         const side = ((j >> 1) & 1) * 2 - 1;
         const g = 100 + 70 * (j / steps);
         const lit = 1 + this.spotBoost(p.x, p.y) * 0.8;
         ctx.fillStyle = `rgba(${(44 * lit) | 0},${Math.min(255, g * lit) | 0},${(72 * lit) | 0},${Math.min(1, alpha * lit).toFixed(2)})`;
         ctx.beginPath();
-        ctx.ellipse(p.x + side * 4.5, p.y - 1, 5.5, 1.8, side * 0.55, 0, Math.PI * 2);
+        ctx.ellipse(p.x + side * 4.5 * vk, p.y - vk, 5.5 * vk, 1.8 * vk, side * 0.55, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -1291,12 +1360,15 @@ export class AsciiRenderer {
     const { hdPx: P, hdCols, hdRows } = this;
     const img = new ImageData(hdCols, hdRows);
     const buf = new Uint32Array(img.data.buffer);
+    // Texture and depth into the rock are in world units, so the seabed rides with the world.
+    const { k: vk, ox, oy } = this.view;
+    const ik = 1 / vk;
     for (let x = 0; x < hdCols; x++) {
-      const wx = (x + 0.5) * P;
+      const wx = ((x + 0.5) * P - ox) * ik;
       const fy = world.floorAt(wx);
       const sand = world.baseAt(wx);
-      for (let y = Math.max(0, Math.floor(fy / P)); y < hdRows; y++) {
-        const wy = (y + 0.5) * P;
+      for (let y = Math.max(0, Math.floor((fy * vk + oy) / P)); y < hdRows; y++) {
+        const wy = ((y + 0.5) * P - oy) * ik;
         const inside = wy - fy;
         if (inside < 0) continue;
         const nz = 0.5 * hash3(Math.floor(wx / 9), Math.floor(wy / 7), 11) + 0.3 * hash3(Math.floor(wx / 3.5), Math.floor(wy / 3), 12) + 0.2 * hash3(Math.floor(wx), Math.floor(wy), 13);
@@ -1325,7 +1397,12 @@ export class AsciiRenderer {
     const { ctx, width: W, height: H } = this;
     const n = world.night;
     const mix = (a: number, b: number) => Math.round(a + (b - a) * n);
-    const g = ctx.createLinearGradient(0, 0, 0, H);
+    // The water's colour ramp and the sun shafts belong to the world's water column.
+    this.viewSet(1);
+    const { k: vk, ox, oy } = this.view;
+    const WW = world.width;
+    const WH = world.height;
+    const g = ctx.createLinearGradient(0, oy, 0, WH * vk + oy);
     g.addColorStop(0, `rgb(${mix(16, 3)},${mix(64, 12)},${mix(104, 28)})`);
     g.addColorStop(0.45, `rgb(${mix(4, 1)},${mix(22, 6)},${mix(44, 16)})`);
     g.addColorStop(1, "rgb(0,2,6)");
@@ -1335,20 +1412,23 @@ export class AsciiRenderer {
     // Sun shafts slanting down from the surface; gone by night.
     const a = 0.07 * (1 - n);
     if (a < 0.004) return;
-    const depth = H * 0.75;
-    const shaft = ctx.createLinearGradient(0, 0, 0, depth);
+    const depth = WH * 0.75;
+    const shaft = ctx.createLinearGradient(0, oy, 0, depth * vk + oy);
     shaft.addColorStop(0, `rgba(150,210,255,${a.toFixed(3)})`);
     shaft.addColorStop(1, "rgba(150,210,255,0)");
     ctx.fillStyle = shaft;
+    const sx = (x: number) => x * vk + ox;
+    const top = oy;
+    const bottom = depth * vk + oy;
     for (let i = 0; i < 5; i++) {
-      const x0 = W * (0.1 + i * 0.21) + Math.sin(t * 0.07 + i * 1.7) * W * 0.03;
+      const x0 = WW * (0.1 + i * 0.21) + Math.sin(t * 0.07 + i * 1.7) * WW * 0.03;
       const half = 18 + 12 * Math.sin(i * 3.1);
-      const slant = W * 0.12;
+      const slant = WW * 0.12;
       ctx.beginPath();
-      ctx.moveTo(x0 - half, 0);
-      ctx.lineTo(x0 + half, 0);
-      ctx.lineTo(x0 + half * 3 + slant, depth);
-      ctx.lineTo(x0 - half * 1.5 + slant, depth);
+      ctx.moveTo(sx(x0 - half), top);
+      ctx.lineTo(sx(x0 + half), top);
+      ctx.lineTo(sx(x0 + half * 3 + slant), bottom);
+      ctx.lineTo(sx(x0 - half * 1.5 + slant), bottom);
       ctx.fill();
     }
   }
@@ -1360,7 +1440,8 @@ export class AsciiRenderer {
     const sf = world.surface;
     const n = world.night;
     const m = (a: number, b: number) => Math.round(a + (b - a) * n);
-    const g = ctx.createLinearGradient(0, -band, 0, 0);
+    const hY = this.surfaceY(world);
+    const g = ctx.createLinearGradient(0, -band, 0, this.view.oy);
     // Hazy daylight sky, brightest at the horizon; a deep blue-black by night.
     g.addColorStop(0, `rgb(${m(96, 5)},${m(136, 9)},${m(168, 20)})`);
     g.addColorStop(1, `rgb(${m(160, 12)},${m(196, 20)},${m(214, 40)})`);
@@ -1369,9 +1450,18 @@ export class AsciiRenderer {
     ctx.moveTo(0, -band);
     ctx.lineTo(W, -band);
     const step = sf.spacing;
-    for (let x = Math.ceil(W / step) * step; x >= 0; x -= step) ctx.lineTo(x, sf.heightAt(x));
+    for (let x = Math.ceil(W / step) * step; x >= 0; x -= step) ctx.lineTo(x, hY(x));
     ctx.closePath();
     ctx.fill();
+  }
+
+  /** The surface line's screen y at screen x (sets the view to the focal plane). */
+  private surfaceY(world: World) {
+    this.viewSet(1);
+    const { k: vk, ox, oy } = this.view;
+    const ik = 1 / vk;
+    const sf = world.surface;
+    return (x: number) => sf.heightAt((x - ox) * ik) * vk + oy;
   }
 
   /**
@@ -1384,27 +1474,30 @@ export class AsciiRenderer {
     if (band <= 0) return;
     const sf = world.surface;
     const n = world.night;
+    const hY = this.surfaceY(world);
+    const { ox, oy } = this.view;
+    const ik = 1 / this.view.k;
     const lr = Math.round(205 - 150 * n);
     const lg = Math.round(238 - 170 * n);
     const lb = Math.round(255 - 150 * n);
     if (this.hdPx) {
       const step = sf.spacing;
       // Underside glow: light coming through the surface.
-      const gl = ctx.createLinearGradient(0, -8, 0, 18);
+      const gl = ctx.createLinearGradient(0, oy - 8, 0, oy + 18);
       gl.addColorStop(0, `rgba(${lr},${lg},${lb},${(0.22 * (1 - 0.6 * n)).toFixed(3)})`);
       gl.addColorStop(1, `rgba(${lr},${lg},${lb},0)`);
       ctx.fillStyle = gl;
       ctx.beginPath();
-      ctx.moveTo(0, sf.heightAt(0));
-      for (let x = step; x <= W + step; x += step) ctx.lineTo(x, sf.heightAt(x));
-      for (let x = Math.ceil(W / step) * step; x >= 0; x -= step) ctx.lineTo(x, sf.heightAt(x) + 14);
+      ctx.moveTo(0, hY(0));
+      for (let x = step; x <= W + step; x += step) ctx.lineTo(x, hY(x));
+      for (let x = Math.ceil(W / step) * step; x >= 0; x -= step) ctx.lineTo(x, hY(x) + 14);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = `rgba(${lr},${lg},${lb},${(0.8 - 0.35 * n).toFixed(3)})`;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(0, sf.heightAt(0));
-      for (let x = step; x <= W + step; x += step) ctx.lineTo(x, sf.heightAt(x));
+      ctx.moveTo(0, hY(0));
+      for (let x = step; x <= W + step; x += step) ctx.lineTo(x, hY(x));
       ctx.stroke();
       return;
     }
@@ -1418,15 +1511,16 @@ export class AsciiRenderer {
     const lvl = new Uint8Array(cols);
     for (let c = 0; c < cols; c++) {
       const x = c * cw + cw / 2;
-      const y = sf.heightAt(x);
+      const wx = (x - ox) * ik;
+      const y = hY(x);
       const r = Math.floor(y / ch);
       const frac = y / ch - r;
-      const slope = (sf.slopeAt(x) * cw) / ch;
-      const foam = Math.abs(sf.speedAt(x)) > 55;
+      const slope = (sf.slopeAt(wx) * cw) / ch;
+      const foam = Math.abs(sf.speedAt(wx)) > 55;
       glyphs[c] = Math.abs(slope) > 0.6 ? (slope < 0 ? "/" : "\\") : foam ? "*" : frac < 0.33 ? "\"" : frac < 0.66 ? "~" : "_";
       ys[c] = r * ch + ch / 2;
       // Crests (curving down) catch more light.
-      const curv = sf.heightAt(x - cw) + sf.heightAt(x + cw) - 2 * y;
+      const curv = hY(x - cw) + hY(x + cw) - 2 * y;
       lvl[c] = curv < -0.3 ? 3 : curv < 0.3 ? 2 : 1;
       if (foam) lvl[c] = 3;
     }
@@ -1439,7 +1533,7 @@ export class AsciiRenderer {
     ctx.fillStyle = `rgba(${lr},${lg},${lb},${(0.16 * dim).toFixed(3)})`;
     for (let c = 0; c < cols; c++) {
       const x = c * cw + cw / 2;
-      ctx.fillText(Math.abs(sf.slopeAt(x)) > 0.15 ? ":" : lvl[c] === 3 ? "-" : ".", x, ys[c] + ch + 1);
+      ctx.fillText(Math.abs(sf.slopeAt((x - ox) * ik)) > 0.15 ? ":" : lvl[c] === 3 ? "-" : ".", x, ys[c] + ch + 1);
     }
   }
 
@@ -1447,12 +1541,18 @@ export class AsciiRenderer {
     const g = this.floor.getContext("2d");
     if (!g) return;
     const { width: W, height: H, dpr, cw, ch, cols, rows } = this;
+    this.viewSet(1);
+    const { k: vk, ox, oy } = this.view;
+    const ik = 1 / vk;
+    // Screen x → world x, and the seabed's height there → screen y.
+    const floorY = (x: number) => world.floorAt((x - ox) * ik) * vk + oy;
+    const baseY = (x: number) => world.baseAt((x - ox) * ik) * vk + oy;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, this.floor.width, this.floor.height);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.beginPath();
     g.moveTo(0, H);
-    for (let x = 0; x <= W + 4; x += 4) g.lineTo(x, world.floorAt(x));
+    for (let x = 0; x <= W + 4; x += 4) g.lineTo(x, floorY(x));
     g.lineTo(W, H);
     g.closePath();
     const grad = g.createLinearGradient(0, H * 0.75, 0, H);
@@ -1472,10 +1572,10 @@ export class AsciiRenderer {
     const floorStep = this.cw <= 4 ? 2 : 1;
     for (let c = 0; c < cols; c += floorStep) {
       const x = (c + 0.5) * cw;
-      const fy = world.floorAt(x);
-      const sand = world.baseAt(x);
+      const fy = floorY(x);
+      const sand = baseY(x);
       const r0 = Math.floor(fy / ch);
-      const slope = world.floorAt(x + cw) - world.floorAt(x - cw);
+      const slope = floorY(x + cw) - floorY(x - cw);
       for (let r = r0; r < rows; r += floorStep) {
         const y = (r + 0.5) * ch;
         const rock = y < sand - 4;
@@ -1505,11 +1605,13 @@ export class AsciiRenderer {
   /** The moray's den: a dark hole in the rock. */
   private paintDens(world: World, g: CanvasRenderingContext2D) {
     const { cw, ch } = this;
+    this.viewSet(1);
     for (const c of world.creatures) {
       if (c.kind !== "moray") continue;
+      const p = this.toScreen(c.homeX, c.homeY - 4, this.pt);
       g.fillStyle = "rgb(2,2,4)";
       g.beginPath();
-      g.ellipse(c.homeX, c.homeY - 4, cw * 1.6, ch * 0.9, 0, 0, Math.PI * 2);
+      g.ellipse(p.x, p.y, cw * 1.6, ch * 0.9, 0, 0, Math.PI * 2);
       g.fill();
     }
   }
@@ -1523,6 +1625,8 @@ export class AsciiRenderer {
     // Without the depth effects everything stays behind the animals, as before.
     const layers = front ? (this.fogOn ? SNOW_LAYERS.slice(2) : []) : this.fogOn ? SNOW_LAYERS.slice(0, 2) : SNOW_LAYERS;
     for (const L of layers) {
+      this.viewSet(L.z);
+      const { k: vk, ox, oy } = this.view;
       for (let q = 0; q < 4; q++) {
         const lo = q / 4;
         const hi = lo + 0.25;
@@ -1530,21 +1634,23 @@ export class AsciiRenderer {
         for (let n = 0; n < ps.length; n++) {
           const p = ps[n];
           if (p.kind !== 0 || (p.z ?? 1) !== L.z || p.life < lo || p.life >= hi) continue;
-          ctx.fillRect(p.x, p.y, L.size, L.size);
+          ctx.fillRect(p.x * vk + ox, p.y * vk + oy, L.size, L.size);
         }
       }
     }
     if (front) return;
+    this.viewSet(1);
+    const { k: vk, ox, oy } = this.view;
     for (const p of ps) {
       if (p.kind === 1) {
         ctx.strokeStyle = "rgba(190,235,255,0.6)";
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 1.5 + p.life * 2.5, 0, Math.PI * 2);
+        ctx.arc(p.x * vk + ox, p.y * vk + oy, (1.5 + p.life * 2.5) * vk, 0, Math.PI * 2);
         ctx.stroke();
       } else if (p.kind === 2) {
         ctx.fillStyle = "rgba(255,170,90,0.85)";
-        ctx.fillRect(p.x - 1, p.y - 1, 2.5, 2.5);
+        ctx.fillRect((p.x - 1) * vk + ox, (p.y - 1) * vk + oy, 2.5 * vk, 2.5 * vk);
       }
     }
   }
@@ -1570,11 +1676,14 @@ export class AsciiRenderer {
     if (this.hdPx) return this.drawKelpHd(world);
     const { ctx, cw, ch, pt: p, pt2: q } = this;
     const alpha = (0.85 - 0.3 * world.night).toFixed(2);
+    this.viewSet(1);
+    const vk = this.view.k;
     for (const k of world.kelp) {
-      const steps = Math.max(2, Math.ceil(k.h / (ch * 0.9)));
+      // One glyph per row it spans on screen.
+      const steps = Math.max(2, Math.ceil((k.h * vk) / (ch * 0.9)));
       for (let j = 0; j <= steps; j++) {
-        world.kelpPoint(k, j / steps, p);
-        world.kelpPoint(k, Math.min(1, (j + 1) / steps), q);
+        this.toScreen(world.kelpPoint(k, j / steps, p).x, p.y, p);
+        this.toScreen(world.kelpPoint(k, Math.min(1, (j + 1) / steps), q).x, q.y, q);
         const dx = q.x - p.x;
         const glyph = dx > cw * 0.35 ? "/" : dx < -cw * 0.35 ? "\\" : j % 2 ? "(" : ")";
         const col = Math.floor(p.x / cw);
@@ -1603,7 +1712,9 @@ export class AsciiRenderer {
     for (let n = 0; n < world.fish.length; n++) {
       const f = world.fish[n];
       if (!f.alive) continue;
-      const i = this.cellIndex(f.x, f.y);
+      this.viewSet(f.depth);
+      this.toScreen(f.x, f.y, this.pt);
+      const i = this.cellIndex(this.pt.x, this.pt.y);
       if (i < 0 || fishStamp[i] === frame || cFlag[i]) continue;
       fishStamp[i] = frame;
       fishOwner[i] = n;
@@ -1827,6 +1938,8 @@ export class AsciiRenderer {
   private drawMotionDebug(world: World) {
     const { ctx } = this;
     ctx.save();
+    this.viewSet(1);
+    ctx.transform(this.view.k, 0, 0, this.view.k, this.view.ox, this.view.oy);
     ctx.lineWidth = 1;
     ctx.font = `10px ${this.fontFamily}`;
     ctx.textAlign = "left";
@@ -1881,8 +1994,8 @@ export class AsciiRenderer {
     if (this.spotlight === "off") return;
     const p = world.pointer;
     if (p.active) {
-      s.x = p.x;
-      s.y = p.y;
+      this.viewSet(1);
+      this.toScreen(p.x, p.y, s);
     } else if (this.spotAuto) {
       s.x = this.width * (0.5 + 0.3 * Math.sin(t * 0.13));
       s.y = this.height * (0.45 + 0.2 * Math.sin(t * 0.21 + 1));
@@ -1972,7 +2085,11 @@ export class AsciiRenderer {
    * 出界回绕；指针附近产生垂直绕流偏转，探照灯光圈内提亮。每帧约 100–160 个字符。
    */
   private drawCurrents(world: World, t: number) {
-    const { ctx, width: W, height: H, cw, ch } = this;
+    const { ctx, cw, ch } = this;
+    const W = world.width;
+    const H = world.height;
+    this.viewSet(1);
+    const { k: vk, ox, oy } = this.view;
     const drawGlyphs = cw >= 5 && !this.hdPx;
     const spacing = Math.max(cw * 3, W / 30);
     const span = W + spacing;
@@ -1997,6 +2114,8 @@ export class AsciiRenderer {
             x += lane.speed > 0 ? f * cw * 0.6 : -f * cw * 0.6;
           }
         }
+        x = x * vk + ox;
+        y = y * vk + oy;
         const ci = this.cellIndex(x, y);
         if (ci < 0 || this.cFlag[ci]) continue;
         const depthFade = 1 - Math.abs(lane.y - 0.47) * 0.8;
@@ -2044,8 +2163,9 @@ export class AsciiRenderer {
     }
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, this.band * this.dpr);
-    const p = world.pointer;
-    if (!this.showHoverLabel || !p.active) return;
+    if (!this.showHoverLabel || !world.pointer.active) return;
+    this.viewSet(1);
+    const p = this.toScreen(world.pointer.x, world.pointer.y, this.pt);
     const pc = Math.floor(p.x / cw);
     const pr = Math.floor(p.y / ch);
     let label = "";
