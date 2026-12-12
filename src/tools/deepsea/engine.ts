@@ -235,7 +235,10 @@ export class OceanEngine {
     // A thin band of sky above the water so the surface line can be seen; the world below
     // keeps y = 0 at the surface.
     this.band = this.surfaceOn ? Math.round(clamp(rect.height * 0.06, 28, 70)) : 0;
-    this.camera.reset(rect.width, Math.max(1, rect.height - this.band));
+    // The renderer's grid covers the whole canvas; the camera puts the calm surface (world y = 0)
+    // at the bottom of the sky band.
+    this.camera.reset(rect.width, rect.height);
+    this.camera.y = rect.height / 2 - this.band;
     this.renderer.resize(rect.width, rect.height, dpr, this.band);
     this.world.resize(rect.width, rect.height - this.band, this.renderer.cellWidth, this.renderer.cellHeight);
     this.world.surface.hMax = Math.max(4, this.band * 0.6);
@@ -288,9 +291,8 @@ export class OceanEngine {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
-    // The water starts below the sky band; the camera maps that view to world coordinates
-    // (on the focal plane, z = 1).
-    const p = this.camera.unproject(x, y - this.band, 1, this.pt);
+    // The camera maps the canvas (sky band included) to world coordinates on the focal plane.
+    const p = this.camera.unproject(x, y, 1, this.pt);
     return { x: p.x, y: p.y, inside };
   }
 

@@ -279,8 +279,12 @@ export class AsciiRenderer {
     if (this.fogLut.length !== bins * 6) this.fogLut = new Float32Array(bins * 6);
     const L = this.fogLut;
     const n = world.night;
+    // Indexed by screen y; the colour follows the world depth there (above the water: the top).
+    this.viewSet(1);
+    const { k: vk, oy } = this.view;
+    const WH = world.height || H;
     for (let b = 0; b < bins; b++) {
-      const f = clamp((b * 4) / H, 0, 1);
+      const f = clamp((b * 4 - oy) / vk / WH, 0, 1);
       const [r, g, bl] = waterColorAt(f, n);
       const o = b * 6;
       L[o] = r;
@@ -346,20 +350,24 @@ export class AsciiRenderer {
     if (this.customCellSize === next) return false;
     this.customCellSize = next;
     if (this.width >= 1 && this.height >= 1) {
-      this.resize(this.width, this.height + this.band, this.dpr);
+      this.resize(this.width, this.height, this.dpr);
       return true;
     }
     return false;
   }
 
-  /** Sky band above the water (CSS px): the world is drawn shifted down by it. */
+  /**
+   * Sky band above the water (CSS px). The cell grid covers the whole canvas, sky included, so an
+   * animal leaping out of the water is drawn in the sky too; the camera puts the world's y = 0
+   * (the calm surface) at the bottom of the band.
+   */
   private band = 0;
 
-  /** `height` is the whole canvas; the water (and world) below the sky band is height − band. */
+  /** `fullHeight` is the whole canvas, sky band included. */
   resize(fullWidth: number, fullHeight: number, dpr: number, band = this.band) {
     this.band = band;
     const width = fullWidth;
-    const height = Math.max(1, fullHeight - band);
+    const height = Math.max(1, fullHeight);
     this.width = width;
     this.height = height;
     this.dpr = dpr;
@@ -373,7 +381,7 @@ export class AsciiRenderer {
     this.cols = Math.ceil(width / this.cw);
     this.rows = Math.ceil(height / this.ch);
     this.canvas.width = Math.round(width * dpr);
-    this.canvas.height = Math.round((height + band) * dpr);
+    this.canvas.height = Math.round(height * dpr);
     for (const c of [this.grid, this.floor]) {
       c.width = Math.round(width * dpr);
       c.height = Math.round(height * dpr);
@@ -398,9 +406,14 @@ export class AsciiRenderer {
       g.clearRect(0, 0, this.grid.width, this.grid.height);
       const gridAlpha = this.hdPx || this.cw <= 4 ? 0 : this.cw === 5 ? 0.015 : 0.03;
       if (gridAlpha > 0) paintGrid(g, width, height, this.cw, this.ch, dpr, gridAlpha);
+      // No grid in the sky.
+      if (band > 0) g.clearRect(0, 0, this.grid.width, Math.round(band * dpr));
     }
     this.setupHd(width, height);
-    if (this.ownCam) this.cam.reset(width, height);
+    if (this.ownCam) {
+      this.cam.reset(width, height);
+      this.cam.y = height / 2 - band;
+    }
     this.floorVersion = -1;
   }
 
@@ -453,14 +466,13 @@ export class AsciiRenderer {
     this.depositWake(world);
     this.diffuse(dt);
 
-    const by = this.band * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, by);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.paintWater(world, t);
     this.paintSky(world);
     this.paintSpotVolume();
-    ctx.setTransform(1, 0, 0, 1, 0, by);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.grid, 0, 0);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, by);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawParticles(world, false);
 
     ctx.font = this.font;
@@ -469,10 +481,10 @@ export class AsciiRenderer {
     if (this.currents) this.drawCurrents(world, t);
     if (!this.hdPx) this.drawWake();
     this.drawKelp(world);
-    ctx.setTransform(1, 0, 0, 1, 0, by);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.floor, 0, 0);
     this.paintSpotFloor();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, by);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (this.lit) this.drawCaustics(world);
     if (this.hdPx) this.drawHd(world, t);
     else {
@@ -1554,14 +1566,14 @@ export class AsciiRenderer {
     const n = world.night;
     const m = (a: number, b: number) => Math.round(a + (b - a) * n);
     const hY = this.surfaceY(world);
-    const g = ctx.createLinearGradient(0, -band, 0, this.view.oy);
+    const g = ctx.createLinearGradient(0, 0, 0, this.view.oy);
     // Hazy daylight sky, brightest at the horizon; a deep blue-black by night.
     g.addColorStop(0, `rgb(${m(96, 5)},${m(136, 9)},${m(168, 20)})`);
     g.addColorStop(1, `rgb(${m(160, 12)},${m(196, 20)},${m(214, 40)})`);
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(0, -band);
-    ctx.lineTo(W, -band);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(W, 0);
     const step = sf.spacing;
     for (let x = Math.ceil(W / step) * step; x >= 0; x -= step) ctx.lineTo(x, hY(x));
     ctx.closePath();
@@ -2111,11 +2123,11 @@ export class AsciiRenderer {
       this.toScreen(p.x, p.y, s);
     } else if (this.spotAuto) {
       s.x = this.width * (0.5 + 0.3 * Math.sin(t * 0.13));
-      s.y = this.height * (0.45 + 0.2 * Math.sin(t * 0.21 + 1));
+      s.y = this.band + (this.height - this.band) * (0.45 + 0.2 * Math.sin(t * 0.21 + 1));
     } else {
       return;
     }
-    s.radius = Math.max(60, Math.min(this.width, this.height) * 0.26);
+    s.radius = Math.max(60, Math.min(this.width, this.height - this.band) * 0.26);
     s.gain = 0.6 + 1.3 * world.night;
     s.rgb = SPOT_RGB[this.spotlight];
   }
@@ -2187,7 +2199,7 @@ export class AsciiRenderer {
     ctx.globalCompositeOperation = "lighter";
     ctx.globalAlpha = Math.min(1, 0.7 * s.gain);
     ctx.drawImage(sc, ox, oy);
-    // (drawn under the band-shifted identity transform set by render())
+    // (drawn under the identity transform set by render())
     ctx.restore();
   }
 
@@ -2261,6 +2273,7 @@ export class AsciiRenderer {
     ctx.textBaseline = "top";
 
     if (this.showHud) {
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, this.band * this.dpr);
       // Just under the surface, in the water (the sky band is too bright behind light text).
       const phaseLabel = translatePhase(world.phase, locale);
       ctx.fillStyle = "rgba(170,205,235,0.68)";
@@ -2275,7 +2288,7 @@ export class AsciiRenderer {
       );
     }
 
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, this.band * this.dpr);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (!this.showHoverLabel || !world.pointer.active) return;
     this.viewSet(1);
     const p = this.toScreen(world.pointer.x, world.pointer.y, this.pt);
