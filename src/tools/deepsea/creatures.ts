@@ -10,7 +10,7 @@
  *
  * The state string doubles as the hover label, so it reads as plain English.
  */
-import { angleDiff, clamp, hash3, inTriangle as tri, ouStep, rand, TAU } from "./math";
+import { angleDiff, clamp, hash3, inTriangle as tri, ouStep, rand, randInt, TAU } from "./math";
 import type { Fish, World } from "./world";
 
 export type Kind =
@@ -130,6 +130,14 @@ export interface Creature {
   homeX: number;
   homeY: number;
   home: number;
+  /** Out of the water (a leap): only gravity acts until it falls back in. */
+  airborne: boolean;
+  /** Time spent airborne (s). */
+  airT: number;
+  /** Seconds until this animal may leap again. */
+  breachCd: number;
+  /** > 0: about to follow the leader's leap after this many seconds; −1: swimming up to leap. */
+  breachIn: number;
 }
 
 export interface Shape {
@@ -238,6 +246,8 @@ export function makeCreature(kind: Kind, id: number, slot: number): Creature {
     L: 100, dir: 1, face: 1, yaw: 0, u: 0, effort: 0.6, wanderV: 0, bendK: 0, heading: 0, heave: 0, roll: 1, turnDir: 0, turnHold: 0, wx: 0, wy: 0, iwx: 0, iwy: 0, urgent: false, T: 0, brake: 0, gliding: false, trail: new Float32Array(TRAIL_N * 2), trailI: 0, trailN: 0, trailAcc: 0, z: 0, theta: 0, psi: 0, yawDir: 0, yawGoal: 1, turns: 0, chain: new Float32Array(0), soft: new Float32Array(0), faceWant: 1, faceLock: false, pitch: 0, pitchLock: false, reverse: false,
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
+    // Spread by id rather than drawn at random, so seeded runs keep their random sequence.
+    airborne: false, airT: 0, breachCd: 3 + ((id * 37) % 50) / 10, breachIn: 0,
   };
 }
 
@@ -260,7 +270,96 @@ function massScale(c: Creature, w: World) {
   return clamp(Math.sqrt(c.L / ref / 0.3), 0.8, 1.45);
 }
 
+// ── the surface: leaps and breaths ───────────────────────────────────
+
+/** Gravity in the air (px/s²): a dolphin's leap lasts about ¾ s, close to a real one. */
+const G_AIR = 400;
+/** A leap that somehow hangs on is brought down after this long (s). */
+const AIR_MAX = 2;
+
+/** Leaps and blows need the surface to be on screen (the sky band); the focus page has none. */
+export const surfaceShown = (w: World) => w.surface.hMax >= 10;
+
+/** Throw `n` drops of spray from (x, y): up and out, falling back under gravity. */
+export function spray(w: World, x: number, y: number, n: number, up: number, vxBase: number) {
+  for (let i = 0; i < n && w.particles.length < 700; i++) {
+    w.particles.push({ kind: 3, x: x + rand(-6, 6), y, v: -up * rand(0.45, 1), vx: vxBase + rand(-1, 1) * up * 0.45, life: 1 });
+  }
+}
+
+/** A whale's blow: a plume of mist from the blowhole at (x, y) that rises, spreads and fades. */
+function blow(w: World, x: number, y: number, vx: number, up: number, spread: number) {
+  for (let i = 0; i < 18 && w.particles.length < 700; i++) {
+    w.particles.push({ kind: 4, x: x + rand(-2, 2), y, v: -up * rand(0.55, 1), vx: vx * rand(0.7, 1) + rand(-1, 1) * spread, life: 1 });
+  }
+}
+
+/** Puffs on the surface at the head and tail of an animal lying at it. */
+function stirSurface(c: Creature, w: World, amount: number) {
+  const fx = c.face >= 0 ? 1 : -1;
+  w.surface.impulse(c.x + fx * c.L * 0.35, amount, c.L * 0.06);
+  w.surface.impulse(c.x - fx * c.L * 0.4, amount * 0.8, c.L * 0.06);
+}
+
+/**
+ * Leap out of the water: the body's centre rises to `apex` px above the calm surface. Breaking
+ * the surface lifts it (an exit impulse) and throws spray; the entry comes in airStep().
+ */
+export function leap(c: Creature, w: World, apex: number) {
+  const rise = Math.max(0, c.y) + apex;
+  c.vy = -Math.sqrt(2 * G_AIR * rise);
+  c.vx = (c.face >= 0 ? 1 : -1) * clamp(Math.abs(c.u), 110, 200);
+  c.airborne = true;
+  c.airT = 0;
+  c.breachCd = rand(5, 9);
+  c.breachIn = 0;
+  const size = Math.sqrt(c.L / 100);
+  w.surface.impulse(c.x, -40 * size, c.L * 0.15);
+  spray(w, c.x, 0, randInt(6, 10), 140, c.vx * 0.3);
+}
+
+/** Ballistic flight: gravity only, the body following its arc nose first, until it falls back in. */
+function airStep(c: Creature, def: Def, w: World, dt: number) {
+  c.airT += dt;
+  c.vy += G_AIR * dt;
+  c.x += c.vx * dt;
+  c.y += c.vy * dt;
+  c.pitch = clamp(Math.atan2(-c.vy, Math.abs(c.vx)), -1.3, 1.3);
+  c.yaw = c.psi = c.face >= 0 ? 0 : Math.PI;
+  c.theta = c.pitch;
+  c.yawDir = 0;
+  c.u = Math.hypot(c.vx, c.vy);
+  c.heave = 0;
+  c.bendK += (0 - c.bendK) * Math.min(1, dt * 4);
+  c.heading = Math.atan2(-c.vy, c.vx);
+  // The flukes all but stop in the air.
+  c.phase += dt * def.beat[0] * 0.25;
+  c.effort = 0.2;
+  recordTrail(c, dt);
+  if (def.spine && c.chain.length) stepSpine(c, def.spine, dt);
+  if ((c.y > w.surface.heightAt(c.x) && c.vy > 0) || c.airT > AIR_MAX) {
+    c.airborne = false;
+    // Back in: a bigger push than the exit, a burst of spray and a cone of bubbles.
+    const size = Math.sqrt(c.L / 100);
+    w.surface.impulse(c.x, 90 * size, c.L * 0.2);
+    spray(w, c.x, 0, randInt(8, 14), 170, c.vx * 0.15);
+    for (let i = randInt(8, 18); i > 0; i--) w.bubble(c.x + rand(-1, 1) * c.L * 0.15, rand(6, 6 + c.L * 0.35));
+    w.emit("splash", c.x, 4);
+    // Swimming again: carry the speed into the dive, eased so the wish filter doesn't jolt it.
+    c.u *= 0.75;
+    c.wx = c.vx;
+    c.wy = c.vy * 0.3;
+    c.iwx = 0;
+    c.iwy = 0;
+    c.y = Math.max(c.y, 2);
+  }
+}
+
 export function integrate(c: Creature, def: Def, w: World, dt: number) {
+  if (c.airborne) {
+    airStep(c, def, w, dt);
+    return;
+  }
   // Whatever a behaviour wants, nobody strays far beyond the edges (chases and escapes included).
   const m = c.L * 1.2 + 60;
   // `dir` is turned inward too, so cruising behaviours don't immediately steer back out (edge ping-pong).
@@ -1221,8 +1320,10 @@ function trailPoint(lead: Creature, back: number) {
 function follow(c: Creature, lead: Creature, back: number, up: number, max: number) {
   const ld = lead.vx >= 0 ? 1 : -1;
   const p = trailPoint(lead, back);
+  // A leader's leap is not a path to follow: the formation slot stays under water.
+  const ty = lead.airborne ? Math.max(p.y + up, c.L * 0.3) : p.y + up;
   c.dvx = lead.vx + (p.x - c.x) * 0.9;
-  c.dvy = lead.vy + (p.y + up - c.y) * 0.9;
+  c.dvy = (lead.airborne ? 0 : lead.vy) + (ty - c.y) * 0.9;
   const s = Math.hypot(c.dvx, c.dvy);
   if (s > max) {
     c.dvx *= max / s;
@@ -1590,9 +1691,30 @@ export const DEFS: Record<Kind, Def> = {
         }
         case "surfacing to breathe":
           c.dvx = c.dir * 22;
-          c.dvy = -28;
-          if (c.y < w.floorAt(c.x) * 0.22 || c.stateT > 18) go(c, "cruising");
+          if (surfaceShown(w)) {
+            // All the way up, till the back is just under the surface.
+            c.dvy = Math.max(-34, (c.L * 0.12 - c.y) * 0.5);
+            if (c.y < c.L * 0.2) go(c, "breathing at the surface");
+            else if (c.stateT > 25) go(c, "cruising");
+          } else {
+            c.dvy = -28;
+            if (c.y < w.floorAt(c.x) * 0.22 || c.stateT > 18) go(c, "cruising");
+          }
           break;
+        case "breathing at the surface": {
+          // A few blows, angled forward to the left as a sperm whale's are, then down again.
+          c.dvx = c.dir * 10;
+          c.dvy = (c.L * 0.12 - c.y) * 1.2;
+          c.timer -= dt;
+          if (c.timer <= 0) {
+            c.timer = rand(1.3, 1.8);
+            const fx = c.face >= 0 ? 1 : -1;
+            blow(w, headX(c) - fx * c.L * 0.03, c.y - c.L * 0.12, fx * 60, 150, 22);
+            stirSurface(c, w, 14);
+          }
+          if (c.stateT > 5) go(c, "cruising");
+          break;
+        }
         case "drift-sleeping upright":
           c.pitch += (1.45 - c.pitch) * Math.min(1, dt * 0.4);
           c.dvx = 0;
@@ -1659,6 +1781,26 @@ export const DEFS: Record<Kind, Def> = {
       c.accel = 0.6;
       if (c.state !== "lunge feeding") c.open = Math.max(0, c.open - dt * 0.4);
       switch (c.state) {
+        case "surfacing to breathe":
+          c.dvx = c.dir * 20;
+          c.dvy = Math.max(-34, (c.L * 0.1 - c.y) * 0.5);
+          if (c.y < c.L * 0.18) go(c, "breathing at the surface");
+          else if (c.stateT > 25) go(c, "cruising");
+          break;
+        case "breathing at the surface": {
+          // Tall, bushy, straight-up blows from the blowhole behind the head.
+          c.dvx = c.dir * 12;
+          c.dvy = (c.L * 0.1 - c.y) * 1.2;
+          c.timer -= dt;
+          if (c.timer <= 0) {
+            c.timer = rand(1.6, 2.2);
+            const fx = c.face >= 0 ? 1 : -1;
+            blow(w, c.x + fx * c.L * 0.27, c.y - c.L * 0.1, 0, 175, 38);
+            stirSurface(c, w, 14);
+          }
+          if (c.stateT > 6) go(c, "cruising");
+          break;
+        }
         case "singing":
           cruise(c, dt, 12, 0.1);
           band(c, w, 0.12, 0.42);
@@ -1719,6 +1861,13 @@ export const DEFS: Record<Kind, Def> = {
           band(c, w, 0.12, 0.42);
           roam(c, w, c.L * 0.8, dt);
           if (c.stateT > 10 && Math.random() < dt * 0.04) go(c, "singing");
+          // Up to breathe every minute or so (only where the surface is on screen).
+          c.breachCd -= dt;
+          if (surfaceShown(w) && c.breachCd <= 0 && c.stateT > 8) {
+            c.breachCd = rand(45, 70);
+            go(c, "surfacing to breathe");
+            break;
+          }
           c.timer -= dt;
           if (c.hunger > 0.5 && c.timer <= 0) {
             c.timer = 2;
@@ -1860,6 +2009,10 @@ export const DEFS: Record<Kind, Def> = {
       go(c, "porpoising along");
     },
     think(c, w, dt) {
+      if (c.airborne) {
+        go(c, "leaping out of the water");
+        return;
+      }
       const lead = leader(w, c);
       c.accel = 1.5;
       c.faceLock = false;
@@ -1929,11 +2082,40 @@ export const DEFS: Record<Kind, Def> = {
         if (w.eatFish(headX(c), headY(c), 14, 1, false)) c.hunger = Math.max(0, c.hunger - 0.2);
       } else {
         go(c, "porpoising along");
+        c.breachCd -= dt;
+        // Leaps need the surface on screen; the apex stays inside the sky band.
+        const apex = clamp(w.surface.hMax, 18, 40);
         if (lead === c) {
-          cruise(c, dt, 85, 0.2);
-          band(c, w, 0.1, 0.55);
-          roam(c, w, c.L * 2, dt);
-        } else follow(c, lead, c.L * 1.1 * c.slot, (c.slot % 2 ? -1 : 1) * c.L * 0.5, 140);
+          if (c.breachIn === -1 && surfaceShown(w)) {
+            // Run up at the surface, then out.
+            c.dvx = c.dir * 140;
+            c.dvy = Math.max(-110, (c.L * 0.1 - c.y) * 1.5);
+            if (c.y < c.L * 0.35 && c.vy < -20) {
+              leap(c, w, apex);
+              // The others may follow it out, each a beat later.
+              for (const o of w.creatures) {
+                if (o !== c && o.alive && o.kind === "dolphin" && !o.airborne && o.state === "porpoising along" && Math.random() < 0.6) o.breachIn = rand(0.25, 0.6);
+              }
+            } else if (c.breachCd < -10) {
+              c.breachIn = 0;
+              c.breachCd = rand(4, 8);
+            }
+          } else {
+            cruise(c, dt, 85, 0.2);
+            band(c, w, 0.1, 0.55);
+            roam(c, w, c.L * 2, dt);
+            if (surfaceShown(w) && c.breachCd <= 0 && Math.random() < dt * 0.3) c.breachIn = -1;
+          }
+        } else {
+          follow(c, lead, c.L * 1.1 * c.slot, (c.slot % 2 ? -1 : 1) * c.L * 0.5, 140);
+          if (c.breachIn > 0) {
+            c.breachIn -= dt;
+            if (c.breachIn <= 0) {
+              c.breachIn = 0;
+              if (c.y < c.L * 0.45 && surfaceShown(w)) leap(c, w, apex * rand(0.7, 1));
+            }
+          }
+        }
         c.dvy += Math.sin(w.time * 2 + c.slot) * 55;
       }
       separate(c, w, c.L * 0.7, 60);
@@ -2230,6 +2412,7 @@ export const DEFS: Record<Kind, Def> = {
           if (c.y < 30) {
             c.aux = 1;
             for (let i = 0; i < 6; i++) w.bubble(headX(c), headY(c));
+            if (surfaceShown(w)) w.surface.impulse(headX(c), 25, 10);
             go(c, "diving back down");
           }
           break;

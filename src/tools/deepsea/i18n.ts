@@ -134,6 +134,8 @@ const STATE_ZH: Record<string, string> = {
   cruising: '深海巡游',
   'diving to hunt squid': '声呐下潜猎捕大王乌贼',
   'surfacing to breathe': '上浮换气',
+  'breathing at the surface': '在水面换气喷气',
+  'leaping out of the water': '跃出水面',
   'drift-sleeping upright': '垂直悬停小憩',
   singing: '鲸歌低吟',
   'diving under a school': '潜入鱼群下方',

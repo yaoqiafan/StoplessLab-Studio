@@ -1763,7 +1763,7 @@ export class AsciiRenderer {
         }
       }
     }
-    if (front) return;
+    if (front) return this.drawSpray(world);
     this.viewSet(1);
     const { k: vk, ox, oy } = this.view;
     for (const p of ps) {
@@ -1776,6 +1776,51 @@ export class AsciiRenderer {
       } else if (p.kind === 2) {
         ctx.fillStyle = "rgba(255,170,90,0.85)";
         ctx.fillRect((p.x - 1) * vk + ox, (p.y - 1) * vk + oy, 2.5 * vk, 2.5 * vk);
+      }
+    }
+  }
+
+  /**
+   * Spray from leaps and whales' blows, over the animals and the surface line. ASCII: a glyph
+   * per drop (rising ' , falling .) and soft : . for the mist; HD: small dots. Batched by alpha.
+   */
+  private drawSpray(world: World) {
+    const { ctx } = this;
+    const ps = world.particles;
+    let any = false;
+    for (const p of ps) if (p.kind === 3 || p.kind === 4) any = true;
+    if (!any) return;
+    this.viewSet(1);
+    const { k: vk, ox, oy } = this.view;
+    const glyphs = !this.hdPx;
+    const dim = 1 - 0.45 * world.night;
+    if (glyphs) {
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+    }
+    for (let q = 0; q < 4; q++) {
+      const lo = q / 4;
+      const hi = lo + 0.25;
+      // Drops: bright and short-lived.
+      ctx.fillStyle = `rgba(225,242,255,${((0.45 + 0.5 * (lo + 0.125)) * dim).toFixed(3)})`;
+      for (const p of ps) {
+        if (p.kind !== 3 || p.life < lo || p.life >= hi) continue;
+        const x = p.x * vk + ox;
+        const y = p.y * vk + oy;
+        if (glyphs) ctx.fillText(p.v < 0 ? "'" : ".", x, y);
+        else ctx.fillRect(x - 0.75, y - 0.75, 1.5, 1.5);
+      }
+      // Blow: soft mist that thins as it spreads.
+      ctx.fillStyle = `rgba(215,232,245,${(0.5 * (lo + 0.125) * dim).toFixed(3)})`;
+      for (const p of ps) {
+        if (p.kind !== 4 || p.life < lo || p.life >= hi) continue;
+        const x = p.x * vk + ox;
+        const y = p.y * vk + oy;
+        if (glyphs) ctx.fillText(p.life > 0.6 ? ":" : ".", x, y);
+        else {
+          const r = 1 + (1 - p.life) * 2;
+          ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        }
       }
     }
   }

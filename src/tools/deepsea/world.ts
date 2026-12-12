@@ -48,12 +48,15 @@ export interface WorldEvent {
   y: number;
 }
 
-/** 0 marine snow, 1 bubble, 2 food scrap sinking to the seabed. */
+/** 0 marine snow, 1 bubble, 2 food scrap sinking to the seabed, 3 spray drop, 4 whale's blow. */
 export interface Particle {
-  kind: 0 | 1 | 2;
+  kind: 0 | 1 | 2 | 3 | 4;
   x: number;
   y: number;
+  /** Vertical speed (px/s): down for snow and scraps, up for bubbles; signed (down +) for spray and blows. */
   v: number;
+  /** Horizontal speed of spray and blows (px/s). */
+  vx?: number;
   life: number;
   /** Marine snow layer depth (0.4 far, 0.7 mid, 1 near); other kinds leave it at 1. */
   z?: number;
@@ -832,7 +835,7 @@ export class World {
     for (const c of this.creatures) {
       if (!c.alive) continue;
       const def = DEFS[c.kind];
-      if (def.seabed || def.sprite) continue;
+      if (def.seabed || def.sprite || c.airborne) continue;
       const top = c.y - c.L * 0.12;
       if (top > 14) continue;
       const near = 1 - Math.max(0, top) / 14;
@@ -855,6 +858,22 @@ export class World {
           p.y = -4;
           p.x = rand(0, W);
         }
+      } else if (p.kind === 3) {
+        // Spray: thrown up, falls back under gravity and is gone when it lands in the water.
+        p.v += 400 * dt;
+        p.x += (p.vx ?? 0) * dt;
+        p.y += p.v * dt;
+        p.life -= dt * 0.5;
+        if ((p.v > 0 && p.y > this.surface.heightAt(p.x)) || p.life <= 0) ps.splice(i, 1);
+      } else if (p.kind === 4) {
+        // A blow: rises fast, slows in the air, spreads, drifts and fades in under two seconds.
+        const drag = Math.exp(-dt * 1.8);
+        p.v = p.v * drag + 30 * dt;
+        p.vx = (p.vx ?? 0) * drag + 6 * dt;
+        p.x += p.vx * dt;
+        p.y += p.v * dt;
+        p.life -= dt / 1.7;
+        if (p.life <= 0) ps.splice(i, 1);
       } else if (p.kind === 1) {
         p.y -= p.v * dt;
         p.v = Math.min(80, p.v + 40 * dt);
