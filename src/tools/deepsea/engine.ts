@@ -79,6 +79,8 @@ export class OceanEngine {
     // A/B switch for the depth fog: ?fx=nofog (dev only).
     const fx = [window.location.search, hashQuery].map((q) => new URLSearchParams(q).get('fx') ?? '').join(',');
     if (fx.includes('nofog')) this.renderer.setFog(false);
+    // Surface-driven sun shafts and seabed caustics: ?fx=nooptics turns them off.
+    if (fx.includes('nooptics')) this.renderer.setOptics(false);
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
     if (debugMotion) {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };

@@ -14,6 +14,7 @@ import { SPECIES } from "./species";
 import type { World } from "./world";
 import { translateAnimalName, translateBehaviorState, translatePhase, type OceanLocale } from "./i18n";
 import { Camera, type Affine } from "./camera";
+import { Optics, SLANT0 } from "./optics";
 
 const ACCENTS = ["#e0892c", "#e03a32", "#b44ae0", "#33c8cc", "#3cb54a", "#3150e8", "#d9c14a"];
 // Sparse glyphs on bright skin, dense glyphs in shadow, so the texture reinforces the shading.
@@ -260,6 +261,18 @@ export class AsciiRenderer {
     this.fogOn = on;
   }
 
+  // ── light through the surface ─────────────────────────────────────────
+  // With the surface on, the sun shafts and the seabed caustics come from beams refracted by the
+  // rippling surface (optics.ts). Without it (the focus page) the old fixed shafts stay as they were.
+  private optics = new Optics();
+  private opticsOn = true;
+  /** Optics traced this frame. */
+  private lit = false;
+
+  setOptics(on: boolean) {
+    this.opticsOn = on;
+  }
+
   private buildFog(world: World) {
     const H = this.height;
     const bins = Math.ceil(H / 4) + 1;
@@ -432,6 +445,8 @@ export class AsciiRenderer {
     this.consumeEvents(world);
     this.stepRings(dt);
     this.buildFog(world);
+    this.lit = this.opticsOn && this.band > 0 && world.night < 0.98;
+    if (this.lit) this.optics.update(world.surface, (x) => world.floorAt(x), world.width, world.height, dt);
     // The spotlight is needed while rasterizing: HD mode shades each pixel as it is written.
     this.updateSpot(world, t);
     this.rasterize(world, t);
@@ -458,6 +473,7 @@ export class AsciiRenderer {
     ctx.drawImage(this.floor, 0, 0);
     this.paintSpotFloor();
     ctx.setTransform(dpr, 0, 0, dpr, 0, by);
+    if (this.lit) this.drawCaustics(world);
     if (this.hdPx) this.drawHd(world, t);
     else {
       this.drawFish(world);
@@ -1413,6 +1429,7 @@ export class AsciiRenderer {
     const a = 0.07 * (1 - n);
     if (a < 0.004) return;
     const depth = WH * 0.75;
+    if (this.lit) return this.paintShafts(world, a, depth);
     const shaft = ctx.createLinearGradient(0, oy, 0, depth * vk + oy);
     shaft.addColorStop(0, `rgba(150,210,255,${a.toFixed(3)})`);
     shaft.addColorStop(1, "rgba(150,210,255,0)");
@@ -1431,6 +1448,102 @@ export class AsciiRenderer {
       ctx.lineTo(sx(x0 - half * 1.5 + slant), bottom);
       ctx.fill();
     }
+  }
+
+  /**
+   * Sun shafts that follow the light focused by the surface: each one passes through a mid-water
+   * peak of the traced beams, starts at the surface line and fades in or out as its peak comes
+   * and goes.
+   */
+  private paintShafts(world: World, a: number, depth: number) {
+    const { ctx } = this;
+    const { k: vk, ox, oy } = this.view;
+    const sf = world.surface;
+    const bottom = depth * vk + oy;
+    const g = ctx.createLinearGradient(0, oy, 0, bottom);
+    g.addColorStop(0, "rgba(150,210,255,1)");
+    g.addColorStop(1, "rgba(150,210,255,0)");
+    ctx.fillStyle = g;
+    const dMid = world.height * 0.3;
+    for (const s of this.optics.shafts) {
+      const alpha = a * s.a * (0.55 + 0.9 * s.s);
+      if (alpha < 0.003) continue;
+      // The shaft runs along the mean refracted slant through its anchor at mid-water.
+      const x0 = s.x - dMid * SLANT0;
+      const half = 12 + 18 * s.s;
+      const top = sf.heightAt(x0) * vk + oy;
+      const run = (depth - sf.heightAt(x0)) * SLANT0;
+      ctx.globalAlpha = Math.min(1, alpha);
+      ctx.beginPath();
+      ctx.moveTo((x0 - half) * vk + ox, top);
+      ctx.lineTo((x0 + half) * vk + ox, top);
+      ctx.lineTo((x0 + run + half * 2.2) * vk + ox, bottom);
+      ctx.lineTo((x0 + run - half * 1.6) * vk + ox, bottom);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * Caustics on the seabed: bright streaks where the surface focuses the sun, drifting as the
+   * swell moves. Real ones only show in shallow water, so they fade with the seabed's depth (the
+   * rocks catch the most). Added light, batched in six levels.
+   */
+  private drawCaustics(world: World) {
+    const { ctx, width: W, cw, ch } = this;
+    const day = 1 - world.night;
+    if (day < 0.02) return;
+    this.viewSet(1);
+    const { k: vk, ox, oy } = this.view;
+    const ik = 1 / vk;
+    const op = this.optics;
+    const H = world.height;
+    const LEVELS = 6;
+    const level = (wx: number) => {
+      const fy = world.floorAt(wx);
+      const v = op.at(op.floor, wx) * Math.exp(-fy / (0.7 * H)) * 1.7 * day;
+      return v < 0.06 ? -1 : Math.min(LEVELS - 1, Math.floor(v * LEVELS));
+    };
+    ctx.globalCompositeOperation = "lighter";
+    if (this.hdPx) {
+      // Runs of equal level as thin bright bands lying on the seabed.
+      const P = this.hdPx;
+      const thick = Math.max(2, P * 2);
+      for (let q = 0; q < LEVELS; q++) {
+        ctx.fillStyle = `rgba(150,220,255,${(0.06 + 0.07 * q).toFixed(3)})`;
+        let start = -1;
+        let sy = 0;
+        for (let x = 0; x <= W + P; x += P) {
+          const wx = (x + P / 2 - ox) * ik;
+          const on = x <= W && level(wx) === q;
+          if (on && start < 0) {
+            start = x;
+            sy = world.floorAt(wx) * vk + oy;
+          }
+          if (!on && start >= 0) {
+            ctx.fillRect(start, sy - 1, x - start, thick);
+            start = -1;
+          }
+        }
+      }
+    } else {
+      // A light glyph on the seabed's top row.
+      const cols = Math.ceil(W / cw);
+      const lv = new Int8Array(cols);
+      const ys = new Float32Array(cols);
+      for (let c = 0; c < cols; c++) {
+        const x = c * cw + cw / 2;
+        const wx = (x - ox) * ik;
+        lv[c] = level(wx);
+        ys[c] = (Math.floor((world.floorAt(wx) * vk + oy) / ch) + 0.5) * ch;
+      }
+      for (let q = 0; q < LEVELS; q++) {
+        ctx.fillStyle = `rgba(150,225,255,${(0.16 + 0.12 * q).toFixed(3)})`;
+        const glyph = q < 2 ? "." : q < 4 ? "-" : "~";
+        for (let c = 0; c < cols; c++) if (lv[c] === q) ctx.fillText(glyph, c * cw + cw / 2, ys[c] + 1);
+      }
+    }
+    ctx.globalCompositeOperation = "source-over";
   }
 
   /** The sky band down to the surface line (drawn over the water's top where troughs dip). */
