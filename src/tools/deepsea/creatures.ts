@@ -363,7 +363,7 @@ function airStep(c: Creature, def: Def, w: World, dt: number) {
  */
 export const HABITAT: Partial<Record<Kind, [number, number]>> = {
   crab: [0.02, 0.4],
-  turtle: [0.05, 0.45],
+  turtle: [0.04, 0.4],
   dolphin: [0.2, 0.75],
   manta: [0.25, 0.8],
   white: [0.3, 0.85],

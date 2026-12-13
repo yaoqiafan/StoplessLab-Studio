@@ -46,6 +46,8 @@ export interface OceanEngineOptions {
   foreground?: boolean;
   /** 大海模式从浅滩到深海的地形和生物栖息带（默认开；不传时看网址 ?fx=noterrain） */
   terrain?: boolean;
+  /** 大海模式珊瑚礁和海草（默认开；不传时看网址 ?fx=noflora） */
+  flora?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
@@ -107,6 +109,7 @@ export class OceanEngine {
     this.renderer.setForeground(opts.foreground ?? !fx.includes('noforeground'));
     // Ocean shore-to-deep terrain: ?fx=noterrain gives the flat seabed.
     this.world.terrainOn = opts.terrain ?? !fx.includes('noterrain');
+    this.renderer.setFlora(opts.flora ?? !fx.includes('noflora'));
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
     if (debugMotion) {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
@@ -255,6 +258,11 @@ export class OceanEngine {
     if (this.world.terrainOn === on) return;
     this.world.setTerrain(on);
     if (this.world.mode === 'ocean') this.repaintIfIdle();
+  }
+
+  setFlora(on: boolean) {
+    this.renderer.setFlora(on);
+    this.repaintIfIdle();
   }
 
   setForeground(on: boolean) {

@@ -8,7 +8,8 @@
  * supersampled edges (the technique the original sharks used), or stamped from
  * small ASCII sprites, mirrored when they face left.
  */
-import { clamp, hash3 } from "./math";
+import { clamp, hash3, noise1 } from "./math";
+import type { Coral } from "./flora";
 import { DEFS, F_BODY, F_EDGE, F_EYE, F_FIN, F_GLOW, F_MARK, F_MOUTH, F_PALE, F_SPRITE, type Creature, type Def, type Shape } from "./creatures";
 import { SPECIES } from "./species";
 import { FAR_LAYERS, type World } from "./world";
@@ -109,6 +110,9 @@ const KAPPA_V = [2.4, 1.1, 0.7];
 const LIGHT_K = 0.3;
 
 /** The water's colour at height fraction f (0 surface … 1 bottom): the same ramp as paintWater(). */
+/** Seagrass green. */
+const GRASS_RGB = [74, 168, 92] as const;
+
 function waterColorAt(f: number, night: number): [number, number, number] {
   const m = (a: number, b: number) => a + (b - a) * night;
   const top = [m(16, 3), m(64, 12), m(104, 28)];
@@ -285,6 +289,16 @@ export class AsciiRenderer {
   /** Far seabed silhouettes behind the main seabed (ocean mode). */
   setFarLayers(on: boolean) {
     this.farOn = on;
+  }
+
+  // ── reef flora (ocean terrain) ─────────────────────────────────────────
+  private floraOn = true;
+  private floraStamp = new Uint32Array(0);
+  private floraFrame = 0;
+
+  /** Coral and seagrass on the reef (ocean mode with terrain). */
+  setFlora(on: boolean) {
+    this.floraOn = on;
   }
 
   /** Out-of-focus seagrass in front of the camera (ocean mode). */
@@ -579,6 +593,7 @@ export class AsciiRenderer {
     if (this.currents) this.drawCurrents(world, t);
     if (!this.hdPx) this.drawWake();
     this.drawKelp(world);
+    this.drawFlora(world);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.floor, 0, 0);
     this.paintSpotFloor();
@@ -1505,6 +1520,232 @@ export class AsciiRenderer {
     fieldCanvas.getContext("2d")!.putImageData(fieldImg, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(fieldCanvas, 0, 0, cols * cw, rows * ch);
+  }
+
+  /**
+   * Reef corals and seagrass, culled to the view. Colour fades toward the water and loses red with
+   * depth, so the shallow reef is bright and the deep fans are pale ghosts. Glyph mode picks a
+   * glyph per cell from the shape (direction for branches, groove value for brain coral); HD mode
+   * strokes and fills the same shapes.
+   */
+  private drawFlora(world: World) {
+    if (!this.floraOn || (world.corals.length === 0 && world.grass.length === 0)) return;
+    this.viewSet(1);
+    const v = this.view;
+    const ik = 1 / v.k;
+    const xMin = -v.ox * ik - 20;
+    const xMax = (this.width - v.ox) * ik + 20;
+    if (this.hdPx) this.drawFloraHd(world, xMin, xMax);
+    else this.drawFloraGlyphs(world, xMin, xMax);
+  }
+
+  /** A flora colour at world depth y: tinted toward the water, red lost with depth, dimmed at night. */
+  private floraColor(rgb: readonly number[], y: number, world: World, sx: number, sy: number, a: number) {
+    const f = clamp(y / (world.height || this.height), 0, 1);
+    const n = world.night;
+    const [wr, wg, wb] = waterColorAt(f, n);
+    const mix = clamp(0.12 + f * 0.7 + n * 0.35, 0, 0.9);
+    const lit = 1 + this.spotBoost(sx, sy) * 0.8;
+    const r = (rgb[0] * (1 - 0.55 * f) * (1 - mix) + wr * mix) * lit;
+    const g = (rgb[1] * (1 - 0.2 * f) * (1 - mix) + wg * mix) * lit;
+    const b = (rgb[2] * (1 - mix) + wb * mix) * lit;
+    return `rgba(${Math.min(255, r) | 0},${Math.min(255, g) | 0},${Math.min(255, b) | 0},${a.toFixed(2)})`;
+  }
+
+  /** Fan corals sway with the current by a few degrees around their base. */
+  private static fanSway(c: Coral, t: number) {
+    return c.kind === "fan" ? Math.sin(t * 0.7 + c.phase) * 0.05 : 0;
+  }
+
+  private drawFloraGlyphs(world: World, xMin: number, xMax: number) {
+    const { ctx, cw, ch, cols, rows, pt: p, pt2: q } = this;
+    const n = cols * rows;
+    if (this.floraStamp.length !== n) this.floraStamp = new Uint32Array(n);
+    const stamp = this.floraStamp;
+    const frame = ++this.floraFrame || ++this.floraFrame;
+    const t = world.time;
+    const alpha = 0.9 - 0.25 * world.night;
+    const put = (sx: number, sy: number, glyph: string, style: string) => {
+      const col = Math.floor(sx / cw);
+      const row = Math.floor(sy / ch);
+      if (col < 0 || row < 0 || col >= cols || row >= rows) return;
+      const i = row * cols + col;
+      if (stamp[i] === frame) return;
+      stamp[i] = frame;
+      ctx.fillStyle = style;
+      ctx.fillText(glyph, col * cw + cw / 2, row * ch + ch / 2 + 1);
+    };
+    const step = Math.min(cw, ch) * 0.8;
+
+    // Small things first so they keep their cells in front of the large shapes behind them.
+    for (let ci = world.corals.length - 1; ci >= 0; ci--) {
+      const c = world.corals[ci];
+      if (c.x1 < xMin || c.x0 > xMax) continue;
+      this.toScreen(c.x, c.y - c.size * 0.5, p);
+      const style = this.floraColor(c.rgb, c.y - c.size * 0.5, world, p.x, p.y, alpha);
+      if (c.kind === "branch" || c.kind === "fan") {
+        const th = AsciiRenderer.fanSway(c, t);
+        const cs = Math.cos(th);
+        const sn = Math.sin(th);
+        const s = c.segs;
+        for (let i = 0; i < s.length; i += 5) {
+          const ax = c.x + s[i] * cs - s[i + 1] * sn;
+          const ay = c.y + s[i] * sn + s[i + 1] * cs;
+          const bx = c.x + s[i + 2] * cs - s[i + 3] * sn;
+          const by = c.y + s[i + 2] * sn + s[i + 3] * cs;
+          this.toScreen(ax, ay, p);
+          this.toScreen(bx, by, q);
+          const dx = q.x - p.x;
+          const dy = q.y - p.y;
+          const len = Math.hypot(dx, dy);
+          const ang = Math.atan2(dx, -dy);
+          const glyph =
+            c.kind === "fan" && s[i + 4] < 1.2 ? (Math.abs(ang) < 0.6 ? ":" : "+")
+            : Math.abs(ang) < 0.35 ? "|" : ang > 0.35 && ang < 1.2 ? "/" : ang < -0.35 && ang > -1.2 ? "\\" : "-";
+          const k = Math.max(1, Math.ceil(len / step));
+          for (let j = 1; j <= k; j++) put(p.x + (dx * j) / k, p.y + (dy * j) / k, glyph, style);
+        }
+        const tip = c.kind === "fan" ? "#" : "*";
+        for (let i = 0; i < c.tips.length; i += 2) {
+          this.toScreen(c.x + c.tips[i] * cs - c.tips[i + 1] * sn, c.y + c.tips[i] * sn + c.tips[i + 1] * cs, p);
+          put(p.x, p.y, (i >> 1) % 3 === 0 && c.kind === "branch" ? "Y" : tip, style);
+        }
+      } else if (c.kind === "brain") {
+        const r = c.size;
+        this.toScreen(c.x - r, c.y - r * 0.8, p);
+        this.toScreen(c.x + r, c.y, q);
+        const c0 = Math.floor(p.x / cw);
+        const c1 = Math.floor(q.x / cw);
+        const r0 = Math.floor(p.y / ch);
+        const r1 = Math.floor(q.y / ch);
+        const groove = (Math.PI * (q.x - p.x)) / (2 * cw);
+        for (let row = r0; row <= r1; row++) {
+          for (let col = c0; col <= c1; col++) {
+            const sx = col * cw + cw / 2;
+            const sy = row * ch + ch / 2;
+            const u = ((sx - p.x) / (q.x - p.x)) * 2 - 1;
+            const w = (q.y - sy) / (q.y - p.y);
+            if (w < 0 || u * u + w * w > 1) continue;
+            const g = Math.sin(groove * (u + 0.35 * noise1(u * 3 + c.phase, 61) + w * 0.6));
+            put(sx, sy, "@%8&"[clamp(Math.floor((g + 1) * 2), 0, 3)], style);
+          }
+        }
+      } else {
+        // Table coral: a short stalk and a flat top.
+        const d = c.size;
+        const h = d * 0.22;
+        this.toScreen(c.x, c.y, p);
+        this.toScreen(c.x, c.y - h, q);
+        for (let y = p.y; y > q.y; y -= step) put(p.x, y, "|", style);
+        this.toScreen(c.x - d / 2, c.y - h, p);
+        this.toScreen(c.x + d / 2, c.y - h, q);
+        const k = Math.max(1, Math.ceil((q.x - p.x) / (cw * 0.9)));
+        for (let j = 0; j <= k; j++) put(p.x + ((q.x - p.x) * j) / k, p.y, j === 0 || j === k ? "~" : "=", style);
+      }
+    }
+
+    for (const g of world.grass) {
+      if (g.x < xMin || g.x > xMax) continue;
+      const sway = (g.lean * 0.25 + Math.sin(t * 0.9 + g.phase + g.x / 90) * 0.3) * g.h;
+      this.toScreen(g.x, g.y, p);
+      this.toScreen(g.x + sway, g.y - g.h, q);
+      const style = this.floraColor(GRASS_RGB, g.y, world, p.x, p.y, alpha);
+      const k = Math.max(1, Math.ceil((p.y - q.y) / (ch * 0.9)));
+      for (let j = 0; j <= k; j++) {
+        const u = j / k;
+        // Bends more toward the tip (quadratic).
+        const x = p.x + (q.x - p.x) * u * u;
+        const y = p.y + (q.y - p.y) * u;
+        const slope = (q.x - p.x) * 2 * u / Math.max(1, (p.y - q.y));
+        put(x, y, slope > 0.7 ? "/" : slope < -0.7 ? "\\" : slope > 0.25 ? ")" : slope < -0.25 ? "(" : "|", style);
+      }
+    }
+  }
+
+  private drawFloraHd(world: World, xMin: number, xMax: number) {
+    const { ctx, pt: p, pt2: q } = this;
+    const vk = this.view.k;
+    const t = world.time;
+    const alpha = 0.92 - 0.25 * world.night;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const c of world.corals) {
+      if (c.x1 < xMin || c.x0 > xMax) continue;
+      this.toScreen(c.x, c.y - c.size * 0.5, p);
+      const style = this.floraColor(c.rgb, c.y - c.size * 0.5, world, p.x, p.y, alpha);
+      ctx.strokeStyle = ctx.fillStyle = style;
+      if (c.kind === "branch" || c.kind === "fan") {
+        const th = AsciiRenderer.fanSway(c, t);
+        const cs = Math.cos(th);
+        const sn = Math.sin(th);
+        const s = c.segs;
+        for (let i = 0; i < s.length; i += 5) {
+          this.toScreen(c.x + s[i] * cs - s[i + 1] * sn, c.y + s[i] * sn + s[i + 1] * cs, p);
+          this.toScreen(c.x + s[i + 2] * cs - s[i + 3] * sn, c.y + s[i + 2] * sn + s[i + 3] * cs, q);
+          ctx.lineWidth = Math.max(0.8, s[i + 4] * 2 * vk);
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(q.x, q.y);
+          ctx.stroke();
+        }
+        if (c.kind === "branch") {
+          ctx.fillStyle = this.floraColor(c.rgb.map((x) => Math.min(255, x + 50)), c.y - c.size, world, p.x, p.y, alpha);
+          for (let i = 0; i < c.tips.length; i += 2) {
+            this.toScreen(c.x + c.tips[i] * cs - c.tips[i + 1] * sn, c.y + c.tips[i] * sn + c.tips[i + 1] * cs, p);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, Math.max(1, 1.6 * vk), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else if (c.kind === "brain") {
+        const r = c.size * vk;
+        this.toScreen(c.x, c.y, p);
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, r, r * 0.8, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+        // Meandering grooves.
+        ctx.strokeStyle = this.floraColor(c.rgb.map((x) => x * 0.55), c.y - c.size * 0.4, world, p.x, p.y, alpha);
+        ctx.lineWidth = Math.max(0.7, 0.9 * vk);
+        for (let k = 1; k <= 3; k++) {
+          const rr = r * (k / 4);
+          ctx.beginPath();
+          for (let a = 0; a <= 16; a++) {
+            const th = Math.PI + (a / 16) * Math.PI;
+            const wob = 1 + 0.12 * Math.sin(a * 1.7 + c.phase + k);
+            const x = p.x + Math.cos(th) * rr * wob;
+            const y = p.y + Math.sin(th) * rr * 0.8 * wob;
+            if (a === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+      } else {
+        const d = c.size;
+        const h = d * 0.22;
+        this.toScreen(c.x, c.y, p);
+        this.toScreen(c.x, c.y - h, q);
+        ctx.lineWidth = Math.max(1, d * 0.08 * vk);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(q.x, q.y, (d / 2) * vk, Math.max(1.5, 4 * vk), 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.lineWidth = Math.max(0.8, 1.3 * vk);
+    for (const g of world.grass) {
+      if (g.x < xMin || g.x > xMax) continue;
+      const sway = (g.lean * 0.25 + Math.sin(t * 0.9 + g.phase + g.x / 90) * 0.3) * g.h;
+      this.toScreen(g.x, g.y, p);
+      this.toScreen(g.x + sway, g.y - g.h, q);
+      ctx.strokeStyle = this.floraColor(GRASS_RGB, g.y, world, p.x, p.y, alpha);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.quadraticCurveTo(p.x, (p.y + q.y) / 2, q.x, q.y);
+      ctx.stroke();
+    }
   }
 
   /** HD kelp: swaying stems with alternating blades instead of glyph columns. */

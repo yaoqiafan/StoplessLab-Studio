@@ -17,6 +17,7 @@ import { KRILL, pickSpecies, SPECIES } from "./species";
 import { DEFS, HABITAT, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
 import type { OceanPhase, OceanTimeMode } from "./i18n";
 import { SurfaceSim } from "./surface";
+import { growFlora, type Coral, type Grass } from "./flora";
 import { M_REF, OCEAN_H, OCEAN_SCREENS, OCEAN_W, type WorldMode } from "./camera";
 
 export interface Fish {
@@ -162,6 +163,9 @@ export class World {
    * every 4 px from x = -width/2 to 1.5 width (the far layers show past the world's ends).
    */
   farFloors: Float32Array[] = [];
+  /** Ocean terrain: the reef's corals and seagrass (see flora.ts). */
+  corals: Coral[] = [];
+  grass: Grass[] = [];
   /** Ocean only: shore-to-deep seabed and habitats. Off gives the flat tank-style seabed. */
   terrainOn = true;
   /** Per species, the x range it keeps to (px), or null for anywhere. */
@@ -475,7 +479,7 @@ export class World {
     for (let i = 0; i < rockCount; i++) {
       // With terrain the rocks gather on the shelf, where the morays and octopuses live.
       const x = terrain
-        ? W * (0.12 + (0.48 * (i + 0.5)) / rockCount) + rand(-W * 0.015, W * 0.015)
+        ? W * (0.2 + (0.4 * (i + 0.5)) / rockCount) + rand(-W * 0.01, W * 0.01)
         : (W * (i + 0.5)) / rockCount + rand(-W * 0.07, W * 0.07);
       this.rocks.push({ x, w: rand(130, 220), h: rand(50, 100) });
     }
@@ -492,16 +496,25 @@ export class World {
       this.floorPx[i] = y;
     }
     this.kelp = [];
-    // With terrain, a kelp forest on the shallow shelf, reaching most of the way to the surface.
-    const kelpCount = terrain ? Math.round((W * 0.4) / 110) : Math.max(4, Math.round(W / 170));
+    // With terrain, a kelp forest among the shelf rocks, past the coral reef, reaching most of
+    // the way to the surface.
+    const kelpCount = terrain ? Math.round((W * 0.25) / 110) : Math.max(4, Math.round(W / 170));
     for (let tries = 0; this.kelp.length < kelpCount && tries < 400; tries++) {
-      const x = terrain ? rand(W * 0.03, W * 0.43) : rand(20, W - 20);
+      const x = terrain ? rand(W * 0.19, W * 0.5) : rand(20, W - 20);
       if (this.rocks.some((r) => Math.abs(x - r.x) < r.w * 0.55)) continue;
       if (this.kelp.some((k) => Math.abs(k.x - x) < 40)) continue;
       const h = terrain ? rand(0.45, 0.8) * (this.floorAt(x) - 30) : rand(0.2, 0.42) * H;
       this.kelp.push({ x, h, phase: rand(0, TAU) });
     }
     this.kelp.sort((a, b) => a.x - b.x);
+    if (terrain) {
+      const f = growFlora(W, (x) => this.floorAt(x), this.rocks);
+      this.corals = f.corals;
+      this.grass = f.grass;
+    } else {
+      this.corals = [];
+      this.grass = [];
+    }
     if (this.mode === "ocean") this.buildFarLayers();
   }
 
