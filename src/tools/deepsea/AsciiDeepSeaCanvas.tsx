@@ -29,6 +29,12 @@ export interface AsciiDeepSeaCanvasProps {
   surface?: boolean;
   /** tank：一屏水缸（默认，专注页背景用它）；ocean：可漫游的大世界（开发中） */
   mode?: WorldMode;
+  /** 水体雾；不传时由网址 ?fx=nofog 决定 */
+  fog?: boolean;
+  /** 光柱与焦散；不传时由网址 ?fx=nooptics 决定 */
+  optics?: boolean;
+  /** 运动调参叠加层；不传时由网址 ?debug=motion 决定 */
+  debugMotion?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
   className?: string;
 }
@@ -49,6 +55,9 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   currents = false,
   surface = false,
   mode = 'tank',
+  fog,
+  optics,
+  debugMotion,
   onPhaseChange,
   className = '',
 }) => {
@@ -83,6 +92,9 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       currents,
       surface,
       mode,
+      fog,
+      optics,
+      debugMotion,
       onPhaseChange: (p) => onPhaseRef.current?.(p),
     });
     engineRef.current = engine;
@@ -141,12 +153,29 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
     engineRef.current?.setCurrents(currents);
   }, [currents]);
 
+  // 以下开关只在调用方传了值时才接管（专注页等不传，保持原样）
+  useEffect(() => {
+    engineRef.current?.setSurface(surface);
+  }, [surface]);
+
+  useEffect(() => {
+    if (fog !== undefined) engineRef.current?.setFog(fog);
+  }, [fog]);
+
+  useEffect(() => {
+    if (optics !== undefined) engineRef.current?.setOptics(optics);
+  }, [optics]);
+
+  useEffect(() => {
+    if (debugMotion !== undefined) engineRef.current?.setDebugMotion(debugMotion);
+  }, [debugMotion]);
+
   return (
     <canvas
       ref={canvasRef}
       data-deepsea-canvas=""
       aria-label={locale === 'zh' ? 'ASCII 深海生态实时画布' : 'ASCII Deep-Sea Aquarium live canvas'}
-      className={`font-mono-tabular block h-full w-full select-none ${className}`}
+      className={`font-mono-tabular block h-full w-full select-none outline-none ${className}`}
     />
   );
 };

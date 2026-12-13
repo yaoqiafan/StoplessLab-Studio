@@ -34,6 +34,12 @@ export interface OceanEngineOptions {
   surface?: boolean;
   /** tank：一屏水缸（默认）；ocean：可漫游的大世界（开发中，?world=ocean） */
   mode?: WorldMode;
+  /** 水体雾（默认开；不传时看网址 ?fx=nofog） */
+  fog?: boolean;
+  /** 水面折射的光柱与焦散（默认开；不传时看网址 ?fx=nooptics） */
+  optics?: boolean;
+  /** 运动调参叠加层（默认关；不传时看网址 ?debug=motion） */
+  debugMotion?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
@@ -83,13 +89,13 @@ export class OceanEngine {
     // 运动调参叠加层：地址栏加 ?debug=motion（不入 UI，仅开发调参用）
     // Accepted before the hash (?debug=motion#tool/deepsea) or after it (#tool/deepsea?debug=motion).
     const hashQuery = window.location.hash.split('?')[1] ?? '';
-    const debugMotion = [window.location.search, hashQuery].some((q) => new URLSearchParams(q).get('debug') === 'motion');
+    const debugMotion = opts.debugMotion ?? [window.location.search, hashQuery].some((q) => new URLSearchParams(q).get('debug') === 'motion');
     this.renderer.setDebugMotion(debugMotion);
     // A/B switch for the depth fog: ?fx=nofog (dev only).
     const fx = [window.location.search, hashQuery].map((q) => new URLSearchParams(q).get('fx') ?? '').join(',');
-    if (fx.includes('nofog')) this.renderer.setFog(false);
+    if (!(opts.fog ?? !fx.includes('nofog'))) this.renderer.setFog(false);
     // Surface-driven sun shafts and seabed caustics: ?fx=nooptics turns them off.
-    if (fx.includes('nooptics')) this.renderer.setOptics(false);
+    if (!(opts.optics ?? !fx.includes('nooptics'))) this.renderer.setOptics(false);
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
     if (debugMotion) {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
@@ -207,6 +213,29 @@ export class OceanEngine {
   setSpotlight(mode: SpotlightMode) {
     this.renderer.setSpotlight(mode);
     this.repaintIfIdle();
+  }
+
+  setFog(on: boolean) {
+    this.renderer.setFog(on);
+    this.repaintIfIdle();
+  }
+
+  setOptics(on: boolean) {
+    this.renderer.setOptics(on);
+    this.repaintIfIdle();
+  }
+
+  setDebugMotion(on: boolean) {
+    this.renderer.setDebugMotion(on);
+    this.repaintIfIdle();
+  }
+
+  /** Show or hide the sea surface and its sky band (the tank re-seeds, as on any resize). */
+  setSurface(on: boolean) {
+    if (on === this.surfaceOn) return;
+    this.surfaceOn = on;
+    if (this.rig) this.homed = false;
+    this.resize();
   }
 
   setCurrents(on: boolean) {

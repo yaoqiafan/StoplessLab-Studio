@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Check,
+  Compass,
   ExternalLink,
   FastForward,
   Flashlight,
@@ -13,6 +15,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Settings2,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -60,11 +63,69 @@ const SPOTLIGHT_META: Record<SpotlightMode, { zh: string; en: string; cls: strin
   amber: { zh: '暖光手电', en: 'Torch', cls: 'border-amber-300/50 bg-amber-500/20 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.3)]' },
 };
 
-/** The explorable ocean is developed behind ?world=ocean (before or after the hash). */
-function readWorldMode(): WorldMode {
-  const hashQuery = window.location.hash.split('?')[1] ?? '';
-  return [window.location.search, hashQuery].some((q) => new URLSearchParams(q).get('world') === 'ocean') ? 'ocean' : 'tank';
+/**
+ * View switches that used to live only in the address: ?world=ocean, ?fx=nofog,nooptics,nosurface
+ * and ?debug=motion (before or after the hash). The toolbar sets them and writes them back, so a
+ * link still opens the same view.
+ */
+interface ViewFlags {
+  world: WorldMode;
+  surface: boolean;
+  optics: boolean;
+  fog: boolean;
+  debug: boolean;
 }
+
+const FX_TOKENS = ['nofog', 'nooptics', 'nosurface'];
+
+function readViewFlags(): ViewFlags {
+  const hashQuery = window.location.hash.split('?')[1] ?? '';
+  const qs = [window.location.search, hashQuery].map((q) => new URLSearchParams(q));
+  const fx = qs.map((q) => q.get('fx') ?? '').join(',');
+  return {
+    world: qs.some((q) => q.get('world') === 'ocean') ? 'ocean' : 'tank',
+    surface: !/nosurface/.test(window.location.search + window.location.hash),
+    optics: !fx.includes('nooptics'),
+    fog: !fx.includes('nofog'),
+    debug: qs.some((q) => q.get('debug') === 'motion'),
+  };
+}
+
+function writeViewFlags(f: ViewFlags) {
+  const url = new URL(window.location.href);
+  const [hashPath, hashQuery = ''] = url.hash.split('?');
+  const search = new URLSearchParams(url.search);
+  const hq = new URLSearchParams(hashQuery);
+  // Other fx tokens (if any) are kept.
+  const otherFx = [search.get('fx'), hq.get('fx')]
+    .join(',')
+    .split(',')
+    .filter((t) => t && !FX_TOKENS.includes(t));
+  for (const q of [search, hq]) {
+    q.delete('world');
+    q.delete('fx');
+    q.delete('debug');
+    q.delete('nosurface');
+  }
+  // The tool's own query rides after its hash (#tool/deepsea?world=ocean); without a hash, the search.
+  const target = hashPath.startsWith('#tool/') ? hq : search;
+  if (f.world === 'ocean') target.set('world', 'ocean');
+  const fx = [...otherFx, ...(f.fog ? [] : ['nofog']), ...(f.optics ? [] : ['nooptics']), ...(f.surface ? [] : ['nosurface'])];
+  if (fx.length) target.set('fx', fx.join(','));
+  if (f.debug) target.set('debug', 'motion');
+  const s = search.toString().replace(/%2C/g, ',');
+  const h = hq.toString().replace(/%2C/g, ',');
+  url.search = s ? `?${s}` : '';
+  url.hash = hashPath + (h ? `?${h}` : '');
+  window.history.replaceState(window.history.state, '', url);
+}
+
+const VIEW_OPTIONS: { key: 'surface' | 'optics' | 'fog' | 'debug'; zh: string; en: string; descZh: string; descEn: string }[] = [
+  { key: 'surface', zh: '海面', en: 'Surface', descZh: '顶部的天空带和起伏的水面', descEn: 'Sky band and the rippling surface' },
+  { key: 'optics', zh: '光柱与焦散', en: 'Light & caustics', descZh: '水面折射下来的光柱和海床光斑', descEn: 'Sun shafts and seabed caustics' },
+  { key: 'fog', zh: '水雾', en: 'Water fog', descZh: '远处的生物淡入水色', descEn: 'Far animals fade into the water' },
+  { key: 'debug', zh: '运动调参', en: 'Motion debug', descZh: '显示运动意图和速度的调试叠加层', descEn: 'Overlay of motion intent and speed' },
+];
 
 /** 输入控件聚焦时不响应单键快捷键 */
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -98,8 +159,19 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
   const [fullscreen, setFullscreen] = useState<boolean>(false);
   const [spotlight, setSpotlight] = useState<SpotlightMode>('off');
   const [currents, setCurrents] = useState<boolean>(true);
-  const [worldMode] = useState<WorldMode>(readWorldMode);
+  const [view, setView] = useState<ViewFlags>(readViewFlags);
+  const [viewMenuOpen, setViewMenuOpen] = useState<boolean>(false);
+  const worldMode = view.world;
   const menuRef = useRef<HTMLDivElement>(null);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+
+  const updateView = (patch: Partial<ViewFlags>) => {
+    setView((prev) => {
+      const next = { ...prev, ...patch };
+      writeViewFlags(next);
+      return next;
+    });
+  };
 
   const cycleSpotlight = () => {
     sfx.switch();
@@ -121,6 +193,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
 
   // Esc 优先关闭物种数量面板，其次退出全屏屏保，绝不误关外层工作台
   useEscapeLayer(speciesMenuOpen, () => setSpeciesMenuOpen(false));
+  useEscapeLayer(viewMenuOpen, () => setViewMenuOpen(false));
   useEscapeLayer(fullscreen, () => {
     sfx.tap();
     setFullscreen(false);
@@ -136,6 +209,17 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
   }, [speciesMenuOpen]);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(e.target as Node)) {
+        setViewMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [viewMenuOpen]);
 
   const { activeSpeciesTypes, totalCreatures } = useMemo(() => {
     let types = 0;
@@ -476,6 +560,82 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
 
           <button
             type="button"
+            data-deepsea-world={worldMode}
+            aria-pressed={worldMode === 'ocean'}
+            onClick={() => {
+              sfx.switch();
+              updateView({ world: worldMode === 'ocean' ? 'tank' : 'ocean' });
+            }}
+            title={pick(
+              '大海模式（试验）：四屏宽的海，滚轮缩放、拖动漫游；再点一下回到一屏水缸',
+              'Open ocean (beta): four screens wide, wheel to zoom, drag to roam; click again for the tank',
+            )}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer ${
+              worldMode === 'ocean'
+                ? 'border-teal-300/50 bg-teal-500/20 text-teal-100 shadow-[0_0_14px_rgba(45,212,191,0.28)]'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Compass className="h-3 w-3" />
+            <span>{pick('大海模式', 'Open ocean')}</span>
+          </button>
+
+          <div ref={viewMenuRef} className="relative">
+            <button
+              type="button"
+              data-deepsea-view-menu=""
+              aria-expanded={viewMenuOpen}
+              onClick={() => {
+                sfx.tap();
+                setViewMenuOpen((v) => !v);
+              }}
+              title={pick('画面效果：海面、光柱、水雾、调参叠加层', 'View effects: surface, light, fog, debug overlay')}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer ${
+                viewMenuOpen
+                  ? 'border-sky-400/45 bg-sky-500/18 text-sky-100'
+                  : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'
+              }`}
+            >
+              <Settings2 className="h-3 w-3" />
+              <span>{pick('画面', 'View')}</span>
+            </button>
+            {viewMenuOpen && (
+              <div className="absolute right-0 top-full z-40 mt-2 w-[230px] rounded-2xl border border-white/12 bg-[#080d1b]/98 p-1.5 text-xs text-slate-200 shadow-[0_24px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl">
+                {VIEW_OPTIONS.map((o) => {
+                  const on = view[o.key];
+                  return (
+                    <button
+                      key={o.key}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={on}
+                      data-deepsea-view={o.key}
+                      onClick={() => {
+                        sfx.tap();
+                        updateView({ [o.key]: !on });
+                      }}
+                      className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/8 cursor-pointer"
+                    >
+                      <span
+                        className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                          on ? 'border-sky-400/60 bg-sky-500/30 text-sky-100' : 'border-white/20 bg-black/30'
+                        }`}
+                      >
+                        {on && <Check className="h-2.5 w-2.5" />}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-[11px] text-white">{pick(o.zh, o.en)}</span>
+                        <span className="block text-[10px] text-slate-400">{pick(o.descZh, o.descEn)}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
             data-deepsea-currents={currents ? 'on' : 'off'}
             aria-pressed={currents}
             onClick={() => {
@@ -516,6 +676,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             onClick={() => {
               sfx.pop();
               setSpeciesMenuOpen(false);
+              setViewMenuOpen(false);
               setFullscreen(true);
             }}
             className="press-tactile inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-100 hover:bg-sky-500/25 cursor-pointer"
@@ -542,13 +703,25 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             interactive
             spotlight={spotlight}
             currents={currents}
-            surface
+            surface={view.surface}
             mode={worldMode}
+            fog={view.fog}
+            optics={view.optics}
+            debugMotion={view.debug}
             onPhaseChange={setLivePhase}
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-xs text-slate-400">
             {pick('深海生态正在全屏屏保模式运行中…', 'Deep-sea aquarium running in fullscreen…')}
+          </div>
+        )}
+
+        {worldMode === 'ocean' && !fullscreen && (
+          <div className="pointer-events-none absolute bottom-3 left-3 rounded-full border border-teal-300/30 bg-black/65 px-2.5 py-1 font-mono-tabular text-[10px] text-teal-100/90 backdrop-blur-md">
+            {pick(
+              '大海模式 · 滚轮缩放 · 拖动漫游 · 双击放大 · 方向键移动 · Home 回原位',
+              'Open ocean · wheel zoom · drag to roam · double-click zoom · arrows move · Home resets',
+            )}
           </div>
         )}
 
@@ -624,8 +797,11 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               interactive
               spotlight={spotlight}
               currents={currents}
-              surface
+              surface={view.surface}
               mode={worldMode}
+              fog={view.fog}
+              optics={view.optics}
+              debugMotion={view.debug}
               onPhaseChange={setLivePhase}
             />
 
@@ -668,6 +844,24 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
                   {cellSize === null ? pick('自动', 'Auto') : `${cellSize}px`}
                 </span>
               </div>
+
+              <button
+                type="button"
+                aria-pressed={worldMode === 'ocean'}
+                onClick={() => {
+                  sfx.switch();
+                  updateView({ world: worldMode === 'ocean' ? 'tank' : 'ocean' });
+                }}
+                title={pick('大海模式：滚轮缩放、拖动漫游', 'Open ocean: wheel to zoom, drag to roam')}
+                className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] cursor-pointer ${
+                  worldMode === 'ocean'
+                    ? 'border-teal-300/50 bg-teal-500/20 text-teal-100'
+                    : 'border-white/12 bg-white/5 text-slate-200 hover:bg-white/12'
+                }`}
+              >
+                <Compass className="h-3 w-3" />
+                <span>{pick('大海模式', 'Open ocean')}</span>
+              </button>
 
               <button
                 type="button"
