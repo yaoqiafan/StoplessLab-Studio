@@ -61,7 +61,14 @@ export interface Particle {
   life: number;
   /** Marine snow layer depth (0.4 far, 0.7 mid, 1 near); other kinds leave it at 1. */
   z?: number;
+  /** A food pellet the user dropped (ocean feed mode): fish gather to it while it sinks. */
+  fed?: boolean;
 }
+
+/** Most animals the user may put into the ocean at once. */
+export const PLACED_MAX = 60;
+/** Most food pellets in the water at once. */
+const FOOD_MAX = 80;
 
 export interface Kelp {
   x: number;
@@ -257,6 +264,7 @@ export class World {
   }
 
   private targetCountFor(kind: Kind): number {
+    if (DEFS[kind].oceanOnly && this.mode !== "ocean") return 0;
     if (this.counts) {
       const v = this.counts[kind];
       return v === undefined ? 0 : clamp(Math.round(v), 0, 30) * this.screens;
@@ -359,7 +367,7 @@ export class World {
 
     for (const kind of KINDS) {
       const want = this.targetCountFor(kind);
-      const existing = this.creatures.filter((c) => c.kind === kind);
+      const existing = this.creatures.filter((c) => c.kind === kind && !c.placed);
       if (existing.length < want) {
         if (kind === "moray") morayChanged = true;
         const def = DEFS[kind];
@@ -696,6 +704,127 @@ export class World {
     }
   }
 
+  /** Pellets of user food in the water (sinking, not yet on the seabed). */
+  private foodN = 0;
+
+  /** Feed mode: scatter a pinch of food pellets at (x, y); they sink, fish gather and eat them. */
+  feed(x: number, y: number) {
+    let n = 0;
+    for (const p of this.particles) if (p.fed) n++;
+    const add = Math.min(12, FOOD_MAX - n);
+    const top = Math.max(2, y);
+    for (let i = 0; i < add; i++) {
+      this.particles.push({ kind: 2, x: x + rand(-14, 14), y: top + rand(-6, 6), v: rand(7, 13), life: 30, z: 1, fed: true });
+    }
+    if (y < 40) this.surface.impulse(x, 60, 8);
+    this.foodN = n + add;
+  }
+
+  /** The nearest sinking food pellet within range, or null. */
+  nearFood(x: number, y: number, range: number): { x: number; y: number } | null {
+    if (this.foodN === 0) return null;
+    let best: Particle | null = null;
+    let bestD = range * range;
+    for (const p of this.particles) {
+      if (!p.fed || p.y >= this.floorAt(p.x) - 3) continue;
+      const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /** Sinking pellets draw calm fish in; a fish that reaches one eats it. */
+  private stepFood() {
+    let n = 0;
+    const ps = this.particles;
+    for (let i = ps.length - 1; i >= 0; i--) {
+      const p = ps[i];
+      if (!p.fed || p.y >= this.floorAt(p.x) - 3) continue;
+      n++;
+      this.lures.push({ x: p.x, y: p.y, r: 300 });
+      for (const f of this.fish) {
+        if (!f.alive) continue;
+        const dx = f.x - p.x;
+        if (dx > 7 || dx < -7) continue;
+        const dy = f.y - p.y;
+        if (dy > 7 || dy < -7) continue;
+        // A nibble at a time: a pinch lasts a moment while the school mobs it.
+        if (Math.random() > 0.08) continue;
+        ps.splice(i, 1);
+        n--;
+        if (Math.random() < 0.3) this.emit("eat", p.x, p.y);
+        break;
+      }
+    }
+    this.foodN = n;
+  }
+
+  /** Placement mode: put an animal of this kind at (x, y). Returns it, or null at the cap. */
+  addCreature(kind: Kind, x: number, y: number): Creature | null {
+    if (this.width < 1 || this.placedCount >= PLACED_MAX) return null;
+    const def = DEFS[kind];
+    x = clamp(x, 10, this.width - 10);
+    const slot = this.creatures.filter((c) => c.kind === kind).length;
+    const c = makeCreature(kind, this.nextCreatureId++, slot);
+    c.placed = true;
+    c.L = def.sprite ? def.size(0) * this.cw : def.size(this.sizeRef);
+    c.depth = rand(def.depth[0], def.depth[1]);
+    def.spawn(c, this, slot);
+    const fl = this.floorAt(x);
+    if (kind === "seahorse" && this.kelp.length) {
+      // Seahorses hold on to the nearest kelp stalk.
+      let best = 0;
+      for (let i = 1; i < this.kelp.length; i++) if (Math.abs(this.kelp[i].x - x) < Math.abs(this.kelp[best].x - x)) best = i;
+      c.home = best;
+    } else if (kind === "moray" && this.rocks.length) {
+      // A moray needs a den: the rock nearest to where it was put.
+      let best = this.rocks[0];
+      for (const r of this.rocks) if (Math.abs(r.x - x) < Math.abs(best.x - x)) best = r;
+      const side = x < best.x ? -1 : 1;
+      c.homeX = best.x + side * best.w * 0.3;
+      c.homeY = this.floorAt(c.homeX) + 14;
+      c.face = c.faceWant = side;
+      c.x = c.homeX;
+      c.y = c.homeY;
+      this.version++;
+    } else if (def.seabed) {
+      // Seabed animals keep their own height above the floor.
+      const lift = this.floorAt(c.x) - c.y;
+      c.x = x;
+      c.y = fl - lift;
+    } else {
+      c.x = x;
+      c.y = clamp(y, 12, fl - c.L * 0.3);
+      c.homeX = x;
+      c.homeY = c.y;
+      c.dir = c.face >= 0 ? 1 : -1;
+    }
+    c.respawnAt = 0;
+    this.creatures.push(c);
+    return c;
+  }
+
+  get placedCount() {
+    let n = 0;
+    for (const c of this.creatures) if (c.placed) n++;
+    return n;
+  }
+
+  /** Take out every animal the user put in. */
+  clearPlaced() {
+    const gone = new Set(this.creatures.filter((c) => c.placed));
+    if (!gone.size) return;
+    this.creatures = this.creatures.filter((c) => !c.placed);
+    for (const c of this.creatures) if (c.target && gone.has(c.target as Creature)) {
+      c.target = null;
+      c.mode = 0;
+    }
+    if ([...gone].some((c) => c.kind === "moray")) this.version++;
+  }
+
   splash(x: number, y: number) {
     this.emit("splash", x, y);
     // At (or above) the surface: a drop into the water.
@@ -713,8 +842,12 @@ export class World {
       f.vy += (dy / d) * k;
       f.alarm = 1;
     }
-    // A sudden disturbance makes an octopus ink and bolt.
+    // A sudden disturbance makes an octopus ink and bolt, a pufferfish swell, a lobster
+    // tail-flip and a stingray glide off.
     for (const c of this.creatures) {
+      if (c.alive && (c.kind === "puffer" || c.kind === "lobster" || c.kind === "stingray") && Math.hypot(c.x - x, c.y - y) < 170) {
+        c.aux = c.kind === "puffer" ? 4 : 1;
+      }
       if (c.alive && c.kind === "octopus" && Math.hypot(c.x - x, c.y - y) < 160 && c.state !== "jetting away (ink!)") {
         c.state = "jetting away (ink!)";
         c.stateT = 0;
@@ -732,6 +865,7 @@ export class World {
     }
     this.rebuildHash();
     this.stepCreatures(dt);
+    if (this.foodN > 0) this.stepFood();
     this.stepFish(dt);
     this.stepParticles(dt);
     this.respawnFish();

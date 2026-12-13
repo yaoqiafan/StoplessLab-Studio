@@ -3,7 +3,7 @@
  * - 固定步长 60Hz 物理与状态机模拟
  * - 支持中英双语 HUD、昼夜时段手动/自动倍速、暂停、离屏自动停帧、prefers-reduced-motion
  */
-import type { Kind } from './creatures';
+import { DEFS, type Creature, type Kind } from './creatures';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 import { AsciiRenderer, type SpotlightMode } from './renderer';
 import { Camera, type WorldMode } from './camera';
@@ -55,7 +55,14 @@ export interface OceanEngineOptions {
   /** 大海模式视野最多露出海床下多少像素（默认 80；不传时看网址 ?seabed=） */
   seabed?: number;
   onPhaseChange?: (phase: OceanPhase) => void;
+  /** 大海模式：跟随的生物变了（英文名，null 为停止跟随） */
+  onFollowChange?: (name: string | null) => void;
+  /** 大海模式：用户放进海里的生物数变了 */
+  onPlacedChange?: (count: number) => void;
 }
+
+/** What a click does in the open ocean: startle (look), drop food, or put in an animal. */
+export type OceanTool = 'look' | 'feed' | 'place';
 
 export class OceanEngine {
   private world: World;
@@ -79,6 +86,12 @@ export class OceanEngine {
   private interactive = true;
   private lastPhase: OceanPhase | null = null;
   private onPhaseChange?: (phase: OceanPhase) => void;
+  private onFollowChange?: (name: string | null) => void;
+  private onPlacedChange?: (count: number) => void;
+  private tool: OceanTool = 'look';
+  private placeKind: Kind = 'puffer';
+  /** The animal the camera follows (ocean mode), or null. */
+  private follow: Creature | null = null;
   private reducedMotion: MediaQueryList;
   /** Height of the sky band above the water (CSS px); 0 with ?fx=nosurface. */
   private band = 0;
@@ -135,6 +148,8 @@ export class OceanEngine {
     this.interactive = opts.interactive ?? true;
     this.surfaceOn = (opts.surface ?? false) && !/nosurface/.test(window.location.search + window.location.hash);
     this.onPhaseChange = opts.onPhaseChange;
+    this.onFollowChange = opts.onFollowChange;
+    this.onPlacedChange = opts.onPlacedChange;
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (this.world.mode === 'ocean') {
       this.rig = new CameraRig(this.camera);
@@ -355,6 +370,51 @@ export class OceanEngine {
     this.onPhaseChange = cb;
   }
 
+  setOnFollowChange(cb?: (name: string | null) => void) {
+    this.onFollowChange = cb;
+  }
+
+  setOnPlacedChange(cb?: (count: number) => void) {
+    this.onPlacedChange = cb;
+  }
+
+  /** Ocean mode: what a click does, and which animal placement mode puts in. */
+  setTool(tool: OceanTool, kind?: Kind) {
+    this.tool = tool;
+    if (kind) this.placeKind = kind;
+  }
+
+  /** Ocean mode: take out every animal the user put in. */
+  clearPlaced() {
+    this.world.clearPlaced();
+    if (this.follow?.placed) this.setFollow(null);
+    this.onPlacedChange?.(this.world.placedCount);
+    this.repaintIfIdle();
+  }
+
+  /** Ocean mode: stop following an animal. */
+  stopFollow() {
+    this.setFollow(null);
+  }
+
+  private setFollow(c: Creature | null) {
+    if (this.follow === c) return;
+    this.follow = c;
+    this.onFollowChange?.(c ? DEFS[c.kind].name : null);
+  }
+
+  /** A click in the ocean: stop following, startle, drop food or put in an animal. */
+  private oceanClick(x: number, y: number) {
+    if (this.follow) {
+      this.setFollow(null);
+      return;
+    }
+    if (this.tool === 'feed') this.world.feed(x, y);
+    else if (this.tool === 'place') {
+      if (this.world.addCreature(this.placeKind, x, y)) this.onPlacedChange?.(this.world.placedCount);
+    } else this.world.splash(x, y);
+  }
+
   destroy() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
@@ -433,6 +493,9 @@ export class OceanEngine {
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     if (this.rig) {
+      const f = this.follow;
+      if (f && (!f.alive || !this.world.creatures.includes(f))) this.setFollow(null);
+      else if (f && !this.rig.dragging) this.rig.track(f.x, f.y, dt);
       this.rig.step(dt);
       this.updateLod();
     }
@@ -529,6 +592,7 @@ export class OceanEngine {
     // A press on the minimap glides the view there instead of dragging.
     const mini = this.touches.size === 0 ? this.renderer.minimapHit(s.x, s.y) : null;
     if (mini !== null) {
+      this.setFollow(null);
       rig.glideTo(mini * this.world.width);
       this.redrawIfIdle();
       return;
@@ -576,7 +640,11 @@ export class OceanEngine {
       t.t = e.timeStamp;
       rig.dragBy(dx, dy, dtMs);
     }
-    if (this.press) this.press.moved += Math.hypot(dx, dy);
+    if (this.press) {
+      this.press.moved += Math.hypot(dx, dy);
+      // Dragging the view away lets go of the animal being followed.
+      if (this.press.moved > 12 && this.follow) this.setFollow(null);
+    }
     this.redrawIfIdle();
   }
 
@@ -602,7 +670,7 @@ export class OceanEngine {
     // A short press that barely moved is a click: the old splash.
     if (press && !press.multi && press.moved < 5 && e.timeStamp - press.t0 < 250 && e.type === 'pointerup' && !this.paused && !this.reducedMotion.matches) {
       const { x, y, inside } = this.toLocal(e);
-      if (inside) this.world.splash(x, y);
+      if (inside) this.oceanClick(x, y);
     }
     this.redrawIfIdle();
   };
@@ -619,6 +687,17 @@ export class OceanEngine {
   private onDoubleClick = (e: MouseEvent) => {
     if (!this.interactive || !this.rig) return;
     const s = this.screenPoint(e);
+    // Double-click an animal to follow it; anywhere else zooms in.
+    if (this.tool === 'look') {
+      const i = this.renderer.creatureAt(s.x, s.y);
+      const c = i >= 0 ? this.world.creatures[i] : null;
+      if (c && c.alive) {
+        this.setFollow(c);
+        if (this.rig.zoomGoal < 0.8) this.rig.zoomAt(s.x, s.y, 1 / this.rig.zoomGoal);
+        this.redrawIfIdle();
+        return;
+      }
+    }
     this.rig.zoomAt(s.x, s.y, 2);
     this.redrawIfIdle();
   };
@@ -632,6 +711,7 @@ export class OceanEngine {
     const known = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'a', 'd', 'w', 's', 'q', 'e', '+', '=', '-', '_', 'Home', '0'];
     if (!known.includes(k)) return;
     e.preventDefault();
+    if (e.type === 'keydown' && k !== '+' && k !== '=' && k !== '-' && k !== '_' && k !== 'q' && k !== 'e') this.setFollow(null);
     if (k === '0') {
       // 0: the whole ocean, or back to zoom 1.
       if (e.type === 'keydown') rig.overview();

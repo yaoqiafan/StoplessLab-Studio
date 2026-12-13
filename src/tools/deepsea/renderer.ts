@@ -312,6 +312,22 @@ export class AsciiRenderer {
   }
 
   /** A point on the minimap → that fraction of the ocean's width, or null if outside it. */
+  /** Index (in world.creatures) of the animal drawn at screen point (sx, sy) last frame, or -1. */
+  creatureAt(sx: number, sy: number): number {
+    const pc = Math.floor(sx / this.cw);
+    const pr = Math.floor(sy / this.ch);
+    for (let d = 0; d <= 2; d++) {
+      for (let r = pr - d; r <= pr + d; r++) {
+        for (let c = pc - d; c <= pc + d; c++) {
+          if (c < 0 || r < 0 || c >= this.cols || r >= this.rows) continue;
+          const o = this.cOwner[r * this.cols + c];
+          if (o) return o - 1;
+        }
+      }
+    }
+    return -1;
+  }
+
   minimapHit(sx: number, sy: number): number | null {
     const r = this.miniRect;
     if (!r || sx < r.x - 4 || sx > r.x + r.w + 4 || sy < r.y - 4 || sy > r.y + r.h + 4) return null;

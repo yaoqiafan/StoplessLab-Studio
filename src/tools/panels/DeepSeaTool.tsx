@@ -22,6 +22,11 @@ import {
   Sunrise,
   Sunset,
   Waves,
+  Eye,
+  Fish,
+  PawPrint,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { useLocale } from '../../i18n/LocaleContext';
 import { sfx } from '../../utils/sfx';
@@ -29,12 +34,14 @@ import { useEscapeLayer } from '../../utils/useEscapeLayer';
 import type { Kind } from '../deepsea/creatures';
 import type { SpotlightMode } from '../deepsea/renderer';
 import { AsciiDeepSeaCanvas } from '../deepsea/AsciiDeepSeaCanvas';
+import type { OceanTool } from '../deepsea/engine';
 import type { WorldMode } from '../deepsea/camera';
 import {
   CREATURE_CATALOG,
   DEFAULT_SPECIES_COUNTS,
   OCEAN_PRESETS,
   buildPresetCounts,
+  translateAnimalName,
   translatePhase,
   type OceanPhase,
   type OceanTimeMode,
@@ -199,6 +206,14 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
   const [view, setView] = useState<ViewFlags>(readViewFlags);
   const [viewMenuOpen, setViewMenuOpen] = useState<boolean>(false);
   const worldMode = view.world;
+  // Open ocean: what a click does, which animal to put in, the animal being followed.
+  const [oceanTool, setOceanTool] = useState<OceanTool>('look');
+  const [placeKind, setPlaceKind] = useState<Kind>('puffer');
+  const [placedCount, setPlacedCount] = useState(0);
+  const [followName, setFollowName] = useState<string | null>(null);
+  const [clearPlacedToken, setClearPlacedToken] = useState(0);
+  const [stopFollowToken, setStopFollowToken] = useState(0);
+  const catalog = useMemo(() => CREATURE_CATALOG.filter((c) => worldMode === 'ocean' || !c.oceanOnly), [worldMode]);
   const menuRef = useRef<HTMLDivElement>(null);
   const viewMenuRef = useRef<HTMLDivElement>(null);
 
@@ -261,7 +276,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
   const { activeSpeciesTypes, totalCreatures } = useMemo(() => {
     let types = 0;
     let total = 0;
-    for (const item of CREATURE_CATALOG) {
+    for (const item of catalog) {
       const n = speciesCounts[item.kind] ?? 0;
       if (n > 0) {
         types++;
@@ -269,7 +284,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
       }
     }
     return { activeSpeciesTypes: types, totalCreatures: total };
-  }, [speciesCounts]);
+  }, [speciesCounts, catalog]);
 
   const handleSelectPreset = (id: string) => {
     const preset = OCEAN_PRESETS.find((p) => p.id === id);
@@ -345,8 +360,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               <SlidersHorizontal className="h-3 w-3" />
               <span className="font-mono-tabular">
                 {pick(
-                  `物种 (${activeSpeciesTypes}/16 · ${totalCreatures}只)`,
-                  `Species (${activeSpeciesTypes}/16 · ${totalCreatures})`,
+                  `物种 (${activeSpeciesTypes}/${catalog.length} · ${totalCreatures}只)`,
+                  `Species (${activeSpeciesTypes}/${catalog.length} · ${totalCreatures})`,
                 )}
               </span>
             </button>
@@ -391,7 +406,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
 
                 {/* 16 种大型海洋生物：点击名称快速开关，-/+ 逐只增减 */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[270px] overflow-y-auto pr-0.5">
-                  {CREATURE_CATALOG.map((item) => {
+                  {catalog.map((item) => {
                     const count = speciesCounts[item.kind] ?? 0;
                     const active = count > 0;
                     return (
@@ -604,8 +619,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               updateView({ world: worldMode === 'ocean' ? 'tank' : 'ocean' });
             }}
             title={pick(
-              '大海模式（试验）：四屏宽的海，滚轮缩放、拖动漫游；再点一下回到一屏水缸',
-              'Open ocean (beta): four screens wide, wheel to zoom, drag to roam; click again for the tank',
+              '大海模式（试验）：八屏宽的海，滚轮缩放、拖动漫游；再点一下回到一屏水缸',
+              'Open ocean (beta): eight screens wide, wheel to zoom, drag to roam; click again for the tank',
             )}
             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] cursor-pointer ${
               worldMode === 'ocean'
@@ -772,6 +787,12 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             panorama={view.panorama}
             minimap={view.minimap}
             seabed={view.seabed}
+            tool={oceanTool}
+            placeKind={placeKind}
+            clearPlacedToken={clearPlacedToken}
+            stopFollowToken={stopFollowToken}
+            onFollowChange={setFollowName}
+            onPlacedChange={setPlacedCount}
             onPhaseChange={setLivePhase}
           />
         ) : (
@@ -781,10 +802,108 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
         )}
 
         {worldMode === 'ocean' && !fullscreen && (
+          <div
+            data-deepsea-ocean-tools=""
+            className="absolute left-3 top-14 z-10 flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-1.5"
+          >
+            <div className="inline-flex items-center gap-0.5 rounded-xl border border-teal-300/25 bg-black/65 p-0.5 text-[11px] backdrop-blur-md">
+              {(
+                [
+                  { id: 'look', icon: Eye, zh: '观察', en: 'Look', tipZh: '点一下惊散鱼群，双击生物让镜头跟着它', tipEn: 'Click to startle, double-click an animal to follow it' },
+                  { id: 'feed', icon: Fish, zh: '喂食', en: 'Feed', tipZh: '点一下撒一把饲料，鱼群会围过来吃，沉底的碎屑螃蟹、龙虾和海星会来捡', tipEn: 'Click to drop food: fish gather, crabs, lobsters and starfish pick up what sinks' },
+                  { id: 'place', icon: PawPrint, zh: '放生物', en: 'Add animals', tipZh: '选一种生物，再点海里的位置把它放进去', tipEn: 'Pick an animal, then click in the sea to put it there' },
+                ] as const
+              ).map((t) => {
+                const Icon = t.icon;
+                const on = oceanTool === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    data-deepsea-tool-mode={t.id}
+                    aria-pressed={on}
+                    title={pick(t.tipZh, t.tipEn)}
+                    onClick={() => {
+                      sfx.tap();
+                      setOceanTool(t.id);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 cursor-pointer ${
+                      on ? 'bg-teal-500/25 text-teal-50' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-3 w-3" />
+                    <span>{pick(t.zh, t.en)}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {oceanTool === 'place' && (
+              <div className="flex max-w-[460px] flex-wrap items-center gap-1 rounded-xl border border-teal-300/20 bg-black/70 p-1.5 text-[11px] backdrop-blur-md">
+                {CREATURE_CATALOG.map((item) => (
+                  <button
+                    key={item.kind}
+                    type="button"
+                    data-deepsea-place-kind={item.kind}
+                    aria-pressed={placeKind === item.kind}
+                    title={locale === 'zh' ? item.nameZh : item.nameEn}
+                    onClick={() => {
+                      sfx.tap();
+                      setPlaceKind(item.kind);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 cursor-pointer ${
+                      placeKind === item.kind
+                        ? 'border-teal-300/60 bg-teal-500/25 text-teal-50'
+                        : 'border-white/10 bg-white/[0.04] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <span>{item.emoji}</span>
+                    <span>{locale === 'zh' ? item.nameZh : item.nameEn}</span>
+                  </button>
+                ))}
+                <span className="ml-1 font-mono-tabular text-[10px] text-slate-400">
+                  {pick(`已放 ${placedCount}/60`, `${placedCount}/60 added`)}
+                </span>
+                <button
+                  type="button"
+                  data-deepsea-clear-placed=""
+                  disabled={placedCount === 0}
+                  onClick={() => {
+                    sfx.tap();
+                    setClearPlacedToken((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-400/25 bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/20 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="h-2.5 w-2.5" />
+                  {pick('清除我放的', 'Remove mine')}
+                </button>
+              </div>
+            )}
+
+            {followName && (
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/35 bg-black/70 px-2.5 py-1 text-[11px] text-amber-100 backdrop-blur-md">
+                <span>{pick(`正在跟随：${translateAnimalName(followName, 'zh')} · 拖动或点画面停止`, `Following: ${followName} · drag or click to stop`)}</span>
+                <button
+                  type="button"
+                  aria-label={pick('停止跟随', 'Stop following')}
+                  onClick={() => {
+                    sfx.tap();
+                    setStopFollowToken((n) => n + 1);
+                  }}
+                  className="rounded p-0.5 text-amber-200 hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {worldMode === 'ocean' && !fullscreen && (
           <div className="pointer-events-none absolute bottom-3 left-3 rounded-full border border-teal-300/30 bg-black/65 px-2.5 py-1 font-mono-tabular text-[10px] text-teal-100/90 backdrop-blur-md">
             {pick(
-              '大海模式 · 滚轮缩放 · 拖动漫游 · 双击放大 · 方向键移动 · 0 键看全景 · 点小地图跳转 · Home 回原位',
-              'Open ocean · wheel zoom · drag to roam · double-click zoom · arrows move · 0 for the whole ocean · click the minimap to jump · Home resets',
+              '大海模式 · 滚轮缩放 · 拖动漫游 · 双击生物跟随 · 方向键移动 · 0 键看全景 · 点小地图跳转 · Home 回原位',
+              'Open ocean · wheel zoom · drag to roam · double-click an animal to follow · arrows move · 0 for the whole ocean · click the minimap to jump · Home resets',
             )}
           </div>
         )}

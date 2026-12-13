@@ -81,6 +81,16 @@ export class CameraRig {
   }
 
   /** Glide so the view centre ends at world x (the glide's decay carries it exactly there). */
+  /** Follow a moving point: the view centre eases toward it (call before step()). */
+  track(x: number, y: number, dt: number) {
+    const c = this.cam;
+    this.anchor = null;
+    this.vx = this.vy = 0;
+    const k = this.reduced || dt <= 0 ? 1 : 1 - Math.exp(-dt / 0.45);
+    c.x += (x - c.x) * k;
+    c.y += (y - c.y) * k;
+  }
+
   glideTo(x: number) {
     this.anchor = null;
     // (+ half a frame: the glide is stepped, not integrated exactly)

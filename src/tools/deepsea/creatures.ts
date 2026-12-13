@@ -15,7 +15,9 @@ import type { Fish, World } from "./world";
 
 export type Kind =
   | "sperm" | "humpback" | "orca" | "dolphin" | "white" | "hammer" | "sword" | "manta"
-  | "turtle" | "squid" | "octopus" | "jelly" | "moray" | "angler" | "seahorse" | "crab";
+  | "turtle" | "squid" | "octopus" | "jelly" | "moray" | "angler" | "seahorse" | "crab"
+  // Open ocean only (they never appear in the tank):
+  | "puffer" | "starfish" | "lobster" | "nautilus" | "stingray";
 
 export const F_BODY = 1, F_EDGE = 2, F_FIN = 3, F_EYE = 4, F_MARK = 5, F_PALE = 6, F_GLOW = 7, F_MOUTH = 8, F_SPRITE = 9;
 
@@ -131,6 +133,8 @@ export interface Creature {
   homeY: number;
   home: number;
   /** Out of the water (a leap): only gravity acts until it falls back in. */
+  /** Put in by the user (ocean placement mode); kept out of the species counts. */
+  placed: boolean;
   airborne: boolean;
   /** Ocean mode: the layer depth it settles back to (-1 until first set). */
   zHome: number;
@@ -228,6 +232,8 @@ export interface Def {
   glow?: [number, number, number][];
   /** Lives on the seabed; no automatic floor clamp. */
   seabed?: boolean;
+  /** Only in the open ocean: the tank keeps its original cast. */
+  oceanOnly?: boolean;
   spawn: (c: Creature, w: World, i: number) => void;
   think: (c: Creature, w: World, dt: number) => void;
   shape?: (s: number, w: number, c: Creature, t: number, out: Shape) => boolean;
@@ -249,7 +255,7 @@ export function makeCreature(kind: Kind, id: number, slot: number): Creature {
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
     // Spread by id rather than drawn at random, so seeded runs keep their random sequence.
-    airborne: false, zHome: -1, airT: 0, breachCd: 3 + ((id * 37) % 50) / 10, breachIn: 0,
+    placed: false, airborne: false, zHome: -1, airT: 0, breachCd: 3 + ((id * 37) % 50) / 10, breachIn: 0,
   };
 }
 
@@ -375,7 +381,15 @@ export const HABITAT: Partial<Record<Kind, [number, number]>> = {
   squid: [0.55, 1],
   angler: [0.6, 1],
   jelly: [0.08, 1],
+  puffer: [0.02, 0.2],
+  starfish: [0.01, 0.4],
+  lobster: [0.1, 0.36],
+  nautilus: [0.5, 0.95],
+  stingray: [0.03, 0.5],
 };
+
+/** Big hunters that make small reef animals hide or puff up. */
+const PREDATORS: Kind[] = ["white", "hammer", "orca", "moray", "octopus", "sword", "dolphin"];
 
 /** The x range (px) this animal keeps to: its habitat with terrain, otherwise the whole width. */
 function rangeOf(c: Creature, w: World): [number, number] {
@@ -3119,6 +3133,285 @@ export const DEFS: Record<Kind, Def> = {
       const claws = picking && Math.floor(t * 3) % 2 ? String.raw`(||)   (||)` : String.raw`(\/)   (\/)`;
       const legs = !picking && Math.floor(t * 8 + c.id) % 2 ? String.raw`  |\| |/| ` : String.raw`  /|/ \|\ `;
       return [claws, String.raw`  \ o o /`, String.raw`  (_____)`, legs];
+    },
+  },
+
+  // ── open ocean only ───────────────────────────────────────────────
+
+  // Pufferfish: drifts slowly over the reef with fluttering fins; when a predator comes close
+  // or something startles it, it gulps water and swells into a spiny ball until the scare passes.
+  puffer: {
+    name: "Pufferfish", count: 1, size: () => 6, depth: [0.9, 1],
+    maxPitch: 0, turn: 2, beat: [2, 0], fear: 0, oceanOnly: true,
+    ext: [0, 1, 0.3], tint: [214, 188, 104],
+    colors: { o: [20, 20, 24], ":": [240, 226, 170] },
+    pale: [245, 232, 190],
+    spawn: (c, w) => {
+      c.x = w.spawnX(c.kind, 0.1, 0.9);
+      c.homeY = c.y = w.floorAt(c.x) * rand(0.7, 0.85);
+      c.face = c.faceWant = Math.random() < 0.5 ? 1 : -1;
+      go(c, "drifting over the reef");
+    },
+    think(c, w, dt) {
+      c.faceLock = true;
+      c.accel = 1.2;
+      smoothWander(c, dt, 0.8);
+      const [lo, hi] = rangeOf(c, w);
+      if (c.x < lo + 20) c.wander = Math.abs(c.wander);
+      else if (c.x > hi - 20) c.wander = -Math.abs(c.wander);
+      if (Math.abs(c.wander) > 0.15) c.faceWant = c.face = c.wander > 0 ? 1 : -1;
+      const fl = w.floorAt(c.x);
+      c.homeY = clamp(c.homeY, fl * 0.55, fl - w.ch * 3);
+      const threat = near(w, c, PREDATORS, 170);
+      if (threat) c.aux = Math.max(c.aux, 3);
+      if (c.aux > 0) {
+        c.aux -= dt;
+        go(c, "puffed up!");
+        c.dvx = c.wander * 3;
+        c.dvy = (c.homeY - c.y) * 0.2 - 4; // a swollen puffer floats up a little
+        if (c.aux <= 0) go(c, "drifting over the reef");
+        return;
+      }
+      c.dvx = c.wander * 14;
+      c.dvy = (c.homeY - c.y) * 0.3 + Math.sin(w.time * 1.3 + c.id) * 4;
+      c.timer -= dt;
+      if (c.timer <= 0) {
+        c.timer = 2;
+        const food = w.nearFood(c.x, c.y, 220);
+        if (food) {
+          c.homeY = food.y;
+          c.wander = clamp((food.x - c.x) / 120, -1, 1);
+        }
+      }
+    },
+    sprite: (c, t) => {
+      if (c.aux > 0) return [String.raw`  \:|:/`, String.raw` -(   o)`, String.raw`><(    :)`, String.raw` -(   )-`, String.raw`  /:|:\ `];
+      const fin = Math.floor(t * 6 + c.id) % 2 ? "-" : "=";
+      return [String.raw`   ,--.`, `><(${fin}  o>`, String.raw`   '--'`];
+    },
+  },
+
+  // Starfish: creeps over sand and rock on hundreds of tube feet, so slowly you only notice
+  // it has moved when you look back; it settles on food scraps and digests them for a while.
+  starfish: {
+    name: "Starfish", count: 2, size: () => 5, depth: [1, 1],
+    maxPitch: 0, turn: 1, beat: [1, 0], fear: 0, oceanOnly: true,
+    ext: [0, 1, 0.3], tint: [236, 118, 78], seabed: true,
+    colors: { O: [250, 170, 120] },
+    pale: [250, 190, 150],
+    spawn: (c, w) => {
+      c.x = w.spawnX(c.kind, 0.05, 0.95);
+      c.y = w.floorAt(c.x) - w.ch * 1.2;
+      c.dir = Math.random() < 0.5 ? 1 : -1;
+      go(c, "creeping over the seabed");
+    },
+    think(c, w, dt) {
+      c.faceLock = true;
+      c.accel = 2;
+      c.y = w.floorAt(c.x) - w.ch * 1.2;
+      c.vy = c.dvy = 0;
+      switch (c.state) {
+        case "feeding on scraps":
+          c.dvx = 0;
+          if (c.stateT > 10) {
+            w.eatCrumb(c.x);
+            go(c, "creeping over the seabed");
+          }
+          break;
+        case "resting":
+          c.dvx = 0;
+          if (c.stateT > 12) go(c, "creeping over the seabed");
+          break;
+        default: {
+          const [lo, hi] = rangeOf(c, w);
+          if (c.x < lo + 10) c.dir = 1;
+          else if (c.x > hi - 10) c.dir = -1;
+          c.dvx = c.dir * 2.5;
+          if (Math.random() < dt * 0.03) go(c, "resting");
+          c.timer -= dt;
+          if (c.timer <= 0) {
+            c.timer = 2;
+            const cx = w.restingCrumb(c.x, 90);
+            if (cx !== null) {
+              c.dir = cx > c.x ? 1 : -1;
+              if (Math.abs(cx - c.x) < 8) go(c, "feeding on scraps");
+            }
+          }
+        }
+      }
+    },
+    sprite: (c, t) =>
+      c.state === "feeding on scraps" && Math.floor(t * 1.5) % 2
+        ? [String.raw` \ | /`, String.raw`--(O)--`, String.raw`  / \ `]
+        : [String.raw`  \|/`, String.raw` --O--`, String.raw`  / \ `],
+  },
+
+  // Lobster: walks the rocky shelf feeling ahead with its long antennae and scavenges scraps;
+  // threatened, it snaps its tail and shoots backwards, the way real lobsters escape.
+  lobster: {
+    name: "Spiny lobster", count: 1, size: () => 14, depth: [1, 1],
+    maxPitch: 0, turn: 3, beat: [1, 0], fear: 0, oceanOnly: true,
+    ext: [0, 1, 0.3], tint: [196, 72, 50], seabed: true,
+    colors: { o: [20, 16, 14], "~": [232, 180, 140] },
+    pale: [240, 170, 140],
+    spawn: (c, w) => {
+      c.x = w.spawnX(c.kind, 0.1, 0.9);
+      c.y = w.floorAt(c.x) - w.ch * 1.5;
+      c.dir = Math.random() < 0.5 ? 1 : -1;
+      c.face = c.faceWant = c.dir;
+      go(c, "walking the rocky shelf");
+    },
+    think(c, w, dt) {
+      c.faceLock = true;
+      c.accel = 3;
+      c.y = w.floorAt(c.x) - w.ch * 1.5;
+      c.vy = c.dvy = 0;
+      const threat = near(w, c, ["octopus", "moray", "white", "hammer", "orca"], 150);
+      if ((threat || c.aux > 0) && c.state !== "tail-flipping backwards!") {
+        go(c, "tail-flipping backwards!");
+        c.aux = 0;
+        if (threat) c.face = c.faceWant = threat.x > c.x ? 1 : -1; // faces the threat, shoots away from it
+      }
+      switch (c.state) {
+        case "tail-flipping backwards!":
+          c.dvx = -c.face * (c.stateT < 0.5 ? 140 : 30);
+          if (c.stateT > 1.6) go(c, "probing with its antennae");
+          break;
+        case "probing with its antennae":
+          c.dvx = 0;
+          if (c.stateT > 3) go(c, "walking the rocky shelf");
+          break;
+        case "scavenging food scraps":
+          c.face = c.faceWant = c.tx > c.x ? 1 : -1;
+          c.dvx = Math.sign(c.tx - c.x) * 16;
+          if (Math.abs(c.tx - c.x) < 6) {
+            w.eatCrumb(c.tx);
+            go(c, "probing with its antennae");
+          }
+          if (c.stateT > 20) go(c, "walking the rocky shelf");
+          break;
+        default: {
+          const [lo, hi] = rangeOf(c, w);
+          if (c.x < lo + 30) c.dir = 1;
+          else if (c.x > hi - 30) c.dir = -1;
+          else if (Math.random() < dt * 0.05) c.dir = c.dir === 1 ? -1 : 1;
+          c.face = c.faceWant = c.dir;
+          c.dvx = c.dir * 12;
+          if (Math.random() < dt * 0.06) go(c, "probing with its antennae");
+          c.timer -= dt;
+          if (c.timer <= 0) {
+            c.timer = 1.5;
+            const cx = w.restingCrumb(c.x, 300);
+            if (cx !== null) {
+              c.tx = cx;
+              go(c, "scavenging food scraps");
+            }
+          }
+        }
+      }
+    },
+    sprite: (c, t) => {
+      const ant = Math.floor(t * (c.state === "probing with its antennae" ? 4 : 1.5)) % 2 ? String.raw`          ~~~~` : String.raw`         ~~~~ `;
+      const legs = c.dvx !== 0 && Math.floor(t * 8 + c.id) % 2 ? String.raw`     / / / / ` : String.raw`     | | | | `;
+      return [ant, String.raw` _ ______,-( o>`, String.raw`<_)=|_|_|_|_|=<`, legs];
+    },
+  },
+
+  // Nautilus: a living fossil that hovers on deep slopes by day and rises a few hundred metres
+  // at night to feed, adjusting the gas in its chambered shell; it jets slowly, shell first.
+  nautilus: {
+    name: "Chambered nautilus", count: 1, size: () => 9, depth: [0.85, 1],
+    maxPitch: 0, turn: 1, beat: [1, 0], fear: 0, oceanOnly: true,
+    ext: [0, 1, 0.4], tint: [226, 206, 178],
+    colors: { "@": [170, 96, 60], o: [24, 20, 18], "}": [210, 170, 140] },
+    pale: [240, 226, 205],
+    spawn: (c, w) => {
+      c.x = w.spawnX(c.kind, 0.3, 0.9);
+      c.homeY = c.y = w.floorAt(c.x) * 0.85;
+      c.face = c.faceWant = Math.random() < 0.5 ? 1 : -1;
+      go(c, "hovering on the deep slope");
+    },
+    think(c, w, dt) {
+      c.faceLock = true;
+      c.accel = 0.6;
+      smoothWander(c, dt, 0.4);
+      const [lo, hi] = rangeOf(c, w);
+      if (c.x < lo + 40) c.wander = Math.abs(c.wander);
+      else if (c.x > hi - 40) c.wander = -Math.abs(c.wander);
+      const fl = w.floorAt(c.x);
+      const night = w.night > 0.5;
+      go(c, night ? "rising to feed at night" : "hovering on the deep slope");
+      c.homeY = fl * (night ? 0.5 : 0.85);
+      // Jet pulses: it swims backwards, shell first, so it faces away from where it goes.
+      const pulse = Math.max(0, Math.sin(w.time * 1.4 + c.id));
+      c.dvx = c.wander * 10 * (0.4 + pulse);
+      if (Math.abs(c.wander) > 0.2) c.face = c.faceWant = c.wander > 0 ? -1 : 1;
+      c.dvy = clamp((c.homeY - c.y) * 0.15, -14, 14) + Math.sin(w.time * 0.7 + c.id) * 3;
+    },
+    sprite: (c, t) => {
+      const arms = Math.floor(t * 2 + c.id) % 2 ? "=}" : "~}";
+      return [String.raw`  .-""-.`, String.raw` / .--. \ `, ` | (@ o )${arms}`, String.raw` \ '--' /`, String.raw`  '-..-'`];
+    },
+  },
+
+  // Stingray: lies buried in the sand with only its eyes showing, then flaps up and glides
+  // low over the bottom to a new spot; a disturbance sends it gliding away in a cloud of sand.
+  stingray: {
+    name: "Stingray", count: 1, size: () => 14, depth: [1, 1],
+    maxPitch: 0, turn: 2, beat: [1, 0], fear: 0, oceanOnly: true,
+    ext: [0, 1, 0.3], tint: [150, 132, 104], seabed: true,
+    colors: { o: [20, 18, 16], ".": [200, 180, 140] },
+    pale: [214, 200, 170],
+    spawn: (c, w) => {
+      c.x = w.spawnX(c.kind, 0.05, 0.6);
+      c.y = w.floorAt(c.x) - w.ch;
+      c.dir = Math.random() < 0.5 ? 1 : -1;
+      c.face = c.faceWant = c.dir;
+      go(c, "buried in the sand");
+    },
+    think(c, w, dt) {
+      c.faceLock = true;
+      c.accel = 1.5;
+      const fl = w.floorAt(c.x);
+      if (c.aux > 0 && c.state !== "gliding away") {
+        c.aux = 0;
+        go(c, "gliding away");
+      }
+      switch (c.state) {
+        case "gliding away":
+        case "gliding over the sand": {
+          const fast = c.state === "gliding away";
+          const [lo, hi] = rangeOf(c, w);
+          if (c.x < lo + 30) c.dir = 1;
+          else if (c.x > hi - 30) c.dir = -1;
+          c.face = c.faceWant = c.dir;
+          c.dvx = c.dir * (fast ? 70 : 28);
+          c.dvy = (fl - w.ch * 2.4 - c.y) * 1.2;
+          if (c.stateT > (fast ? 4 : 9)) go(c, "settling into the sand");
+          break;
+        }
+        case "settling into the sand":
+          c.dvx *= 0.9;
+          c.dvy = (fl - w.ch - c.y) * 1.5;
+          if (c.stateT > 1.5) go(c, "buried in the sand");
+          break;
+        default:
+          c.dvx = 0;
+          c.vx = 0;
+          c.y = fl - w.ch;
+          c.vy = c.dvy = 0;
+          if (c.stateT > 14 && Math.random() < dt * 0.08) {
+            if (Math.random() < 0.5) c.dir = c.dir === 1 ? -1 : 1;
+            go(c, "gliding over the sand");
+          }
+      }
+    },
+    sprite: (c, t) => {
+      if (c.state === "buried in the sand") return [String.raw`  .,_o_o_,.  `];
+      const up = Math.floor(t * 3 + c.id) % 2;
+      return up
+        ? [String.raw`    _.-o-._`, String.raw`--~(_______)>`]
+        : [String.raw`     _.o._`, String.raw`--~(_______)>`, String.raw`    '-...-'`];
     },
   },
 };

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import type { Kind } from './creatures';
-import { OceanEngine } from './engine';
+import { OceanEngine, type OceanTool } from './engine';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 import type { SpotlightMode } from './renderer';
 import type { WorldMode } from './camera';
@@ -49,7 +49,19 @@ export interface AsciiDeepSeaCanvasProps {
   minimap?: boolean;
   /** 大海模式视野最多露出海床下多少像素；不传时由网址 ?seabed= 决定 */
   seabed?: number;
+  /** 大海模式点击画面的作用：look 惊散 / feed 投喂 / place 放生物 */
+  tool?: OceanTool;
+  /** 放生物模式放哪一种 */
+  placeKind?: Kind;
+  /** 每次变化就清除用户放进海里的生物 */
+  clearPlacedToken?: number;
+  /** 每次变化就停止跟随 */
+  stopFollowToken?: number;
   onPhaseChange?: (phase: OceanPhase) => void;
+  /** 大海模式跟随的生物变了（英文名，null 为停止） */
+  onFollowChange?: (name: string | null) => void;
+  /** 大海模式用户放进去的生物数变了 */
+  onPlacedChange?: (count: number) => void;
   className?: string;
 }
 
@@ -79,13 +91,23 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   panorama,
   minimap,
   seabed,
+  tool = 'look',
+  placeKind = 'puffer',
+  clearPlacedToken = 0,
+  stopFollowToken = 0,
   onPhaseChange,
+  onFollowChange,
+  onPlacedChange,
   className = '',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<OceanEngine | null>(null);
   const onPhaseRef = useRef(onPhaseChange);
   onPhaseRef.current = onPhaseChange;
+  const onFollowRef = useRef(onFollowChange);
+  onFollowRef.current = onFollowChange;
+  const onPlacedRef = useRef(onPlacedChange);
+  onPlacedRef.current = onPlacedChange;
 
   // 仅当只用旧式 `only` 模式且名单变化时重建；使用 `speciesCounts` 时全量就地增量更新，不重建引擎
   const legacyOnlyKey = useMemo(() => {
@@ -124,7 +146,10 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       minimap,
       seabed,
       onPhaseChange: (p) => onPhaseRef.current?.(p),
+      onFollowChange: (n) => onFollowRef.current?.(n),
+      onPlacedChange: (n) => onPlacedRef.current?.(n),
     });
+    engine.setTool(tool, placeKind);
     engineRef.current = engine;
     return () => {
       engine.destroy();
@@ -136,6 +161,18 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   useEffect(() => {
     if (speciesCounts) engineRef.current?.setSpeciesCounts(speciesCounts);
   }, [speciesCounts]);
+
+  useEffect(() => {
+    engineRef.current?.setTool(tool, placeKind);
+  }, [tool, placeKind]);
+
+  useEffect(() => {
+    if (clearPlacedToken) engineRef.current?.clearPlaced();
+  }, [clearPlacedToken]);
+
+  useEffect(() => {
+    if (stopFollowToken) engineRef.current?.stopFollow();
+  }, [stopFollowToken]);
 
   useEffect(() => {
     engineRef.current?.setFishCount(fishCount ?? null);

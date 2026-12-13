@@ -16,6 +16,8 @@ export interface CreatureMeta {
   zone: 'pelagic' | 'midwater' | 'seabed';
   defaultCount: number;
   maxCount: number;
+  /** 只在大海模式出现（水缸保持原来的 16 种） */
+  oceanOnly?: boolean;
 }
 
 export const CREATURE_CATALOG: readonly CreatureMeta[] = [
@@ -35,6 +37,11 @@ export const CREATURE_CATALOG: readonly CreatureMeta[] = [
   { kind: 'moray', emoji: '🐍', nameZh: '海鳗', nameEn: 'Moray eel', zone: 'seabed', defaultCount: 1, maxCount: 8 },
   { kind: 'seahorse', emoji: '🌿', nameZh: '海马', nameEn: 'Seahorse', zone: 'seabed', defaultCount: 2, maxCount: 16 },
   { kind: 'crab', emoji: '🦀', nameZh: '螃蟹', nameEn: 'Crab', zone: 'seabed', defaultCount: 3, maxCount: 16 },
+  { kind: 'puffer', emoji: '🐡', nameZh: '河豚', nameEn: 'Pufferfish', zone: 'midwater', defaultCount: 1, maxCount: 12, oceanOnly: true },
+  { kind: 'nautilus', emoji: '🐚', nameZh: '鹦鹉螺', nameEn: 'Chambered nautilus', zone: 'midwater', defaultCount: 1, maxCount: 10, oceanOnly: true },
+  { kind: 'lobster', emoji: '🦞', nameZh: '龙虾', nameEn: 'Spiny lobster', zone: 'seabed', defaultCount: 1, maxCount: 10, oceanOnly: true },
+  { kind: 'starfish', emoji: '⭐', nameZh: '海星', nameEn: 'Starfish', zone: 'seabed', defaultCount: 2, maxCount: 16, oceanOnly: true },
+  { kind: 'stingray', emoji: '🫓', nameZh: '魟鱼', nameEn: 'Stingray', zone: 'seabed', defaultCount: 1, maxCount: 10, oceanOnly: true },
 ];
 
 export type SpeciesCounts = Record<Kind, number>;
@@ -123,6 +130,11 @@ const CREATURE_NAME_ZH: Record<string, string> = {
   Anglerfish: '鮟鱇鱼',
   Seahorse: '海马',
   Crab: '螃蟹',
+  Pufferfish: '河豚',
+  'Chambered nautilus': '鹦鹉螺',
+  'Spiny lobster': '龙虾',
+  Starfish: '海星',
+  Stingray: '魟鱼',
   Sardine: '沙丁鱼',
   Anchovy: '凤尾鱼',
   Lanternfish: '灯笼鱼',
@@ -191,6 +203,21 @@ const STATE_ZH: Record<string, string> = {
   'picking at the sand': '钳子翻拣细沙觅食',
   'scavenging food scraps': '捡食沉落的碎屑残渣',
   'fleeing the octopus!': '躲避章鱼追捕！',
+  // 大海模式新增生物
+  'drifting over the reef': '在礁石上方慢悠悠漂游',
+  'puffed up!': '受惊鼓成刺球！',
+  'creeping over the seabed': '用管足在海床上缓缓挪动',
+  resting: '静静趴着休息',
+  'feeding on scraps': '趴在碎屑上慢慢进食',
+  'walking the rocky shelf': '在岩礁陆架上踱步',
+  'probing with its antennae': '挥动长触角探路',
+  'tail-flipping backwards!': '猛甩尾巴向后弹射逃跑！',
+  'hovering on the deep slope': '白天悬停在深海斜坡',
+  'rising to feed at night': '夜里调节浮力上浮觅食',
+  'buried in the sand': '埋在沙里只露出眼睛',
+  'gliding over the sand': '贴着沙底扇动胸鳍滑行',
+  'gliding away': '受惊扬起沙子滑走',
+  'settling into the sand': '落下钻进沙里',
   // 鱼群通用
   fleeing: '受惊四散逃离',
   'migrating with the light': '随昼夜光线垂直迁徙',
