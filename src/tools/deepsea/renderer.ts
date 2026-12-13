@@ -11,7 +11,7 @@
 import { clamp, hash3 } from "./math";
 import { DEFS, F_BODY, F_EDGE, F_EYE, F_FIN, F_GLOW, F_MARK, F_MOUTH, F_PALE, F_SPRITE, type Creature, type Def, type Shape } from "./creatures";
 import { SPECIES } from "./species";
-import type { World } from "./world";
+import { FAR_LAYERS, type World } from "./world";
 import { translateAnimalName, translateBehaviorState, translatePhase, type OceanLocale } from "./i18n";
 import { Camera, type Affine } from "./camera";
 import { Optics, SLANT0 } from "./optics";
@@ -278,6 +278,94 @@ export class AsciiRenderer {
     this.opticsOn = on;
   }
 
+  // ── ocean depth layers ────────────────────────────────────────────────
+  private farOn = true;
+  private foregroundOn = true;
+
+  /** Far seabed silhouettes behind the main seabed (ocean mode). */
+  setFarLayers(on: boolean) {
+    this.farOn = on;
+  }
+
+  /** Out-of-focus seagrass in front of the camera (ocean mode). */
+  setForeground(on: boolean) {
+    this.foregroundOn = on;
+  }
+
+  /**
+   * The far seabeds: smooth silhouettes, each projected at its own layer depth so they slide
+   * slower than the main seabed, and tinted toward the water colour the farther they are.
+   * No glyphs or edges in either mode: distance reads as softness.
+   */
+  private paintFarLayers(world: World) {
+    if (!this.farOn || world.mode !== "ocean" || world.farFloors.length === 0) return;
+    const { ctx, width: W, height: H } = this;
+    const n = world.night;
+    const WH = world.height || H;
+    for (let li = 0; li < FAR_LAYERS.length; li++) {
+      const z = FAR_LAYERS[li];
+      this.viewSet(z);
+      const { k, ox, oy } = this.view;
+      const ik = 1 / k;
+      let top = H;
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (let x = 0; x <= W + 6; x += 6) {
+        const y = world.farFloorAt(li, (x - ox) * ik) * k + oy;
+        if (y < top) top = y;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      if (top >= H) continue;
+      const far = 1 - z;
+      const f = clamp((top - oy) * ik / WH, 0, 1);
+      const [r, g, b] = waterColorAt(f, n);
+      const m = 0.5 + 0.42 * far;
+      const grad = ctx.createLinearGradient(0, Math.max(0, top), 0, H);
+      grad.addColorStop(0, `rgb(${Math.round(r * m)},${Math.round(g * m)},${Math.round(b * m)})`);
+      grad.addColorStop(1, `rgb(${Math.round(r * m * 0.55)},${Math.round(g * m * 0.55)},${Math.round(b * m * 0.6)})`);
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+  }
+
+  /**
+   * A few clumps of seagrass just in front of the lens (layer 1.15): dark, soft, swaying, rising
+   * from the bottom edge, and faded out near the middle of the view so they never cover the scene.
+   */
+  private drawForeground(world: World) {
+    if (!this.foregroundOn || world.mode !== "ocean") return;
+    const { ctx, width: W, height: H } = this;
+    this.viewSet(1.15);
+    const { k, ox } = this.view;
+    const t = world.time;
+    ctx.lineCap = "round";
+    for (const c of world.foreground) {
+      const sx = c.x * k + ox;
+      if (sx < -200 * k || sx > W + 200 * k) continue;
+      const off = Math.abs(sx - W / 2) / W;
+      const fade = clamp((off - 0.18) / 0.18, 0, 1);
+      if (fade < 0.02) continue;
+      const tall = c.h * Math.min(H * 0.35, 300 * k);
+      for (let b = 0; b < 7; b++) {
+        const h1 = hash3(c.seed, b, 61);
+        const bx = sx + (h1 - 0.5) * 70 * k;
+        const bh = tall * (0.55 + 0.45 * hash3(c.seed, b, 67));
+        const sway = Math.sin(t * 0.7 + c.seed + b * 0.9) * bh * 0.12 + (h1 - 0.5) * bh * 0.3;
+        for (const [wide, a] of [[2.2, 0.18], [1, 0.32]] as const) {
+          ctx.strokeStyle = `rgba(2,7,12,${(a * fade).toFixed(3)})`;
+          ctx.lineWidth = (6 + 6 * h1) * k * wide;
+          ctx.beginPath();
+          ctx.moveTo(bx, H + 10);
+          ctx.quadraticCurveTo(bx + sway * 0.3, H - bh * 0.5, bx + sway, H - bh);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.lineCap = "butt";
+  }
+
   private buildFog(world: World) {
     const H = this.height;
     const bins = Math.ceil(H / 4) + 1;
@@ -478,6 +566,7 @@ export class AsciiRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.paintWater(world, t);
     this.paintSky(world);
+    this.paintFarLayers(world);
     this.paintSpotVolume();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.grid, 0, 0);
@@ -505,6 +594,7 @@ export class AsciiRenderer {
     this.drawSurface(world);
     // Near marine snow drifts in front of the animals.
     this.drawParticles(world, true);
+    this.drawForeground(world);
     if (this.debugMotion) this.drawMotionDebug(world);
     this.drawHud(world);
   }
@@ -1846,8 +1936,10 @@ export class AsciiRenderer {
     }
     if (front) return this.drawSpray(world);
     this.viewSet(1);
-    const { k: vk, ox, oy } = this.view;
+    let { k: vk, ox, oy } = this.view;
+    const layered = this.cam.perspective;
     for (const p of ps) {
+      if (layered && p.kind !== 0) ({ k: vk, ox, oy } = this.cam.affine(p.z ?? 1, this.view));
       if (p.kind === 1) {
         ctx.strokeStyle = "rgba(190,235,255,0.6)";
         ctx.lineWidth = 1;
@@ -1872,7 +1964,8 @@ export class AsciiRenderer {
     for (const p of ps) if (p.kind === 3 || p.kind === 4) any = true;
     if (!any) return;
     this.viewSet(1);
-    const { k: vk, ox, oy } = this.view;
+    let { k: vk, ox, oy } = this.view;
+    const layered = this.cam.perspective;
     const glyphs = !this.hdPx;
     const dim = 1 - 0.45 * world.night;
     if (glyphs) {
@@ -1886,6 +1979,7 @@ export class AsciiRenderer {
       ctx.fillStyle = `rgba(225,242,255,${((0.45 + 0.5 * (lo + 0.125)) * dim).toFixed(3)})`;
       for (const p of ps) {
         if (p.kind !== 3 || p.life < lo || p.life >= hi) continue;
+        if (layered) ({ k: vk, ox, oy } = this.cam.affine(p.z ?? 1, this.view));
         const x = p.x * vk + ox;
         const y = p.y * vk + oy;
         if (glyphs) ctx.fillText(p.v < 0 ? "'" : ".", x, y);
@@ -1895,6 +1989,7 @@ export class AsciiRenderer {
       ctx.fillStyle = `rgba(215,232,245,${(0.5 * (lo + 0.125) * dim).toFixed(3)})`;
       for (const p of ps) {
         if (p.kind !== 4 || p.life < lo || p.life >= hi) continue;
+        if (layered) ({ k: vk, ox, oy } = this.cam.affine(p.z ?? 1, this.view));
         const x = p.x * vk + ox;
         const y = p.y * vk + oy;
         if (glyphs) ctx.fillText(p.life > 0.6 ? ":" : ".", x, y);

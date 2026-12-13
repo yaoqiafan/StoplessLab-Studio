@@ -132,6 +132,8 @@ export interface Creature {
   home: number;
   /** Out of the water (a leap): only gravity acts until it falls back in. */
   airborne: boolean;
+  /** Ocean mode: the layer depth it settles back to (-1 until first set). */
+  zHome: number;
   /** Time spent airborne (s). */
   airT: number;
   /** Seconds until this animal may leap again. */
@@ -247,7 +249,7 @@ export function makeCreature(kind: Kind, id: number, slot: number): Creature {
     phase: rand(0, TAU), depth: 1, wander: 0, state: "", stateT: 0, timer: 0, hunger: rand(0.2, 0.6),
     target: null, tx: 0, ty: 0, slot, mode: 0, modeT: 0, open: 0, aux: 0, camo: 0, homeX: 0, homeY: 0, home: 0,
     // Spread by id rather than drawn at random, so seeded runs keep their random sequence.
-    airborne: false, airT: 0, breachCd: 3 + ((id * 37) % 50) / 10, breachIn: 0,
+    airborne: false, zHome: -1, airT: 0, breachCd: 3 + ((id * 37) % 50) / 10, breachIn: 0,
   };
 }
 
@@ -281,16 +283,16 @@ const AIR_MAX = 2;
 export const surfaceShown = (w: World) => w.surface.hMax >= 10;
 
 /** Throw `n` drops of spray from (x, y): up and out, falling back under gravity. */
-export function spray(w: World, x: number, y: number, n: number, up: number, vxBase: number) {
+export function spray(w: World, x: number, y: number, n: number, up: number, vxBase: number, z = 1) {
   for (let i = 0; i < n && w.particles.length < 700; i++) {
-    w.particles.push({ kind: 3, x: x + rand(-6, 6), y, v: -up * rand(0.45, 1), vx: vxBase + rand(-1, 1) * up * 0.45, life: 1 });
+    w.particles.push({ kind: 3, x: x + rand(-6, 6), y, v: -up * rand(0.45, 1), vx: vxBase + rand(-1, 1) * up * 0.45, life: 1, z });
   }
 }
 
 /** A whale's blow: a plume of mist from the blowhole at (x, y) that rises, spreads and fades. */
-function blow(w: World, x: number, y: number, vx: number, up: number, spread: number) {
+function blow(w: World, x: number, y: number, vx: number, up: number, spread: number, z = 1) {
   for (let i = 0; i < 18 && w.particles.length < 700; i++) {
-    w.particles.push({ kind: 4, x: x + rand(-2, 2), y, v: -up * rand(0.55, 1), vx: vx * rand(0.7, 1) + rand(-1, 1) * spread, life: 1 });
+    w.particles.push({ kind: 4, x: x + rand(-2, 2), y, v: -up * rand(0.55, 1), vx: vx * rand(0.7, 1) + rand(-1, 1) * spread, life: 1, z });
   }
 }
 
@@ -315,7 +317,7 @@ export function leap(c: Creature, w: World, apex: number) {
   c.breachIn = 0;
   const size = Math.sqrt(c.L / 100);
   w.surface.impulse(c.x, -40 * size, c.L * 0.15);
-  spray(w, c.x, 0, randInt(6, 10), 140, c.vx * 0.3);
+  spray(w, c.x, 0, randInt(6, 10), 140, c.vx * 0.3, c.depth);
 }
 
 /** Ballistic flight: gravity only, the body following its arc nose first, until it falls back in. */
@@ -342,8 +344,8 @@ function airStep(c: Creature, def: Def, w: World, dt: number) {
     // Back in: a bigger push than the exit, a burst of spray and a cone of bubbles.
     const size = Math.sqrt(c.L / 100);
     w.surface.impulse(c.x, 90 * size, c.L * 0.2);
-    spray(w, c.x, 0, randInt(8, 14), 170, c.vx * 0.15);
-    for (let i = randInt(8, 18); i > 0; i--) w.bubble(c.x + rand(-1, 1) * c.L * 0.15, rand(6, 6 + c.L * 0.35));
+    spray(w, c.x, 0, randInt(8, 14), 170, c.vx * 0.15, c.depth);
+    for (let i = randInt(8, 18); i > 0; i--) w.bubble(c.x + rand(-1, 1) * c.L * 0.15, rand(6, 6 + c.L * 0.35), c.depth);
     w.emit("splash", c.x, 4);
     // Swimming again: carry the speed into the dive, eased so the wish filter doesn't jolt it.
     c.u *= 0.75;
@@ -355,7 +357,22 @@ function airStep(c: Creature, def: Def, w: World, dt: number) {
   }
 }
 
+/**
+ * Ocean mode: an animal's layer depth drifts toward what it is doing, so a hunt ends on the
+ * prey's layer and anything at the surface is at the near surface line. Otherwise it settles back.
+ */
+function stepLayer(c: Creature, def: Def, dt: number) {
+  if (c.zHome < 0) c.zHome = c.depth;
+  if (def.seabed) return;
+  let goal = c.zHome;
+  const t = c.target;
+  if (t && t.alive) goal = t.depth;
+  if (c.airborne || c.y < c.L * 0.8) goal = Math.max(goal, 0.97);
+  c.depth += (goal - c.depth) * (1 - Math.exp(-dt / 2.5));
+}
+
 export function integrate(c: Creature, def: Def, w: World, dt: number) {
+  if (w.mode === "ocean") stepLayer(c, def, dt);
   if (c.airborne) {
     airStep(c, def, w, dt);
     return;
@@ -1709,7 +1726,7 @@ export const DEFS: Record<Kind, Def> = {
           if (c.timer <= 0) {
             c.timer = rand(1.3, 1.8);
             const fx = c.face >= 0 ? 1 : -1;
-            blow(w, headX(c) - fx * c.L * 0.03, c.y - c.L * 0.12, fx * 60, 150, 22);
+            blow(w, headX(c) - fx * c.L * 0.03, c.y - c.L * 0.12, fx * 60, 150, 22, c.depth);
             stirSurface(c, w, 14);
           }
           if (c.stateT > 5) go(c, "cruising");
@@ -1795,7 +1812,7 @@ export const DEFS: Record<Kind, Def> = {
           if (c.timer <= 0) {
             c.timer = rand(1.6, 2.2);
             const fx = c.face >= 0 ? 1 : -1;
-            blow(w, c.x + fx * c.L * 0.27, c.y - c.L * 0.1, 0, 175, 38);
+            blow(w, c.x + fx * c.L * 0.27, c.y - c.L * 0.1, 0, 175, 38, c.depth);
             stirSurface(c, w, 14);
           }
           if (c.stateT > 6) go(c, "cruising");
@@ -1838,7 +1855,7 @@ export const DEFS: Record<Kind, Def> = {
           c.timer -= dt;
           if (c.timer <= 0) {
             c.timer = 0.07;
-            w.bubble(headX(c), headY(c));
+            w.bubble(headX(c), headY(c), c.depth);
           }
           w.herds.push({ x: c.tx, y: c.ty, r: R * 1.3 });
           if (c.stateT > TAU / 0.6) go(c, "lunge feeding");
@@ -2411,7 +2428,7 @@ export const DEFS: Record<Kind, Def> = {
           seek(c, c.x + c.dir * 50, 10, 28);
           if (c.y < 30) {
             c.aux = 1;
-            for (let i = 0; i < 6; i++) w.bubble(headX(c), headY(c));
+            for (let i = 0; i < 6; i++) w.bubble(headX(c), headY(c), c.depth);
             if (surfaceShown(w)) w.surface.impulse(headX(c), 25, 10);
             go(c, "diving back down");
           }

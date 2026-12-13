@@ -12,7 +12,7 @@
  * from, herding points that pack fish into bait balls, anglerfish lures, ink,
  * bubbles and food scraps that sink to the scavengers below.
  */
-import { angleDiff, clamp, current, lerp, noise1, ouStep, rand, randInt, TAU } from "./math";
+import { angleDiff, clamp, current, hash3, lerp, noise1, ouStep, rand, randInt, TAU } from "./math";
 import { KRILL, pickSpecies, SPECIES } from "./species";
 import { DEFS, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
 import type { OceanPhase, OceanTimeMode } from "./i18n";
@@ -104,6 +104,9 @@ const FISH_COHESION_K = 1;
 const FISH_FLEE_K = 1100;
 const BLIND_COS = -0.6;
 
+/** Layer depths of the far seabed silhouettes (1 = the main seabed). */
+export const FAR_LAYERS = [0.12, 0.38, 0.64];
+
 export class World {
   width = 0;
   height = 0;
@@ -122,6 +125,13 @@ export class World {
   /** Rebuilt every step by the animals that set them. */
   herds: Spot[] = [];
   lures: Spot[] = [];
+  /**
+   * Ocean mode: seabed silhouettes of the far layers, one profile per FAR_LAYERS entry, sampled
+   * every 4 px from x = -width/2 to 1.5 width (the far layers show past the world's ends).
+   */
+  farFloors: Float32Array[] = [];
+  /** Ocean mode: clumps of out-of-focus seagrass in front of the camera (world x, height, seed). */
+  foreground: { x: number; h: number; seed: number }[] = [];
   /** Bumps whenever the seabed is rebuilt, so the renderer repaints it. */
   version = 0;
   pointer = { x: 0, y: 0, active: false };
@@ -425,6 +435,40 @@ export class World {
       this.kelp.push({ x, h: rand(0.2, 0.42) * H, phase: rand(0, TAU) });
     }
     this.kelp.sort((a, b) => a.x - b.x);
+    if (this.mode === "ocean") this.buildFarLayers();
+  }
+
+  /** Far seabed profiles: rolling hills and reef mounds, bigger the farther they are. */
+  private buildFarLayers() {
+    const { width: W, height: H } = this;
+    const n = Math.ceil((W * 2) / 4) + 2;
+    this.farFloors = FAR_LAYERS.map((z, li) => {
+      const row = new Float32Array(n);
+      const far = 1 - z;
+      const shift = 1700 * (li + 1);
+      for (let i = 0; i < n; i++) {
+        const x = i * 4 - W / 2 + shift;
+        const hills = noise1(x / (420 + 380 * far), 21 + li) * H * (0.12 + 0.22 * far);
+        const mounds = Math.pow(noise1(x / 150, 31 + li), 3) * H * (0.1 + 0.12 * far);
+        row[i] = H * (0.97 - 0.02 * li) - hills - mounds - noise1(x / 40, 41 + li) * 10;
+      }
+      return row;
+    });
+    // Two to four clumps per screen width, spaced irregularly but reproducibly.
+    this.foreground = [];
+    for (let x = 300, k = 0; x < W - 100; k++) {
+      this.foreground.push({ x, h: 0.6 + 0.4 * hash3(k, 7, 3), seed: k });
+      x += 520 + 480 * hash3(k, 9, 5);
+    }
+  }
+
+  /** Seabed height of far layer `li` at world x. */
+  farFloorAt(li: number, x: number) {
+    const row = this.farFloors[li];
+    if (!row) return this.height;
+    const f = clamp((x + this.width / 2) / 4, 0, row.length - 1.001);
+    const i = f | 0;
+    return lerp(row[i], row[i + 1], f - i);
   }
 
   floorAt(x: number) {
@@ -468,8 +512,8 @@ export class World {
     }
   }
 
-  bubble(x: number, y: number) {
-    if (this.particles.length < 700) this.particles.push({ kind: 1, x, y, v: rand(15, 30), life: Math.random() });
+  bubble(x: number, y: number, z = 1) {
+    if (this.particles.length < 700) this.particles.push({ kind: 1, x, y, v: rand(15, 30), life: Math.random(), z });
   }
 
   kill(c: Creature, respawnIn: number) {
@@ -487,7 +531,7 @@ export class World {
       f.alive = false;
       f.respawnAt = this.time + rand(3, 8);
       this.emit("eat", f.x, f.y);
-      if (Math.random() < 0.35) this.particles.push({ kind: 2, x: f.x, y: f.y, v: rand(10, 18), life: 25 });
+      if (Math.random() < 0.35) this.particles.push({ kind: 2, x: f.x, y: f.y, v: rand(10, 18), life: 25, z: f.depth });
       n++;
     }
     return n;

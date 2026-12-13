@@ -40,6 +40,10 @@ export interface OceanEngineOptions {
   optics?: boolean;
   /** 运动调参叠加层（默认关；不传时看网址 ?debug=motion） */
   debugMotion?: boolean;
+  /** 大海模式的景深层次：透视视差与远景海床剪影（默认开；不传时看网址 ?fx=noparallax） */
+  parallax?: boolean;
+  /** 大海模式镜头前的虚化海草（默认开；不传时看网址 ?fx=noforeground） */
+  foreground?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
@@ -96,6 +100,9 @@ export class OceanEngine {
     if (!(opts.fog ?? !fx.includes('nofog'))) this.renderer.setFog(false);
     // Surface-driven sun shafts and seabed caustics: ?fx=nooptics turns them off.
     if (!(opts.optics ?? !fx.includes('nooptics'))) this.renderer.setOptics(false);
+    // Ocean depth layers: ?fx=noparallax, ?fx=noforeground.
+    this.setParallax(opts.parallax ?? !fx.includes('noparallax'));
+    this.renderer.setForeground(opts.foreground ?? !fx.includes('noforeground'));
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
     if (debugMotion) {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
@@ -222,6 +229,20 @@ export class OceanEngine {
 
   setOptics(on: boolean) {
     this.renderer.setOptics(on);
+    this.repaintIfIdle();
+  }
+
+  /** Ocean mode: perspective parallax between layers and the far seabeds. */
+  setParallax(on: boolean) {
+    const ocean = this.world.mode === 'ocean';
+    this.camera.perspective = ocean && on;
+    this.camera.version++;
+    this.renderer.setFarLayers(on);
+    if (ocean) this.repaintIfIdle();
+  }
+
+  setForeground(on: boolean) {
+    this.renderer.setForeground(on);
     this.repaintIfIdle();
   }
 

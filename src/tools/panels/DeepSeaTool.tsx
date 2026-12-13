@@ -74,9 +74,12 @@ interface ViewFlags {
   optics: boolean;
   fog: boolean;
   debug: boolean;
+  /** Open ocean only: depth layers (perspective and far seabeds), seagrass in front of the lens. */
+  parallax: boolean;
+  foreground: boolean;
 }
 
-const FX_TOKENS = ['nofog', 'nooptics', 'nosurface'];
+const FX_TOKENS = ['nofog', 'nooptics', 'nosurface', 'noparallax', 'noforeground'];
 
 function readViewFlags(): ViewFlags {
   const hashQuery = window.location.hash.split('?')[1] ?? '';
@@ -88,6 +91,8 @@ function readViewFlags(): ViewFlags {
     optics: !fx.includes('nooptics'),
     fog: !fx.includes('nofog'),
     debug: qs.some((q) => q.get('debug') === 'motion'),
+    parallax: !fx.includes('noparallax'),
+    foreground: !fx.includes('noforeground'),
   };
 }
 
@@ -110,7 +115,7 @@ function writeViewFlags(f: ViewFlags) {
   // The tool's own query rides after its hash (#tool/deepsea?world=ocean); without a hash, the search.
   const target = hashPath.startsWith('#tool/') ? hq : search;
   if (f.world === 'ocean') target.set('world', 'ocean');
-  const fx = [...otherFx, ...(f.fog ? [] : ['nofog']), ...(f.optics ? [] : ['nooptics']), ...(f.surface ? [] : ['nosurface'])];
+  const fx = [...otherFx, ...(f.fog ? [] : ['nofog']), ...(f.optics ? [] : ['nooptics']), ...(f.surface ? [] : ['nosurface']), ...(f.parallax ? [] : ['noparallax']), ...(f.foreground ? [] : ['noforeground'])];
   if (fx.length) target.set('fx', fx.join(','));
   if (f.debug) target.set('debug', 'motion');
   const s = search.toString().replace(/%2C/g, ',');
@@ -120,10 +125,20 @@ function writeViewFlags(f: ViewFlags) {
   window.history.replaceState(window.history.state, '', url);
 }
 
-const VIEW_OPTIONS: { key: 'surface' | 'optics' | 'fog' | 'debug'; zh: string; en: string; descZh: string; descEn: string }[] = [
+const VIEW_OPTIONS: {
+  key: 'surface' | 'optics' | 'fog' | 'debug' | 'parallax' | 'foreground';
+  zh: string;
+  en: string;
+  descZh: string;
+  descEn: string;
+  /** Only means something in the open ocean. */
+  ocean?: boolean;
+}[] = [
   { key: 'surface', zh: '海面', en: 'Surface', descZh: '顶部的天空带和起伏的水面', descEn: 'Sky band and the rippling surface' },
   { key: 'optics', zh: '光柱与焦散', en: 'Light & caustics', descZh: '水面折射下来的光柱和海床光斑', descEn: 'Sun shafts and seabed caustics' },
   { key: 'fog', zh: '水雾', en: 'Water fog', descZh: '远处的生物淡入水色', descEn: 'Far animals fade into the water' },
+  { key: 'parallax', zh: '景深层次', en: 'Depth layers', descZh: '远近分层视差和远景海床（大海模式）', descEn: 'Parallax and far seabeds (open ocean)', ocean: true },
+  { key: 'foreground', zh: '前景海草', en: 'Foreground grass', descZh: '镜头前虚化的海草剪影（大海模式）', descEn: 'Blurry seagrass by the lens (open ocean)', ocean: true },
   { key: 'debug', zh: '运动调参', en: 'Motion debug', descZh: '显示运动意图和速度的调试叠加层', descEn: 'Overlay of motion intent and speed' },
 ];
 
@@ -601,7 +616,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             </button>
             {viewMenuOpen && (
               <div className="absolute right-0 top-full z-40 mt-2 w-[230px] rounded-2xl border border-white/12 bg-[#080d1b]/98 p-1.5 text-xs text-slate-200 shadow-[0_24px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl">
-                {VIEW_OPTIONS.map((o) => {
+                {VIEW_OPTIONS.filter((o) => !o.ocean || worldMode === 'ocean').map((o) => {
                   const on = view[o.key];
                   return (
                     <button
@@ -708,6 +723,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             fog={view.fog}
             optics={view.optics}
             debugMotion={view.debug}
+            parallax={view.parallax}
+            foreground={view.foreground}
             onPhaseChange={setLivePhase}
           />
         ) : (
@@ -802,6 +819,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               fog={view.fog}
               optics={view.optics}
               debugMotion={view.debug}
+              parallax={view.parallax}
+              foreground={view.foreground}
               onPhaseChange={setLivePhase}
             />
 
