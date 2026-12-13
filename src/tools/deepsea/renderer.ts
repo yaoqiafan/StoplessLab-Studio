@@ -469,6 +469,16 @@ export class AsciiRenderer {
   }
 
   /** null = 按画布宽度自动适配（7–9px）；否则使用用户指定的像素格宽（2–9px，≤4px 为高清像素模式） */
+  /** Coarsest HD pixel forced for now (ocean panorama), or 0 for none. */
+  private lodPx = 0;
+
+  /** Force HD pixels to at least `px` (0 = off). Glyph mode and the world's cell metrics are untouched. */
+  setLodPx(px: number) {
+    if (this.lodPx === px) return;
+    this.lodPx = px;
+    if (this.width >= 1 && this.height >= 1) this.resize(this.width, this.height, this.dpr);
+  }
+
   setCellSize(size: number | null) {
     const next = size === null ? null : clamp(Math.round(size), 2, 9);
     if (this.customCellSize === next) return false;
@@ -495,10 +505,12 @@ export class AsciiRenderer {
     this.width = width;
     this.height = height;
     this.dpr = dpr;
-    const size =
+    const asked =
       this.customCellSize !== null
         ? clamp(Math.round(this.customCellSize), 2, 9)
         : clamp(Math.round(width / 160), 7, 9);
+    // Far out in the ocean's panorama, fine HD pixels give way to coarser ones (still HD).
+    const size = this.lodPx && asked <= HD_MAX && asked < this.lodPx ? this.lodPx : asked;
     this.hdPx = size <= HD_MAX ? size : 0;
     this.cw = this.hdPx ? HD_FIELD_W : size;
     this.ch = this.hdPx ? HD_FIELD_H : Math.max(4, Math.round(this.cw * 1.45));

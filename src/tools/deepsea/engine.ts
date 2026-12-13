@@ -7,7 +7,7 @@ import type { Kind } from './creatures';
 import type { OceanLocale, OceanPhase, OceanTimeMode } from './i18n';
 import { AsciiRenderer, type SpotlightMode } from './renderer';
 import { Camera, type WorldMode } from './camera';
-import { CameraRig } from './camrig';
+import { CameraRig, SEABED_SHOW } from './camrig';
 import { clamp } from './math';
 import { World } from './world';
 
@@ -52,6 +52,8 @@ export interface OceanEngineOptions {
   panorama?: boolean;
   /** 大海模式右上角小地图（默认开；不传时看网址 ?fx=nominimap） */
   minimap?: boolean;
+  /** 大海模式视野最多露出海床下多少像素（默认 80；不传时看网址 ?seabed=） */
+  seabed?: number;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
@@ -116,6 +118,9 @@ export class OceanEngine {
     this.renderer.setFlora(opts.flora ?? !fx.includes('noflora'));
     this.renderer.setMinimap(opts.minimap ?? !fx.includes('nominimap'));
     this.panoramaOn = opts.panorama ?? !fx.includes('nopanorama');
+    this.lodOn = !fx.includes('nolod');
+    const seabedQ = Number([window.location.search, hashQuery].map((q) => new URLSearchParams(q).get('seabed')).find((v) => v) ?? NaN);
+    this.seabedShow = opts.seabed ?? (Number.isFinite(seabedQ) ? clamp(seabedQ, 0, 600) : SEABED_SHOW);
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
     if (debugMotion) {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
@@ -257,7 +262,7 @@ export class OceanEngine {
 
   /** Where the ocean view starts (fraction of its width): over the kelp shelf with terrain. */
   private homeX() {
-    return this.world.terrain ? 0.3 : 0.5;
+    return this.world.terrain ? 0.15 : 0.5;
   }
 
   /** Ocean mode: shore-to-deep terrain and habitats. The ocean is seeded again. */
@@ -268,6 +273,38 @@ export class OceanEngine {
   }
 
   private panoramaOn = true;
+  /** Auto-coarsen HD pixels far out in the panorama (?fx=nolod turns it off). */
+  private lodOn = true;
+  private lodPx = 0;
+
+  /** 2–3 px HD gives way to 4 px below zoom 0.4, and comes back above 0.5. */
+  private updateLod() {
+    if (!this.lodOn) return;
+    const z = this.camera.zoom;
+    const want = z < 0.4 ? 4 : z > 0.5 ? 0 : this.lodPx;
+    if (want === this.lodPx) return;
+    this.lodPx = want;
+    this.renderer.setLodPx(want);
+  }
+  private seabedShow = SEABED_SHOW;
+
+  private oceanExtent() {
+    return {
+      width: this.world.width,
+      top: -Math.max(this.band, 40),
+      bottom: this.world.height + 60,
+      floorAt: (x: number) => this.world.floorAt(x),
+      below: this.seabedShow,
+    };
+  }
+
+  /** Ocean mode: how much seabed (world px) the view may show under the floor. */
+  setSeabed(px: number) {
+    this.seabedShow = clamp(px, 0, 600);
+    if (!this.rig) return;
+    this.rig.setExtent(this.oceanExtent());
+    this.redrawIfIdle();
+  }
 
   /** Ocean mode: zoom out as far as the whole ocean. */
   setPanorama(on: boolean) {
@@ -367,7 +404,7 @@ export class OceanEngine {
       // The ocean keeps its size and the camera its place; only the view changes.
       this.renderer.resize(rect.width, rect.height, dpr, this.band);
       this.world.resize(rect.width, rect.height - this.band, this.renderer.cellWidth, this.renderer.cellHeight);
-      this.rig.setExtent({ width: this.world.width, top: -Math.max(this.band, 40), bottom: this.world.height + 60 });
+      this.rig.setExtent(this.oceanExtent());
       this.rig.resizeView(rect.width, rect.height);
       if (!this.homed) {
         this.rig.home(this.band, this.homeX());
@@ -395,7 +432,10 @@ export class OceanEngine {
   private frame = (now: number) => {
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
-    this.rig?.step(dt);
+    if (this.rig) {
+      this.rig.step(dt);
+      this.updateLod();
+    }
     this.acc += dt;
     let steps = 0;
     while (this.acc >= STEP && steps < MAX_STEPS) {
@@ -478,6 +518,7 @@ export class OceanEngine {
   private redrawIfIdle() {
     if (this.paused || this.reducedMotion.matches || !this.raf) {
       this.rig?.step(0);
+      if (this.rig) this.updateLod();
       this.renderer.render(this.world, 0);
     }
   }

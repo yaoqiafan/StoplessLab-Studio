@@ -362,19 +362,19 @@ function airStep(c: Creature, def: Def, w: World, dt: number) {
  * kind keeps to. Morays and octopuses follow the rocks and seahorses the kelp instead.
  */
 export const HABITAT: Partial<Record<Kind, [number, number]>> = {
-  crab: [0.02, 0.4],
-  turtle: [0.04, 0.4],
-  dolphin: [0.2, 0.75],
-  manta: [0.25, 0.8],
-  white: [0.3, 0.85],
-  hammer: [0.3, 0.85],
-  orca: [0.3, 0.9],
-  humpback: [0.4, 0.95],
-  sword: [0.5, 1],
-  sperm: [0.6, 1],
-  squid: [0.7, 1],
-  angler: [0.75, 1],
-  jelly: [0.15, 1],
+  crab: [0.01, 0.2],
+  turtle: [0.02, 0.2],
+  dolphin: [0.1, 0.45],
+  manta: [0.15, 0.6],
+  white: [0.15, 0.7],
+  hammer: [0.2, 0.9], // hammerheads gather over the seamount too
+  orca: [0.15, 0.7],
+  humpback: [0.3, 0.8],
+  sword: [0.4, 0.95],
+  sperm: [0.5, 1],
+  squid: [0.55, 1],
+  angler: [0.6, 1],
+  jelly: [0.08, 1],
 };
 
 /** The x range (px) this animal keeps to: its habitat with terrain, otherwise the whole width. */

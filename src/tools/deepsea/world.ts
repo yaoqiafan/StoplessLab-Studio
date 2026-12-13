@@ -81,6 +81,10 @@ export interface Spot {
   r: number;
 }
 
+const THREAT_BIN = 512;
+/** Fish per screen width in the ocean (the tank allows up to 360). */
+const OCEAN_FISH_PER_SCREEN = 220;
+
 interface Threat {
   /** Box around the line grown by r: a fish outside it is out of reach (a cheap first test). */
   bx0: number;
@@ -110,11 +114,17 @@ export const FAR_LAYERS = [0.12, 0.38, 0.64];
 
 /**
  * Ocean terrain: seabed depth as a fraction of the ocean's height along the world, from a sandy
- * shore on the left over a kelp shelf, a sand bar and the shelf break down to the deep on the right.
+ * shore and a coral reef on the left, over the kelp shelf and down the slope, past a canyon and a
+ * seamount, to the deep on the right.
  */
 const SHORE_PROFILE: [number, number][] = [
-  [0, 0.3], [0.05, 0.33], [0.11, 0.41], [0.16, 0.38], [0.21, 0.45], [0.3, 0.56],
-  [0.42, 0.63], [0.55, 0.7], [0.7, 0.84], [0.85, 0.92], [1, 0.94],
+  [0, 0.3], [0.03, 0.34], [0.055, 0.4], [0.08, 0.37], [0.105, 0.43], [0.15, 0.48],
+  [0.22, 0.51], [0.3, 0.54], [0.36, 0.56], // the shelf, out to its edge
+  [0.42, 0.7], [0.48, 0.8], [0.53, 0.84], // the continental slope
+  [0.56, 0.95], [0.59, 0.85], // a submarine canyon
+  [0.66, 0.88], [0.75, 0.9], // the abyssal plain
+  [0.8, 0.78], [0.84, 0.58], [0.87, 0.6], [0.9, 0.8], // a seamount
+  [0.94, 0.96], [1, 0.97], // the deep beyond
 ];
 
 /** Seabed depth (fraction of height) at t = x / width, eased between the control points. */
@@ -134,10 +144,10 @@ export function shoreProfile(t: number) {
 
 /** Where each fish species lives along the ocean (fractions of width): shelf schools, deep krill. */
 const FISH_ZONE: Record<string, [number, number]> = {
-  Sardine: [0, 0.65],
-  Anchovy: [0, 0.75],
-  Lanternfish: [0.5, 1],
-  Krill: [0.3, 1],
+  Sardine: [0, 0.4],
+  Anchovy: [0, 0.45],
+  Lanternfish: [0.4, 1],
+  Krill: [0.25, 1],
 };
 
 export class World {
@@ -177,6 +187,8 @@ export class World {
   pointer = { x: 0, y: 0, active: false };
 
   private threats: Threat[] = [];
+  /** Ocean only: threats by 512 px strip of x, in push order, so a fish checks just its strip. */
+  private threatBins: Threat[][] = [];
   private perception = 60;
   private sepX: number[] = [];
   private sepY: number[] = [];
@@ -256,7 +268,8 @@ export class World {
   private targetFishTotal(): number {
     const n = this.screens;
     if (this.customFishCount !== null) return clamp(Math.round(this.customFishCount), 0, 400) * n;
-    return clamp(Math.round((this.width * this.height) / 4200 / n), 90, 360) * n;
+    // The ocean keeps fewer fish per screen than the tank: eight screens of full schools cost too much.
+    return clamp(Math.round((this.width * this.height) / 4200 / n), 90, this.mode === "ocean" ? OCEAN_FISH_PER_SCREEN : 360) * n;
   }
 
   /** 0 midday → 1 midnight. */
@@ -475,11 +488,11 @@ export class World {
     const base = H - clamp(H * 0.08, 40, 90);
     const terrain = this.terrain;
     this.rocks = [];
-    const rockCount = this.mode === "ocean" ? 3 * this.screens : W > 1000 ? 3 : 2;
+    const rockCount = terrain ? 14 : this.mode === "ocean" ? 3 * this.screens : W > 1000 ? 3 : 2;
     for (let i = 0; i < rockCount; i++) {
       // With terrain the rocks gather on the shelf, where the morays and octopuses live.
       const x = terrain
-        ? W * (0.2 + (0.4 * (i + 0.5)) / rockCount) + rand(-W * 0.01, W * 0.01)
+        ? W * (0.1 + (0.26 * (i + 0.5)) / rockCount) + rand(-W * 0.005, W * 0.005)
         : (W * (i + 0.5)) / rockCount + rand(-W * 0.07, W * 0.07);
       this.rocks.push({ x, w: rand(130, 220), h: rand(50, 100) });
     }
@@ -498,10 +511,10 @@ export class World {
     this.kelp = [];
     // With terrain, a kelp forest among the shelf rocks, past the coral reef, reaching most of
     // the way to the surface.
-    const kelpCount = terrain ? Math.round((W * 0.25) / 110) : Math.max(4, Math.round(W / 170));
-    for (let tries = 0; this.kelp.length < kelpCount && tries < 400; tries++) {
-      const x = terrain ? rand(W * 0.19, W * 0.5) : rand(20, W - 20);
-      if (this.rocks.some((r) => Math.abs(x - r.x) < r.w * 0.55)) continue;
+    const kelpCount = terrain ? Math.round((W * 0.18) / 110) : Math.max(4, Math.round(W / 170));
+    for (let tries = 0; this.kelp.length < kelpCount && tries < 800; tries++) {
+      const x = terrain ? rand(W * 0.16, W * 0.36) : rand(20, W - 20);
+      if (this.rocks.some((r) => Math.abs(x - r.x) < r.w * (terrain ? 0.4 : 0.55))) continue;
       if (this.kelp.some((k) => Math.abs(k.x - x) < 40)) continue;
       const h = terrain ? rand(0.45, 0.8) * (this.floorAt(x) - 30) : rand(0.2, 0.42) * H;
       this.kelp.push({ x, h, phase: rand(0, TAU) });
@@ -787,6 +800,18 @@ export class World {
 
   private stepFish(dt: number) {
     const { fish, threats, herds, lures, pointer, width: W, height: H, time } = this;
+    const binned = this.mode === "ocean";
+    if (binned) {
+      const nb = Math.ceil(W / THREAT_BIN) + 1;
+      const bins = this.threatBins;
+      while (bins.length < nb) bins.push([]);
+      for (const b of bins) b.length = 0;
+      for (const th of threats) {
+        const b0 = clamp(Math.floor(th.bx0 / THREAT_BIN), 0, nb - 1);
+        const b1 = clamp(Math.floor(th.bx1 / THREAT_BIN), 0, nb - 1);
+        for (let b = b0; b <= b1; b++) bins[b].push(th);
+      }
+    }
     const R = this.perception;
     const R2 = R * R;
     const foreignSep = this.foreignSep;
@@ -882,7 +907,8 @@ export class World {
 
       // Predators: distance to the nearest point on each animal's head-to-tail line.
       let fear = 0;
-      for (const th of threats) {
+      const near = binned ? this.threatBins[clamp(Math.floor(f.x / THREAT_BIN), 0, this.threatBins.length - 1)] : threats;
+      for (const th of near) {
         if (f.x < th.bx0 || f.x > th.bx1 || f.y < th.by0 || f.y > th.by1) continue;
         const segX = th.x1 - th.x0;
         const segY = th.y1 - th.y0;

@@ -5,10 +5,10 @@
  * tank's random sequence is untouched. Corals are static shapes kept in world units relative to
  * their base on the seabed; the renderer draws only what is on screen.
  *
- *   lagoon 0.02–0.14: seagrass meadows (patches from low-frequency noise) and the odd brain coral
- *   reef crest 0.13–0.19: dense branching (staghorn) coral
- *   fore-reef 0.18–0.32: brain, table and fan corals
- *   deep slope 0.6–0.9: a few cold-water sea fans
+ *   lagoon 0.01–0.065: seagrass meadows (patches from low-frequency noise) and the odd brain coral
+ *   reef crest 0.065–0.095: dense branching (staghorn) coral
+ *   fore-reef 0.09–0.16: brain, table and fan corals
+ *   slope 0.4–0.55 and the seamount 0.8–0.9: cold-water sea fans
  */
 import { clamp, hash3, noise1 } from "./math";
 
@@ -136,9 +136,9 @@ export function growFlora(W: number, floorAt: (x: number) => number, rocks: { x:
     });
 
   // Seagrass meadows in the lagoon and a thinning fringe past the crest.
-  for (let x = W * 0.02, k = 0; x < W * 0.2; k++) {
+  for (let x = W * 0.01, k = 0; x < W * 0.1; k++) {
     const t = x / W;
-    const meadow = noise1(x / 260, 51) * (t < 0.14 ? 1 : (0.2 - t) / 0.06);
+    const meadow = noise1(x / 260, 51) * (t < 0.07 ? 1 : (0.1 - t) / 0.03);
     if (meadow > 0.42 && !onRock(x)) {
       grass.push({ x, y: floorAt(x) + 1, h: 15 + 25 * hash3(k, 3, 11) * clamp(meadow + 0.2, 0, 1), phase: hash3(k, 5, 11) * 6.28, lean: hash3(k, 7, 11) * 2 - 1 });
     }
@@ -154,13 +154,15 @@ export function growFlora(W: number, floorAt: (x: number) => number, rocks: { x:
     }
   };
   // Lagoon: a coral head now and then among the grass.
-  place(0.04, 0.13, 140, 260, (r) => (r < 0.6 ? "brain" : null), 1);
+  place(0.02, 0.065, 140, 260, (r) => (r < 0.6 ? "brain" : null), 1);
   // Reef crest: staghorn thickets.
-  place(0.13, 0.19, 22, 46, (r) => (r < 0.85 ? "branch" : "brain"), 2);
+  place(0.065, 0.095, 22, 46, (r) => (r < 0.85 ? "branch" : "brain"), 2);
   // Fore-reef: the mix.
-  place(0.18, 0.32, 40, 90, (r) => (r < 0.3 ? "brain" : r < 0.55 ? "table" : r < 0.8 ? "fan" : "branch"), 3);
+  place(0.09, 0.16, 40, 90, (r) => (r < 0.3 ? "brain" : r < 0.55 ? "table" : r < 0.8 ? "fan" : "branch"), 3);
   // Deep slope: sparse cold-water fans.
-  place(0.6, 0.9, 260, 520, (r) => (r < 0.7 ? "fan" : null), 4, true);
+  place(0.4, 0.55, 260, 520, (r) => (r < 0.7 ? "fan" : null), 4, true);
+  // The seamount's coral garden: fans thick on its flanks and crown.
+  place(0.8, 0.9, 70, 160, (r) => (r < 0.8 ? "fan" : "brain"), 5, true);
 
   // Back to front within a slice: larger shapes first so small ones stay visible.
   corals.sort((a, b) => b.size - a.size);

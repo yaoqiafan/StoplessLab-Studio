@@ -25,7 +25,16 @@ export interface Extent {
   top: number;
   /** Lowest world y the view may show. */
   bottom: number;
+  /** Seabed height at world x; with it the view goes no lower than `below` px under the seabed in view. */
+  floorAt?: (x: number) => number;
+  /** How much seabed may show under the deepest floor in view (world px). */
+  below?: number;
 }
+
+/** Default for Extent.below: a thin strip of seabed at the bottom of the view. */
+export const SEABED_SHOW = 80;
+/** Zoom the home view may use to fit water and a thin seabed into the window. */
+const HOME_ZOOM_MAX = 1.6;
 
 export class CameraRig {
   zoomGoal = 1;
@@ -87,9 +96,17 @@ export class CameraRig {
   /** The view that opens the ocean: zoom 1, mid-world, the surface just under the top edge. */
   home(band: number, xFrac = 0.5) {
     const c = this.cam;
-    c.zoom = this.zoomGoal = 1;
     c.x = this.ext.width * xFrac;
-    c.y = c.viewH / 2 - band;
+    // Zoom in just enough that the surface is at the top and only a thin strip of seabed at the
+    // bottom: (viewH − band) / z = deepest floor + below.
+    let z = 1;
+    if (this.ext.floorAt) {
+      c.zoom = 1;
+      const f = this.deepestFloor(c.x, c.viewW / 2);
+      z = clamp((c.viewH - band) / Math.max(1, f + (this.ext.below ?? SEABED_SHOW)), 1, HOME_ZOOM_MAX);
+    }
+    c.zoom = this.zoomGoal = z;
+    c.y = (c.viewH / 2 - band) / z;
     this.vx = this.vy = 0;
     this.anchor = null;
     this.clampHard();
@@ -230,6 +247,14 @@ export class CameraRig {
   }
 
   /** Range of the view centre at the current zoom: [xMin, xMax, yMin, yMax]. */
+  /** Lowest seabed across the world-x span [x − hw, x + hw]. */
+  private deepestFloor(x: number, hw: number) {
+    const f = this.ext.floorAt!;
+    let d = -Infinity;
+    for (let i = 0; i <= 16; i++) d = Math.max(d, f(clamp(x - hw + (2 * hw * i) / 16, 0, this.ext.width)));
+    return d;
+  }
+
   private limits(): [number, number, number, number] {
     const c = this.cam;
     const { width, top, bottom } = this.ext;
@@ -239,8 +264,15 @@ export class CameraRig {
     let x1 = width - hw;
     if (x0 > x1) x0 = x1 = width / 2;
     let y0 = top + hh;
-    let y1 = bottom - hh;
-    if (y0 > y1) y0 = y1 = (top + bottom) / 2;
+    if (top + 2 * hh >= bottom) {
+      // The whole depth fits: centre it.
+      const m = (top + bottom) / 2;
+      return [x0, x1, m, m];
+    }
+    // The view rides the terrain: no lower than a thin strip under the seabed it shows.
+    const low = this.ext.floorAt ? Math.min(bottom, this.deepestFloor(clamp(c.x, x0, x1), hw) + (this.ext.below ?? SEABED_SHOW)) : bottom;
+    let y1 = low - hh;
+    if (y1 < y0) y1 = y0; // shallower than the view is tall: keep the surface at the top
     return [x0, x1, y0, y1];
   }
 

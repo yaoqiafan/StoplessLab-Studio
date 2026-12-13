@@ -81,7 +81,11 @@ interface ViewFlags {
   flora: boolean;
   panorama: boolean;
   minimap: boolean;
+  /** Open ocean: how much seabed (px) the view may show under the floor. */
+  seabed: number;
 }
+
+const SEABED_DEFAULT = 80;
 
 const FX_TOKENS = ['nofog', 'nooptics', 'nosurface', 'noparallax', 'noforeground', 'noterrain', 'noflora', 'nopanorama', 'nominimap'];
 
@@ -101,6 +105,10 @@ function readViewFlags(): ViewFlags {
     flora: !fx.includes('noflora'),
     panorama: !fx.includes('nopanorama'),
     minimap: !fx.includes('nominimap'),
+    seabed: (() => {
+      const v = Number(qs.map((q) => q.get('seabed')).find((x) => x) ?? NaN);
+      return Number.isFinite(v) ? Math.min(400, Math.max(0, v)) : SEABED_DEFAULT;
+    })(),
   };
 }
 
@@ -119,6 +127,7 @@ function writeViewFlags(f: ViewFlags) {
     q.delete('fx');
     q.delete('debug');
     q.delete('nosurface');
+    q.delete('seabed');
   }
   // The tool's own query rides after its hash (#tool/deepsea?world=ocean); without a hash, the search.
   const target = hashPath.startsWith('#tool/') ? hq : search;
@@ -126,6 +135,7 @@ function writeViewFlags(f: ViewFlags) {
   const fx = [...otherFx, ...(f.fog ? [] : ['nofog']), ...(f.optics ? [] : ['nooptics']), ...(f.surface ? [] : ['nosurface']), ...(f.parallax ? [] : ['noparallax']), ...(f.foreground ? [] : ['noforeground']), ...(f.terrain ? [] : ['noterrain']), ...(f.flora ? [] : ['noflora']), ...(f.panorama ? [] : ['nopanorama']), ...(f.minimap ? [] : ['nominimap'])];
   if (fx.length) target.set('fx', fx.join(','));
   if (f.debug) target.set('debug', 'motion');
+  if (f.seabed !== SEABED_DEFAULT) target.set('seabed', String(f.seabed));
   const s = search.toString().replace(/%2C/g, ',');
   const h = hq.toString().replace(/%2C/g, ',');
   url.search = s ? `?${s}` : '';
@@ -657,6 +667,26 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
                     </button>
                   );
                 })}
+                {worldMode === 'ocean' && (
+                  <label className="block rounded-lg px-2 py-1.5" data-deepsea-view="seabed">
+                    <span className="flex items-center justify-between text-[11px] text-white">
+                      <span>{pick('海床露出', 'Seabed shown')}</span>
+                      <span className="tabular-nums text-slate-300">{view.seabed}px</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={400}
+                      step={10}
+                      value={view.seabed}
+                      onChange={(e) => updateView({ seabed: Number(e.target.value) })}
+                      className="mt-1 w-full accent-sky-400"
+                    />
+                    <span className="block text-[10px] text-slate-400">
+                      {pick('画面底部最多露出多少海床，调小水体更多（大海模式）', 'How much seabed the view may show; less means more water (open ocean)')}
+                    </span>
+                  </label>
+                )}
               </div>
             )}
           </div>
@@ -741,6 +771,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             flora={view.flora}
             panorama={view.panorama}
             minimap={view.minimap}
+            seabed={view.seabed}
             onPhaseChange={setLivePhase}
           />
         ) : (
@@ -841,6 +872,7 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               flora={view.flora}
               panorama={view.panorama}
               minimap={view.minimap}
+              seabed={view.seabed}
               onPhaseChange={setLivePhase}
             />
 
