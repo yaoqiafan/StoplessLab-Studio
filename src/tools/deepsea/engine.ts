@@ -48,6 +48,10 @@ export interface OceanEngineOptions {
   terrain?: boolean;
   /** 大海模式珊瑚礁和海草（默认开；不传时看网址 ?fx=noflora） */
   flora?: boolean;
+  /** 大海模式全景缩放：缩小到能看到整片海（默认开；不传时看网址 ?fx=nopanorama） */
+  panorama?: boolean;
+  /** 大海模式右上角小地图（默认开；不传时看网址 ?fx=nominimap） */
+  minimap?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
@@ -110,6 +114,8 @@ export class OceanEngine {
     // Ocean shore-to-deep terrain: ?fx=noterrain gives the flat seabed.
     this.world.terrainOn = opts.terrain ?? !fx.includes('noterrain');
     this.renderer.setFlora(opts.flora ?? !fx.includes('noflora'));
+    this.renderer.setMinimap(opts.minimap ?? !fx.includes('nominimap'));
+    this.panoramaOn = opts.panorama ?? !fx.includes('nopanorama');
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
     if (debugMotion) {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
@@ -128,6 +134,7 @@ export class OceanEngine {
     if (this.world.mode === 'ocean') {
       this.rig = new CameraRig(this.camera);
       this.rig.reduced = this.reducedMotion.matches;
+      this.rig.panorama = this.panoramaOn;
       canvas.style.touchAction = 'none';
       if (canvas.tabIndex < 0) canvas.tabIndex = 0;
       canvas.addEventListener('wheel', this.onWheel, { passive: false });
@@ -258,6 +265,20 @@ export class OceanEngine {
     if (this.world.terrainOn === on) return;
     this.world.setTerrain(on);
     if (this.world.mode === 'ocean') this.repaintIfIdle();
+  }
+
+  private panoramaOn = true;
+
+  /** Ocean mode: zoom out as far as the whole ocean. */
+  setPanorama(on: boolean) {
+    this.panoramaOn = on;
+    this.rig?.setPanorama(on);
+    this.redrawIfIdle();
+  }
+
+  setMinimap(on: boolean) {
+    this.renderer.setMinimap(on);
+    this.repaintIfIdle();
   }
 
   setFlora(on: boolean) {
@@ -464,6 +485,13 @@ export class OceanEngine {
   private dragStart(e: PointerEvent) {
     const rig = this.rig!;
     const s = this.screenPoint(e);
+    // A press on the minimap glides the view there instead of dragging.
+    const mini = this.touches.size === 0 ? this.renderer.minimapHit(s.x, s.y) : null;
+    if (mini !== null) {
+      rig.glideTo(mini * this.world.width);
+      this.redrawIfIdle();
+      return;
+    }
     try {
       this.canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -560,9 +588,15 @@ export class OceanEngine {
     const rig = this.rig;
     if (!rig || !this.interactive || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    const known = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'a', 'd', 'w', 's', 'q', 'e', '+', '=', '-', '_', 'Home'];
+    const known = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'a', 'd', 'w', 's', 'q', 'e', '+', '=', '-', '_', 'Home', '0'];
     if (!known.includes(k)) return;
     e.preventDefault();
+    if (k === '0') {
+      // 0: the whole ocean, or back to zoom 1.
+      if (e.type === 'keydown') rig.overview();
+      this.redrawIfIdle();
+      return;
+    }
     if (k === 'Home') {
       if (e.type === 'keydown') rig.home(this.band, this.homeX());
       this.redrawIfIdle();

@@ -79,9 +79,11 @@ interface ViewFlags {
   foreground: boolean;
   terrain: boolean;
   flora: boolean;
+  panorama: boolean;
+  minimap: boolean;
 }
 
-const FX_TOKENS = ['nofog', 'nooptics', 'nosurface', 'noparallax', 'noforeground', 'noterrain', 'noflora'];
+const FX_TOKENS = ['nofog', 'nooptics', 'nosurface', 'noparallax', 'noforeground', 'noterrain', 'noflora', 'nopanorama', 'nominimap'];
 
 function readViewFlags(): ViewFlags {
   const hashQuery = window.location.hash.split('?')[1] ?? '';
@@ -97,6 +99,8 @@ function readViewFlags(): ViewFlags {
     foreground: !fx.includes('noforeground'),
     terrain: !fx.includes('noterrain'),
     flora: !fx.includes('noflora'),
+    panorama: !fx.includes('nopanorama'),
+    minimap: !fx.includes('nominimap'),
   };
 }
 
@@ -119,7 +123,7 @@ function writeViewFlags(f: ViewFlags) {
   // The tool's own query rides after its hash (#tool/deepsea?world=ocean); without a hash, the search.
   const target = hashPath.startsWith('#tool/') ? hq : search;
   if (f.world === 'ocean') target.set('world', 'ocean');
-  const fx = [...otherFx, ...(f.fog ? [] : ['nofog']), ...(f.optics ? [] : ['nooptics']), ...(f.surface ? [] : ['nosurface']), ...(f.parallax ? [] : ['noparallax']), ...(f.foreground ? [] : ['noforeground']), ...(f.terrain ? [] : ['noterrain']), ...(f.flora ? [] : ['noflora'])];
+  const fx = [...otherFx, ...(f.fog ? [] : ['nofog']), ...(f.optics ? [] : ['nooptics']), ...(f.surface ? [] : ['nosurface']), ...(f.parallax ? [] : ['noparallax']), ...(f.foreground ? [] : ['noforeground']), ...(f.terrain ? [] : ['noterrain']), ...(f.flora ? [] : ['noflora']), ...(f.panorama ? [] : ['nopanorama']), ...(f.minimap ? [] : ['nominimap'])];
   if (fx.length) target.set('fx', fx.join(','));
   if (f.debug) target.set('debug', 'motion');
   const s = search.toString().replace(/%2C/g, ',');
@@ -130,7 +134,7 @@ function writeViewFlags(f: ViewFlags) {
 }
 
 const VIEW_OPTIONS: {
-  key: 'surface' | 'optics' | 'fog' | 'debug' | 'parallax' | 'foreground' | 'terrain' | 'flora';
+  key: 'surface' | 'optics' | 'fog' | 'debug' | 'parallax' | 'foreground' | 'terrain' | 'flora' | 'panorama' | 'minimap';
   zh: string;
   en: string;
   descZh: string;
@@ -145,6 +149,8 @@ const VIEW_OPTIONS: {
   { key: 'foreground', zh: '前景海草', en: 'Foreground grass', descZh: '镜头前虚化的海草剪影（大海模式）', descEn: 'Blurry seagrass by the lens (open ocean)', ocean: true },
   { key: 'terrain', zh: '海岸地形', en: 'Shore to deep', descZh: '左边浅滩海藻林，右边深海，生物按栖息带分布（大海模式，切换会重置海域）', descEn: 'Kelp shallows on the left, the deep on the right, animals by habitat (open ocean; resets the ocean)', ocean: true },
   { key: 'flora', zh: '珊瑚与海草', en: 'Coral & seagrass', descZh: '浅滩的海草床、礁冠的鹿角珊瑚、礁坡的脑珊瑚、桌珊瑚和扇珊瑚（大海模式，需开海岸地形）', descEn: 'Seagrass, staghorn, brain, table and fan corals on the reef (open ocean, with shore to deep)', ocean: true },
+  { key: 'panorama', zh: '全景缩放', en: 'Panorama zoom', descZh: '一直缩小到看见整片海，按 0 键在全景和正常之间切换（大海模式）', descEn: 'Zoom out to the whole ocean; press 0 to toggle (open ocean)', ocean: true },
+  { key: 'minimap', zh: '小地图', en: 'Minimap', descZh: '右上角的整片海缩略图，点一下就滑到那里（大海模式）', descEn: 'The whole ocean at the top right; click to glide there (open ocean)', ocean: true },
   { key: 'debug', zh: '运动调参', en: 'Motion debug', descZh: '显示运动意图和速度的调试叠加层', descEn: 'Overlay of motion intent and speed' },
 ];
 
@@ -733,6 +739,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
             foreground={view.foreground}
             terrain={view.terrain}
             flora={view.flora}
+            panorama={view.panorama}
+            minimap={view.minimap}
             onPhaseChange={setLivePhase}
           />
         ) : (
@@ -744,8 +752,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
         {worldMode === 'ocean' && !fullscreen && (
           <div className="pointer-events-none absolute bottom-3 left-3 rounded-full border border-teal-300/30 bg-black/65 px-2.5 py-1 font-mono-tabular text-[10px] text-teal-100/90 backdrop-blur-md">
             {pick(
-              '大海模式 · 滚轮缩放 · 拖动漫游 · 双击放大 · 方向键移动 · Home 回原位',
-              'Open ocean · wheel zoom · drag to roam · double-click zoom · arrows move · Home resets',
+              '大海模式 · 滚轮缩放 · 拖动漫游 · 双击放大 · 方向键移动 · 0 键看全景 · 点小地图跳转 · Home 回原位',
+              'Open ocean · wheel zoom · drag to roam · double-click zoom · arrows move · 0 for the whole ocean · click the minimap to jump · Home resets',
             )}
           </div>
         )}
@@ -831,6 +839,8 @@ const DeepSeaTool: React.FC<ToolPanelProps> = () => {
               foreground={view.foreground}
               terrain={view.terrain}
               flora={view.flora}
+              panorama={view.panorama}
+              minimap={view.minimap}
               onPhaseChange={setLivePhase}
             />
 

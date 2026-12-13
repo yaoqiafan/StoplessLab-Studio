@@ -301,6 +301,23 @@ export class AsciiRenderer {
     this.floraOn = on;
   }
 
+  // ── minimap (ocean mode) ───────────────────────────────────────────────
+  private minimapOn = true;
+  /** Where the minimap was last drawn, CSS px; null when hidden. */
+  private miniRect: { x: number; y: number; w: number; h: number } | null = null;
+
+  setMinimap(on: boolean) {
+    this.minimapOn = on;
+    if (!on) this.miniRect = null;
+  }
+
+  /** A point on the minimap → that fraction of the ocean's width, or null if outside it. */
+  minimapHit(sx: number, sy: number): number | null {
+    const r = this.miniRect;
+    if (!r || sx < r.x - 4 || sx > r.x + r.w + 4 || sy < r.y - 4 || sy > r.y + r.h + 4) return null;
+    return clamp((sx - r.x) / r.w, 0, 1);
+  }
+
   /** Out-of-focus seagrass in front of the camera (ocean mode). */
   setForeground(on: boolean) {
     this.foregroundOn = on;
@@ -1748,6 +1765,67 @@ export class AsciiRenderer {
     }
   }
 
+  /**
+   * The whole ocean in a strip at the top right: seabed profile, the big animals as dots and the
+   * part on screen as a frame. A click there glides the view to that spot (see the engine).
+   */
+  private drawMinimap(world: World) {
+    this.miniRect = null;
+    if (!this.minimapOn || world.mode !== "ocean" || world.width < 1) return;
+    const { ctx, width: SW } = this;
+    const w = Math.round(clamp(SW * 0.26, 150, 280));
+    const top = -40;
+    const bottom = world.height + 20;
+    const h = Math.round((w * (bottom - top)) / world.width) + 18;
+    const x = SW - w - 14;
+    const y = this.band + 12;
+    const sx = w / world.width;
+    const sy = (h - 4) / (bottom - top);
+    const my = (wy: number) => y + 2 + (wy - top) * sy;
+    this.miniRect = { x, y, w, h };
+    ctx.save();
+    // Panel and water.
+    ctx.fillStyle = "rgba(2,12,24,0.62)";
+    ctx.strokeStyle = "rgba(150,200,235,0.28)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x - 0.5, y - 0.5, w + 1, h + 1, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    const grad = ctx.createLinearGradient(0, my(0), 0, my(world.height));
+    grad.addColorStop(0, "rgba(40,110,160,0.55)");
+    grad.addColorStop(1, "rgba(4,16,36,0.55)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, my(0), w, h);
+    // Seabed.
+    ctx.beginPath();
+    ctx.moveTo(x, y + h);
+    for (let i = 0; i <= w; i += 2) ctx.lineTo(x + i, my(world.floorAt(i / sx)));
+    ctx.lineTo(x + w, y + h);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(120,104,84,0.9)";
+    ctx.fill();
+    // Big animals.
+    for (const c of world.creatures) {
+      if (!c.alive || c.L < 90) continue;
+      ctx.fillStyle = DEFS[c.kind].seabed ? "rgba(255,200,120,0.9)" : "rgba(220,240,255,0.85)";
+      ctx.fillRect(x + c.x * sx - 1, my(c.y) - 1, 2, 2);
+    }
+    // The view.
+    const cam = this.cam;
+    const hw = cam.viewW / (2 * cam.zoom);
+    const hh = cam.viewH / (2 * cam.zoom);
+    ctx.strokeStyle = "rgba(255,230,140,0.95)";
+    ctx.lineWidth = 1.2;
+    const vx0 = x + (cam.x - hw) * sx;
+    const vy0 = my(cam.y - hh);
+    ctx.strokeRect(Math.max(x + 0.5, vx0), Math.max(y + 0.5, vy0), Math.min(w - 1, (2 * hw) * sx), Math.min(h - 1, 2 * hh * sy));
+    ctx.restore();
+  }
+
   /** HD kelp: swaying stems with alternating blades instead of glyph columns. */
   private drawKelpHd(world: World) {
     const { ctx, pt: p } = this;
@@ -2751,6 +2829,7 @@ export class AsciiRenderer {
     }
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.drawMinimap(world);
     if (!this.showHoverLabel || !world.pointer.active) return;
     this.viewSet(1);
     const p = this.toScreen(world.pointer.x, world.pointer.y, this.pt);

@@ -43,6 +43,10 @@ export interface AsciiDeepSeaCanvasProps {
   terrain?: boolean;
   /** 大海模式珊瑚礁和海草；不传时由网址 ?fx=noflora 决定 */
   flora?: boolean;
+  /** 大海模式全景缩放；不传时由网址 ?fx=nopanorama 决定 */
+  panorama?: boolean;
+  /** 大海模式小地图；不传时由网址 ?fx=nominimap 决定 */
+  minimap?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
   className?: string;
 }
@@ -70,6 +74,8 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   foreground,
   terrain,
   flora,
+  panorama,
+  minimap,
   onPhaseChange,
   className = '',
 }) => {
@@ -111,6 +117,8 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       foreground,
       terrain,
       flora,
+      panorama,
+      minimap,
       onPhaseChange: (p) => onPhaseRef.current?.(p),
     });
     engineRef.current = engine;
@@ -201,6 +209,14 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   useEffect(() => {
     if (flora !== undefined) engineRef.current?.setFlora(flora);
   }, [flora]);
+
+  useEffect(() => {
+    if (panorama !== undefined) engineRef.current?.setPanorama(panorama);
+  }, [panorama]);
+
+  useEffect(() => {
+    if (minimap !== undefined) engineRef.current?.setMinimap(minimap);
+  }, [minimap]);
 
   return (
     <canvas

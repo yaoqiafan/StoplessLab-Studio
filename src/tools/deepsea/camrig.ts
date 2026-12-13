@@ -6,7 +6,10 @@
 import { Camera } from "./camera";
 import { clamp } from "./math";
 
+/** Closest-in zoom-out without the panorama; with it, the view goes out until the whole ocean fits. */
 export const ZOOM_MIN = 0.5;
+/** Never further out than this, however wide the ocean. */
+const ZOOM_FLOOR = 0.05;
 export const ZOOM_MAX = 2;
 /** Time constants (s): zoom easing, glide after a drag, spring back from an edge. */
 const TAU_ZOOM = 0.12;
@@ -36,6 +39,8 @@ export class CameraRig {
   keyX = 0;
   keyY = 0;
   keyZoom = 0;
+  /** Panorama: zooming out goes on until the whole ocean is in view. */
+  panorama = true;
   private anchor: { wx: number; wy: number; sx: number; sy: number } | null = null;
   private ext: Extent = { width: 1, top: 0, bottom: 1 };
 
@@ -43,6 +48,40 @@ export class CameraRig {
 
   setExtent(ext: Extent) {
     this.ext = ext;
+  }
+
+  /** How far out the view may zoom: to fit the whole width with the panorama, else ZOOM_MIN. */
+  get zoomMin() {
+    if (!this.panorama) return ZOOM_MIN;
+    return clamp(this.cam.viewW / Math.max(1, this.ext.width), ZOOM_FLOOR, ZOOM_MIN);
+  }
+
+  setPanorama(on: boolean) {
+    this.panorama = on;
+    if (this.zoomGoal < this.zoomMin) {
+      this.zoomGoal = this.zoomMin;
+      this.anchor = null;
+    }
+  }
+
+  /** Zoom out to the whole ocean, or back to zoom 1 if already out there; centred on the view. */
+  overview() {
+    const c = this.cam;
+    const out = this.zoomGoal > this.zoomMin * 1.05;
+    this.zoomAt(c.viewW / 2, c.viewH / 2, (out ? this.zoomMin : 1) / this.zoomGoal);
+  }
+
+  /** Glide so the view centre ends at world x (the glide's decay carries it exactly there). */
+  glideTo(x: number) {
+    this.anchor = null;
+    // (+ half a frame: the glide is stepped, not integrated exactly)
+    this.vx = (x - this.cam.x) / (TAU_GLIDE + 0.008);
+    if (this.reduced) {
+      this.cam.x = x;
+      this.vx = 0;
+      this.clampHard();
+      this.cam.version++;
+    }
   }
 
   /** The view that opens the ocean: zoom 1, mid-world, the surface just under the top edge. */
@@ -62,6 +101,7 @@ export class CameraRig {
     const c = this.cam;
     c.viewW = viewW;
     c.viewH = viewH;
+    if (this.zoomGoal < this.zoomMin) c.zoom = this.zoomGoal = this.zoomMin;
     this.clampHard();
     c.version++;
   }
@@ -75,7 +115,7 @@ export class CameraRig {
   /** Multiply the zoom goal by `factor`, keeping the world point under (sx, sy) in place. */
   zoomAt(sx: number, sy: number, factor: number) {
     const c = this.cam;
-    this.zoomGoal = clamp(this.zoomGoal * factor, ZOOM_MIN, ZOOM_MAX);
+    this.zoomGoal = clamp(this.zoomGoal * factor, this.zoomMin, ZOOM_MAX);
     const p = c.unproject(sx, sy, 1, { x: 0, y: 0 });
     this.anchor = { wx: p.x, wy: p.y, sx, sy };
     if (this.reduced) this.step(0);
@@ -85,7 +125,7 @@ export class CameraRig {
   pinchTo(sx: number, sy: number, zoom: number) {
     const c = this.cam;
     const p = c.unproject(sx, sy, 1, { x: 0, y: 0 });
-    c.zoom = this.zoomGoal = clamp(zoom, ZOOM_MIN, ZOOM_MAX);
+    c.zoom = this.zoomGoal = clamp(zoom, this.zoomMin, ZOOM_MAX);
     c.x = p.x - (sx - c.viewW / 2) / c.zoom;
     c.y = p.y - (sy - c.viewH / 2) / c.zoom;
     this.anchor = null;
@@ -130,7 +170,7 @@ export class CameraRig {
 
     // Zoom eases in log space; the anchor stays under the pointer.
     if (this.keyZoom !== 0) {
-      this.zoomGoal = clamp(this.zoomGoal * Math.pow(1.6, this.keyZoom * dt), ZOOM_MIN, ZOOM_MAX);
+      this.zoomGoal = clamp(this.zoomGoal * Math.pow(1.6, this.keyZoom * dt), this.zoomMin, ZOOM_MAX);
       this.anchor = null;
       if (this.reduced) c.zoom = this.zoomGoal;
     }
