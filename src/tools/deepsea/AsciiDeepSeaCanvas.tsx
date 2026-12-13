@@ -39,6 +39,8 @@ export interface AsciiDeepSeaCanvasProps {
   parallax?: boolean;
   /** 大海模式镜头前的虚化海草；不传时由网址 ?fx=noforeground 决定 */
   foreground?: boolean;
+  /** 大海模式从浅滩到深海的地形；不传时由网址 ?fx=noterrain 决定 */
+  terrain?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
   className?: string;
 }
@@ -64,6 +66,7 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   debugMotion,
   parallax,
   foreground,
+  terrain,
   onPhaseChange,
   className = '',
 }) => {
@@ -103,6 +106,7 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
       debugMotion,
       parallax,
       foreground,
+      terrain,
       onPhaseChange: (p) => onPhaseRef.current?.(p),
     });
     engineRef.current = engine;
@@ -185,6 +189,10 @@ export const AsciiDeepSeaCanvas: React.FC<AsciiDeepSeaCanvasProps> = ({
   useEffect(() => {
     if (foreground !== undefined) engineRef.current?.setForeground(foreground);
   }, [foreground]);
+
+  useEffect(() => {
+    if (terrain !== undefined) engineRef.current?.setTerrain(terrain);
+  }, [terrain]);
 
   return (
     <canvas

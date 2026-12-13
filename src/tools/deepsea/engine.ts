@@ -44,6 +44,8 @@ export interface OceanEngineOptions {
   parallax?: boolean;
   /** 大海模式镜头前的虚化海草（默认开；不传时看网址 ?fx=noforeground） */
   foreground?: boolean;
+  /** 大海模式从浅滩到深海的地形和生物栖息带（默认开；不传时看网址 ?fx=noterrain） */
+  terrain?: boolean;
   onPhaseChange?: (phase: OceanPhase) => void;
 }
 
@@ -103,6 +105,8 @@ export class OceanEngine {
     // Ocean depth layers: ?fx=noparallax, ?fx=noforeground.
     this.setParallax(opts.parallax ?? !fx.includes('noparallax'));
     this.renderer.setForeground(opts.foreground ?? !fx.includes('noforeground'));
+    // Ocean shore-to-deep terrain: ?fx=noterrain gives the flat seabed.
+    this.world.terrainOn = opts.terrain ?? !fx.includes('noterrain');
     // 调参模式下暴露世界对象，便于控制台/自动化采样运动数据
     if (debugMotion) {
       const dbg = window as unknown as { __deepseaWorld?: World; __deepseaOverlay?: (on: boolean) => void };
@@ -241,6 +245,18 @@ export class OceanEngine {
     if (ocean) this.repaintIfIdle();
   }
 
+  /** Where the ocean view starts (fraction of its width): over the kelp shelf with terrain. */
+  private homeX() {
+    return this.world.terrain ? 0.3 : 0.5;
+  }
+
+  /** Ocean mode: shore-to-deep terrain and habitats. The ocean is seeded again. */
+  setTerrain(on: boolean) {
+    if (this.world.terrainOn === on) return;
+    this.world.setTerrain(on);
+    if (this.world.mode === 'ocean') this.repaintIfIdle();
+  }
+
   setForeground(on: boolean) {
     this.renderer.setForeground(on);
     this.repaintIfIdle();
@@ -325,7 +341,7 @@ export class OceanEngine {
       this.rig.setExtent({ width: this.world.width, top: -Math.max(this.band, 40), bottom: this.world.height + 60 });
       this.rig.resizeView(rect.width, rect.height);
       if (!this.homed) {
-        this.rig.home(this.band);
+        this.rig.home(this.band, this.homeX());
         this.homed = true;
       }
     } else {
@@ -540,7 +556,7 @@ export class OceanEngine {
     if (!known.includes(k)) return;
     e.preventDefault();
     if (k === 'Home') {
-      if (e.type === 'keydown') rig.home(this.band);
+      if (e.type === 'keydown') rig.home(this.band, this.homeX());
       this.redrawIfIdle();
       return;
     }

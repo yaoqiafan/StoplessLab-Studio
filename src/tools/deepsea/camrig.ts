@@ -46,10 +46,10 @@ export class CameraRig {
   }
 
   /** The view that opens the ocean: zoom 1, mid-world, the surface just under the top edge. */
-  home(band: number) {
+  home(band: number, xFrac = 0.5) {
     const c = this.cam;
     c.zoom = this.zoomGoal = 1;
-    c.x = this.ext.width / 2;
+    c.x = this.ext.width * xFrac;
     c.y = c.viewH / 2 - band;
     this.vx = this.vy = 0;
     this.anchor = null;

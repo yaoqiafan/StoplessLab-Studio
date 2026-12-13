@@ -14,7 +14,7 @@
  */
 import { angleDiff, clamp, current, hash3, lerp, noise1, ouStep, rand, randInt, TAU } from "./math";
 import { KRILL, pickSpecies, SPECIES } from "./species";
-import { DEFS, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
+import { DEFS, HABITAT, integrate, KINDS, makeCreature, respawn, type Creature, type Kind } from "./creatures";
 import type { OceanPhase, OceanTimeMode } from "./i18n";
 import { SurfaceSim } from "./surface";
 import { M_REF, OCEAN_H, OCEAN_SCREENS, OCEAN_W, type WorldMode } from "./camera";
@@ -107,6 +107,38 @@ const BLIND_COS = -0.6;
 /** Layer depths of the far seabed silhouettes (1 = the main seabed). */
 export const FAR_LAYERS = [0.12, 0.38, 0.64];
 
+/**
+ * Ocean terrain: seabed depth as a fraction of the ocean's height along the world, from a sandy
+ * shore on the left over a kelp shelf, a sand bar and the shelf break down to the deep on the right.
+ */
+const SHORE_PROFILE: [number, number][] = [
+  [0, 0.3], [0.05, 0.33], [0.11, 0.41], [0.16, 0.38], [0.21, 0.45], [0.3, 0.56],
+  [0.42, 0.63], [0.55, 0.7], [0.7, 0.84], [0.85, 0.92], [1, 0.94],
+];
+
+/** Seabed depth (fraction of height) at t = x / width, eased between the control points. */
+export function shoreProfile(t: number) {
+  const P = SHORE_PROFILE;
+  if (t <= 0) return P[0][1];
+  for (let k = 1; k < P.length; k++) {
+    if (t <= P[k][0]) {
+      const [x0, y0] = P[k - 1];
+      const [x1, y1] = P[k];
+      const u = (t - x0) / (x1 - x0);
+      return lerp(y0, y1, 0.5 - 0.5 * Math.cos(u * Math.PI));
+    }
+  }
+  return P[P.length - 1][1];
+}
+
+/** Where each fish species lives along the ocean (fractions of width): shelf schools, deep krill. */
+const FISH_ZONE: Record<string, [number, number]> = {
+  Sardine: [0, 0.65],
+  Anchovy: [0, 0.75],
+  Lanternfish: [0.5, 1],
+  Krill: [0.3, 1],
+};
+
 export class World {
   width = 0;
   height = 0;
@@ -130,6 +162,10 @@ export class World {
    * every 4 px from x = -width/2 to 1.5 width (the far layers show past the world's ends).
    */
   farFloors: Float32Array[] = [];
+  /** Ocean only: shore-to-deep seabed and habitats. Off gives the flat tank-style seabed. */
+  terrainOn = true;
+  /** Per species, the x range it keeps to (px), or null for anywhere. */
+  private fishZones: ([number, number] | null)[] = [];
   /** Ocean mode: clumps of out-of-focus seagrass in front of the camera (world x, height, seed). */
   foreground: { x: number; h: number; seed: number }[] = [];
   /** Bumps whenever the seabed is rebuilt, so the renderer repaints it. */
@@ -179,6 +215,24 @@ export class World {
   /** How many screens wide the world is: 1 in the tank. Counts scale with it to keep the density. */
   get screens() {
     return this.mode === "ocean" ? OCEAN_SCREENS : 1;
+  }
+
+  /** Shore-to-deep terrain and habitats are in effect. */
+  get terrain() {
+    return this.mode === "ocean" && this.terrainOn;
+  }
+
+  /** Turn the terrain on or off; the ocean is seeded again. */
+  setTerrain(on: boolean) {
+    if (this.terrainOn === on) return;
+    this.terrainOn = on;
+    if (this.mode === "ocean" && this.width > 0) this.seed();
+  }
+
+  /** A spawn x for this kind: inside its habitat with terrain, otherwise in [a, b] of the width. */
+  spawnX(kind: Kind, a: number, b: number) {
+    const h = this.terrain ? HABITAT[kind] : undefined;
+    return h ? rand(h[0], h[1]) * this.width : rand(a, b) * this.width;
   }
 
   /** One screen's width of world: how far animals look for prey and schools. */
@@ -351,7 +405,8 @@ export class World {
       const size = Math.min(randInt(sp.schoolSize[0], sp.schoolSize[1]), total - this.fish.length);
       const millDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
       const band = rand(-0.1, 0.1);
-      const cx = rand(W * 0.06, W * 0.94);
+      const zone = this.terrain ? FISH_ZONE[sp.name] : undefined;
+      const cx = zone ? rand(W * Math.max(0.03, zone[0]), W * Math.min(0.97, zone[1])) : rand(W * 0.06, W * 0.94);
       const cy = clamp(sp.day + band, 0.05, 0.9) * this.floorAt(cx);
       const dir = (Math.random() < 0.5 ? 0 : Math.PI) + rand(-0.5, 0.5);
       for (let k = 0; k < size; k++) {
@@ -371,6 +426,10 @@ export class World {
     const { width: W, height: H } = this;
     this.version++;
     this.buildSeabed();
+    this.fishZones = SPECIES.map((sp) => {
+      const z = this.terrain ? FISH_ZONE[sp.name] : undefined;
+      return z ? [z[0] * W, z[1] * W] : null;
+    });
 
     this.fish = [];
     this.appendFishTo(this.targetFishTotal());
@@ -410,14 +469,20 @@ export class World {
     this.floorPx = new Float32Array(n);
     this.basePx = new Float32Array(n);
     const base = H - clamp(H * 0.08, 40, 90);
+    const terrain = this.terrain;
     this.rocks = [];
     const rockCount = this.mode === "ocean" ? 3 * this.screens : W > 1000 ? 3 : 2;
     for (let i = 0; i < rockCount; i++) {
-      this.rocks.push({ x: (W * (i + 0.5)) / rockCount + rand(-W * 0.07, W * 0.07), w: rand(130, 220), h: rand(50, 100) });
+      // With terrain the rocks gather on the shelf, where the morays and octopuses live.
+      const x = terrain
+        ? W * (0.12 + (0.48 * (i + 0.5)) / rockCount) + rand(-W * 0.015, W * 0.015)
+        : (W * (i + 0.5)) / rockCount + rand(-W * 0.07, W * 0.07);
+      this.rocks.push({ x, w: rand(130, 220), h: rand(50, 100) });
     }
     for (let i = 0; i < n; i++) {
       const x = i * 4;
-      const y0 = base - noise1(x / 110, 3) * H * 0.04 - noise1(x / 27, 9) * 7;
+      const b = terrain ? H * shoreProfile(x / W) : base;
+      const y0 = b - noise1(x / 110, 3) * H * 0.04 - noise1(x / 27, 9) * 7;
       let y = y0;
       for (const r of this.rocks) {
         const d = (x - r.x) / (r.w / 2);
@@ -427,12 +492,14 @@ export class World {
       this.floorPx[i] = y;
     }
     this.kelp = [];
-    const kelpCount = Math.max(4, Math.round(W / 170));
-    for (let tries = 0; this.kelp.length < kelpCount && tries < 200; tries++) {
-      const x = rand(20, W - 20);
+    // With terrain, a kelp forest on the shallow shelf, reaching most of the way to the surface.
+    const kelpCount = terrain ? Math.round((W * 0.4) / 110) : Math.max(4, Math.round(W / 170));
+    for (let tries = 0; this.kelp.length < kelpCount && tries < 400; tries++) {
+      const x = terrain ? rand(W * 0.03, W * 0.43) : rand(20, W - 20);
       if (this.rocks.some((r) => Math.abs(x - r.x) < r.w * 0.55)) continue;
       if (this.kelp.some((k) => Math.abs(k.x - x) < 40)) continue;
-      this.kelp.push({ x, h: rand(0.2, 0.42) * H, phase: rand(0, TAU) });
+      const h = terrain ? rand(0.45, 0.8) * (this.floorAt(x) - 30) : rand(0.2, 0.42) * H;
+      this.kelp.push({ x, h, phase: rand(0, TAU) });
     }
     this.kelp.sort((a, b) => a.x - b.x);
     if (this.mode === "ocean") this.buildFarLayers();
@@ -450,7 +517,12 @@ export class World {
         const x = i * 4 - W / 2 + shift;
         const hills = noise1(x / (420 + 380 * far), 21 + li) * H * (0.12 + 0.22 * far);
         const mounds = Math.pow(noise1(x / 150, 31 + li), 3) * H * (0.1 + 0.12 * far);
-        row[i] = H * (0.97 - 0.02 * li) - hills - mounds - noise1(x / 40, 41 + li) * 10;
+        if (this.terrain) {
+          // Follow the coast: shallow behind the shore, deep behind the abyss.
+          const p = shoreProfile(x / W);
+          const y = H * (Math.min(0.97, p + 0.05) - 0.02 * li) - (hills + mounds) * (p / 0.94) - noise1(x / 40, 41 + li) * 10;
+          row[i] = Math.max(H * 0.12, y);
+        } else row[i] = H * (0.97 - 0.02 * li) - hills - mounds - noise1(x / 40, 41 + li) * 10;
       }
       return row;
     });
@@ -869,6 +941,12 @@ export class World {
       const m = 36;
       if (f.x < m) ax += (m - f.x) * 7;
       else if (f.x > W - m) ax -= (f.x - (W - m)) * 7;
+      const zone = this.fishZones[f.species];
+      if (zone) {
+        // A gentle pull back into the species' stretch of the ocean.
+        if (f.x < zone[0]) ax += Math.min(40, (zone[0] - f.x) * 0.2);
+        else if (f.x > zone[1]) ax -= Math.min(40, (f.x - zone[1]) * 0.2);
+      }
       if (f.y < m) ay += (m - f.y) * 7;
       else if (f.y > floor - 24) ay -= (f.y - (floor - 24)) * 12;
 
@@ -983,10 +1061,13 @@ export class World {
     this.lastSpawn = time;
 
     // A new school swims in from one side, at its species' depth.
-    const left = Math.random() < 0.5;
+    let left = Math.random() < 0.5;
     const species = pickSpecies();
     const sp = SPECIES[species];
     const band = rand(-0.1, 0.1);
+    // With terrain, a school comes in from the edge of the ocean it lives next to.
+    const zone = this.fishZones[species];
+    if (zone && !(zone[0] <= W * 0.05 && zone[1] >= W * 0.95)) left = zone[0] <= W * 0.05;
     const x = left ? -20 : W + 20;
     const y = clamp(lerp(sp.day, sp.night, this.night) + band, 0.05, 0.9) * this.floorAt(x);
     const inward = (left ? 0 : Math.PI) + rand(-0.3, 0.3);

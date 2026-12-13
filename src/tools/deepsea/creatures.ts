@@ -358,6 +358,42 @@ function airStep(c: Creature, def: Def, w: World, dt: number) {
 }
 
 /**
+ * Ocean terrain: the stretch of the ocean (fractions of its width, shore on the left) that each
+ * kind keeps to. Morays and octopuses follow the rocks and seahorses the kelp instead.
+ */
+export const HABITAT: Partial<Record<Kind, [number, number]>> = {
+  crab: [0.02, 0.4],
+  turtle: [0.05, 0.45],
+  dolphin: [0.2, 0.75],
+  manta: [0.25, 0.8],
+  white: [0.3, 0.85],
+  hammer: [0.3, 0.85],
+  orca: [0.3, 0.9],
+  humpback: [0.4, 0.95],
+  sword: [0.5, 1],
+  sperm: [0.6, 1],
+  squid: [0.7, 1],
+  angler: [0.75, 1],
+  jelly: [0.15, 1],
+};
+
+/** The x range (px) this animal keeps to: its habitat with terrain, otherwise the whole width. */
+function rangeOf(c: Creature, w: World): [number, number] {
+  const h = w.terrain ? HABITAT[c.kind] : undefined;
+  return h ? [h[0] * w.width, h[1] * w.width] : [0, w.width];
+}
+
+/** With terrain, a free swimmer that wanders out of its habitat is drawn gently back. */
+function stepHabitat(c: Creature, w: World) {
+  const h = HABITAT[c.kind];
+  if (!h) return;
+  const lo = h[0] * w.width - c.L;
+  const hi = h[1] * w.width + c.L;
+  if (c.x < lo) c.dvx += Math.min(30, (lo - c.x) * 0.1);
+  else if (c.x > hi) c.dvx -= Math.min(30, (c.x - hi) * 0.1);
+}
+
+/**
  * Ocean mode: an animal's layer depth drifts toward what it is doing, so a hunt ends on the
  * prey's layer and anything at the surface is at the near surface line. Otherwise it settles back.
  */
@@ -372,7 +408,10 @@ function stepLayer(c: Creature, def: Def, dt: number) {
 }
 
 export function integrate(c: Creature, def: Def, w: World, dt: number) {
-  if (w.mode === "ocean") stepLayer(c, def, dt);
+  if (w.mode === "ocean") {
+    stepLayer(c, def, dt);
+    if (w.terrain && !def.seabed) stepHabitat(c, w);
+  }
   if (c.airborne) {
     airStep(c, def, w, dt);
     return;
@@ -1190,9 +1229,13 @@ export function respawn(c: Creature, w: World) {
   const def = DEFS[c.kind];
   Object.assign(c, { alive: true, state: "", stateT: 0, open: 0, aux: 0, camo: 0, target: null, hunger: 0.3, reverse: false });
   def.spawn(c, w, c.slot);
-  if (!def.seabed) {
+  const h = w.terrain ? HABITAT[c.kind] : undefined;
+  // With terrain, only an animal whose habitat reaches an edge swims in from that edge.
+  const fromSide = !h || h[0] <= 0.05 || h[1] >= 0.95;
+  if (!def.seabed && fromSide) {
     // Swim back in from the side.
     c.dir = Math.random() < 0.5 ? 1 : -1;
+    if (h && !(h[0] <= 0.05 && h[1] >= 0.95)) c.dir = h[0] <= 0.05 ? 1 : -1;
     c.x = c.dir > 0 ? -c.L * 0.5 : w.width + c.L * 0.5;
     c.face = c.faceWant = c.dir;
     c.yaw = c.dir > 0 ? 0 : Math.PI;
@@ -1266,8 +1309,9 @@ function cruise(c: Creature, dt: number, speed: number, climb = 0.3) {
 
 /** Turn back once well off-screen (so animals come and go), plus the odd spontaneous turn. */
 function roam(c: Creature, w: World, margin: number, dt: number, flipPerSec = 0) {
-  if (c.x < -margin) c.dir = 1;
-  else if (c.x > w.width + margin) c.dir = -1;
+  const [lo, hi] = rangeOf(c, w);
+  if (c.x < lo - margin) c.dir = 1;
+  else if (c.x > hi + margin) c.dir = -1;
   else if (Math.random() < flipPerSec * dt) c.dir = c.dir === 1 ? -1 : 1;
 }
 
@@ -1364,7 +1408,7 @@ function separate(c: Creature, w: World, r: number, k: number) {
 
 function swimSpawn(top: number, bottom: number) {
   return (c: Creature, w: World) => {
-    c.x = rand(0.08, 0.92) * w.width;
+    c.x = w.spawnX(c.kind, 0.08, 0.92);
     c.y = rand(top, bottom) * w.floorAt(c.x);
     c.dir = Math.random() < 0.5 ? 1 : -1;
     c.face = c.faceWant = c.dir;
@@ -2739,7 +2783,7 @@ export const DEFS: Record<Kind, Def> = {
     ext: [-0.02, 1.02, 0.42], tint: [180, 170, 255],
     glow: [[180, 160, 255], [120, 220, 255], [255, 160, 220]],
     spawn: (c, w) => {
-      c.x = rand(0.05, 0.95) * w.width;
+      c.x = w.spawnX(c.kind, 0.05, 0.95);
       c.y = rand(0.2, 0.7) * w.floorAt(c.x);
       c.pitch = HALF_PI;
       c.home = rand(0, 3);
@@ -2898,7 +2942,7 @@ export const DEFS: Record<Kind, Def> = {
     hd: anglerHd,
     hdGlow: ANGLER_LURE,
     spawn: (c, w) => {
-      c.x = rand(0.15, 0.85) * w.width;
+      c.x = w.spawnX(c.kind, 0.15, 0.85);
       c.homeY = c.y = w.floorAt(c.x) * 0.86;
       c.face = c.faceWant = Math.random() < 0.5 ? 1 : -1;
       go(c, "luring with its glowing esca");
@@ -2910,6 +2954,7 @@ export const DEFS: Record<Kind, Def> = {
       if (c.x < 60) c.wander = Math.abs(c.wander);
       else if (c.x > w.width - 60) c.wander = -Math.abs(c.wander);
       c.dvx = c.wander * 6;
+      if (w.terrain) c.homeY = w.floorAt(c.x) * 0.86; // The slope changes depth as it drifts.
       c.dvy = (c.homeY - c.y) * 0.3 + Math.sin(w.time * 0.6 + c.id) * 3;
       c.aux = Math.max(0, c.aux - dt);
       if (c.state === "digesting") {
@@ -3021,7 +3066,8 @@ export const DEFS: Record<Kind, Def> = {
     hd: crabHd,
     spawn: (c, w) => {
       c.dir = Math.random() < 0.5 ? 1 : -1;
-      c.x = w.time > 1 ? (c.dir > 0 ? -20 : w.width + 20) : rand(0.1, 0.9) * w.width;
+      if (w.terrain && w.time > 1) c.dir = 1; // New crabs walk in from the shore.
+      c.x = w.time > 1 ? (c.dir > 0 ? -20 : w.width + 20) : w.spawnX(c.kind, 0.1, 0.9);
       c.y = w.floorAt(c.x) - w.ch * 1.6;
       go(c, "scuttling sideways");
     },
@@ -3052,8 +3098,9 @@ export const DEFS: Record<Kind, Def> = {
         default:
           go(c, "scuttling sideways");
           c.dvx = c.dir * 24 * (0.6 + 0.4 * Math.sin(w.time * 5 + c.id));
-          if (c.x < 30) c.dir = 1;
-          else if (c.x > w.width - 30) c.dir = -1;
+          const [lo, hi] = rangeOf(c, w);
+          if (c.x < lo + 30) c.dir = 1;
+          else if (c.x > hi - 30) c.dir = -1;
           else if (Math.random() < dt * 0.1) c.dir = c.dir === 1 ? -1 : 1;
           if (Math.random() < dt * 0.08) go(c, "picking at the sand");
           c.timer -= dt;
