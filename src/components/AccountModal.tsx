@@ -54,6 +54,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [password, setPassword] = useState('');
   const [confirmPwd, setConfirmPwd] = useState('');
   const [inviteCode, setInviteCode] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -110,7 +111,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       }
       setSubmitting(true);
       try {
-        const res = await cmsApi.setupAdmin(cleanUser || 'admin', password, displayName.trim());
+        const res = await cmsApi.setupAdmin(cleanUser || 'admin', password, setupToken, displayName.trim());
         setAuthenticatedUser(res.user);
         onNotify(pick('主理人账号已初始化并自动登录', 'Admin account initialized!'));
       } catch (err) {
@@ -434,6 +435,30 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   )}
 
                   <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+                    {!initialized && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300">
+                          {pick('初始化口令 *', 'Setup Token *')}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          autoComplete="off"
+                          spellCheck={false}
+                          value={setupToken}
+                          onChange={(e) => setSetupToken(e.target.value)}
+                          placeholder={pick('服务器数据目录里的 .setup-token', 'From .setup-token on the server')}
+                          className="font-mono-tabular mt-1 w-full rounded-xl border border-white/12 bg-black/45 px-3.5 py-2.5 text-sm text-white outline-none focus:border-indigo-400/70"
+                        />
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                          {pick(
+                            '在服务器上运行 sudo cat /var/lib/stoplesslab-cms/.setup-token 查看（或使用 SETUP_TOKEN 环境变量的值）',
+                            'On the server run: sudo cat /var/lib/stoplesslab-cms/.setup-token (or use the SETUP_TOKEN env value)',
+                          )}
+                        </p>
+                      </div>
+                    )}
+
                     {initialized && mode === 'register' && (
                       <div>
                         <label className="block text-xs font-medium text-slate-300">

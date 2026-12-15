@@ -97,4 +97,18 @@ sudo /opt/stoplesslab-cms/deploy/setup-cms.sh
 ### 4. 打开浏览器初始化主理人账号
 访问 `https://你的域名/#admin`（或点击页脚低调的「管理」按钮 / 按 `Ctrl+K` 搜索 `admin`），首次打开会引导你创建管理员用户名与强密码；创建完成后即可在线发 Markdown 帖子、自动 WebP 传图、发布排序作品与编辑个人档案！
 
+为防止站点刚上线时被别人抢先注册主理人，初始化页面需要填写一次**初始化口令**。`setup-cms.sh` 运行结束时会打印它，也可以随时在服务器上查看：
+
+```bash
+sudo cat /var/lib/stoplesslab-cms/.setup-token
+```
+
+创建管理员后口令文件会自动删除。也可以在 systemd 单元里用 `Environment=SETUP_TOKEN=至少16位的自定义口令` 指定。
+
+### 5. 安全相关说明
+- 服务以专用账号 `stoplesslab` 运行，只能写 `/var/lib/stoplesslab-cms/`。从旧版本升级时请重新运行一次 `setup-cms.sh`（会创建账号并把数据目录交给它），否则服务会因读不到旧的 root 文件而启动失败。
+- 登录、注册、留言的限流按真实客户端 IP 计算：后端只在请求来自本机代理时读取 `X-Forwarded-For`，并只取最右一项。若 Node 前面的代理不在本机，用 `TRUST_PROXY=代理IP` 指定；`TRUST_PROXY=off` 则完全忽略转发头。
+- 修改密码后，所有设备上的旧登录会话立即失效。
+- 服务端 500 错误只返回通用提示，具体原因写在 `journalctl -u stoplesslab-cms` 里。
+
 > 整站数据集中在 `/var/lib/stoplesslab-cms/`（包含 `stoplesslab.db` 与 `uploads/`），也可以直接在后台「档案与设置」中一键下载全站 JSON 备份。

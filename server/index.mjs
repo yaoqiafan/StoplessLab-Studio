@@ -9,9 +9,17 @@ import {
   createRateLimiter,
   hashPassword,
   loadOrCreateSecret,
+  loadOrCreateSetupToken,
   parseCookies,
+  parseTrustProxy,
+  passwordFingerprint,
+  publicErrorMessage,
+  resolveClientIp,
+  resolveRequestHttps,
   SESSION_COOKIE_NAME,
+  setupTokenMatches,
   signSessionToken,
+  tokenMatchesPassword,
   verifyPassword,
   verifySessionToken,
 } from './auth.mjs';
@@ -68,20 +76,45 @@ const loginLimiter = createRateLimiter({ maxAttempts: 8, windowMs: 15 * 60 * 100
 const registerLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
 const reactionLimiter = createRateLimiter({ maxAttempts: 60, windowMs: 60 * 1000 });
 const signalLimiter = createRateLimiter({ maxAttempts: 6, windowMs: 10 * 60 * 1000 });
+const setupLimiter = createRateLimiter({ maxAttempts: 10, windowMs: 15 * 60 * 1000 });
+const TRUST_PROXY = parseTrustProxy(process.env.TRUST_PROXY);
+
+// 还没有管理员时准备首次初始化口令（已有管理员则清理残留口令文件）
+let setupToken = null;
+if (store.hasAdmin()) {
+  const stale = path.join(DATA_DIR, '.setup-token');
+  if (fs.existsSync(stale)) fs.rmSync(stale, { force: true });
+} else {
+  setupToken = loadOrCreateSetupToken(DATA_DIR);
+  console.log(
+    setupToken.source === 'env'
+      ? '[StoplessCMS] No admin yet. First-time setup requires the SETUP_TOKEN environment value.'
+      : `[StoplessCMS] No admin yet. First-time setup token is in ${setupToken.file} (readable by the service user only).`,
+  );
+}
 const SIGNAL_COLORS = new Set(['#38BDF8', '#818CF8', '#34D399', '#FBBF24', '#C084FC', '#FB7185']);
 
 function getClientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.length > 0) {
-    return fwd.split(',')[0].trim();
-  }
-  return req.socket?.remoteAddress || 'unknown';
+  return resolveClientIp(req, TRUST_PROXY);
 }
 
 function isRequestHttps(req) {
-  if (process.env.COOKIE_SECURE === 'true') return true;
-  if (process.env.COOKIE_SECURE === 'false') return false;
-  return req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket?.encrypted);
+  return resolveRequestHttps(req, TRUST_PROXY, process.env.COOKIE_SECURE);
+}
+
+/** 签发会话令牌，带上密码指纹，改密码后旧令牌自动失效 */
+function issueSessionToken(userId) {
+  const account = store.getUserById(userId);
+  if (!account) throw new Error('Account vanished while issuing session');
+  return signSessionToken(
+    {
+      sub: Number(account.id),
+      username: account.username,
+      role: account.role === 'admin' ? 'admin' : 'member',
+      pwv: passwordFingerprint(account.password_hash, secret),
+    },
+    secret,
+  );
 }
 
 function sendJson(res, status, data, extraHeaders = {}) {
@@ -161,6 +194,7 @@ function getAuthenticatedUser(req) {
   if (!payload || typeof payload.sub !== 'number') return null;
   const user = store.getUserById(payload.sub);
   if (!user || user.status !== 'active') return null;
+  if (!tokenMatchesPassword(payload, user.password_hash, secret)) return null;
   return {
     id: Number(user.id),
     username: user.username,
@@ -219,7 +253,7 @@ function resolveCosStsConfig() {
 function serveFileSafe(res, baseDir, relPath, cacheControl) {
   const normalized = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
   const fullPath = path.join(baseDir, normalized);
-  if (!fullPath.startsWith(baseDir)) {
+  if (fullPath !== baseDir && !fullPath.startsWith(baseDir + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return true;
@@ -241,7 +275,12 @@ function serveFileSafe(res, baseDir, relPath, cacheControl) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    const pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      throw Object.assign(new Error('Malformed URL'), { statusCode: 400 });
+    }
     const method = (req.method || 'GET').toUpperCase();
 
     // ---- 1. 公开静态上传目录 /uploads/<filename> ----
@@ -347,7 +386,21 @@ const server = http.createServer(async (req, res) => {
       if (store.hasAdmin()) {
         return sendJson(res, 409, { error: '主理人账号已初始化 / Admin account already initialized' });
       }
+      const setupIp = getClientIp(req);
+      const setupRate = setupLimiter.check(setupIp);
+      if (!setupRate.allowed) {
+        return sendJson(res, 429, {
+          error: `尝试过于频繁，请 ${setupRate.retryAfterSec} 秒后再试 / Too many attempts`,
+        });
+      }
       const body = await readJsonBody(req);
+      if (!setupToken || !setupTokenMatches(String(body.setupToken || ''), setupToken.token)) {
+        setupLimiter.recordFailure(setupIp);
+        return sendJson(res, 403, {
+          error:
+            '初始化口令不正确：请在服务器上查看数据目录里的 .setup-token 文件 / Invalid setup token: read .setup-token in the server data directory',
+        });
+      }
       const username = String(body.username || '').trim();
       const displayName = String(body.displayName || username).trim().slice(0, 40);
       const password = String(body.password || '');
@@ -365,10 +418,10 @@ const server = http.createServer(async (req, res) => {
         passwordHash: hashPassword(password),
         role: 'admin',
       });
-      const token = signSessionToken(
-        { sub: user.id, username: user.username, role: user.role },
-        secret,
-      );
+      if (setupToken?.file) fs.rmSync(setupToken.file, { force: true });
+      setupToken = null;
+      setupLimiter.reset(setupIp);
+      const token = issueSessionToken(user.id);
       return sendJson(
         res,
         201,
@@ -421,10 +474,7 @@ const server = http.createServer(async (req, res) => {
       }
       registerLimiter.reset(ip);
       const user = result.user;
-      const token = signSessionToken(
-        { sub: user.id, username: user.username, role: user.role },
-        secret,
-      );
+      const token = issueSessionToken(user.id);
       return sendJson(
         res,
         201,
@@ -460,10 +510,7 @@ const server = http.createServer(async (req, res) => {
         displayName: account.display_name || account.username,
         role: account.role === 'admin' ? 'admin' : 'member',
       };
-      const token = signSessionToken(
-        { sub: user.id, username: user.username, role: user.role },
-        secret,
-      );
+      const token = issueSessionToken(user.id);
       return sendJson(
         res,
         200,
@@ -512,10 +559,7 @@ const server = http.createServer(async (req, res) => {
         displayName: newDisplayName,
         passwordHash: hashPassword(newPassword),
       });
-      const token = signSessionToken(
-        { sub: updated.id, username: updated.username, role: updated.role },
-        secret,
-      );
+      const token = issueSessionToken(updated.id);
       return sendJson(
         res,
         200,
@@ -944,10 +988,10 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not Found');
   } catch (err) {
-    const status = err?.statusCode || 500;
+    const { status, message } = publicErrorMessage(err);
     console.error('[StoplessCMS Error]', err);
     if (!res.headersSent) {
-      sendJson(res, status, { error: err?.message || 'Internal Server Error' });
+      sendJson(res, status, { error: message });
     }
   }
 });

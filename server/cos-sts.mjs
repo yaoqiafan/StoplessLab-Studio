@@ -67,13 +67,15 @@ export async function issueTencentCosSts({
   const cleanRegion = String(region || '').trim();
   const appId = extractCosAppId(cleanBucket);
   if (!appId) {
-    throw new Error('COS 存储桶名称须包含 AppId 后缀（例如 mybucket-1250000000）');
+    throw Object.assign(new Error('COS 存储桶名称须包含 AppId 后缀（例如 mybucket-1250000000）'), {
+      statusCode: 400,
+    });
   }
   const cleanPrefix = String(userPrefix || '')
     .replace(/^\/+/, '')
     .replace(/\/+$/, '');
   if (!cleanPrefix) {
-    throw new Error('无效的用户同步前缀');
+    throw Object.assign(new Error('无效的用户同步前缀'), { statusCode: 400 });
   }
 
   const policy = {
@@ -152,7 +154,11 @@ export async function issueTencentCosSts({
   if (!res.ok || resp?.Error) {
     const code = resp?.Error?.Code || `HTTP_${res.status}`;
     const msg = resp?.Error?.Message || 'Tencent Cloud STS request failed';
-    throw new Error(`腾讯云 STS 签发失败 (${code}): ${msg}`);
+    // 腾讯云返回的错误码与说明对管理员排查配置有用，不含密钥，允许原样返回
+    throw Object.assign(new Error(`腾讯云 STS 签发失败 (${code}): ${msg}`), {
+      statusCode: 502,
+      expose: true,
+    });
   }
 
   return {

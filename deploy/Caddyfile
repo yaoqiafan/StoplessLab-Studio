@@ -4,6 +4,14 @@
 your-domain.com {
     encode zstd gzip
 
+    # 基础安全头，并去掉 Server 头
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
     # 轻量 CMS 后台 API 与上传图片转发至本机 Node + SQLite 服务
     handle /api/* {
         reverse_proxy 127.0.0.1:3080

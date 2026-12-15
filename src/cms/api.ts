@@ -49,10 +49,10 @@ export const cmsApi = {
 
   getAuthStatus: () => requestJson<AuthStatus>('/api/auth/status'),
 
-  setupAdmin: (username: string, password: string, displayName?: string) =>
+  setupAdmin: (username: string, password: string, setupToken: string, displayName?: string) =>
     requestJson<{ ok: boolean; user: AdminUser }>('/api/auth/setup', {
       method: 'POST',
-      body: JSON.stringify({ username, password, displayName }),
+      body: JSON.stringify({ username, password, displayName, setupToken }),
     }),
 
   registerWithInvite: (payload: {

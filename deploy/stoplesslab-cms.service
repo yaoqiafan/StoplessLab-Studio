@@ -12,7 +12,25 @@ Environment=DATA_DIR=/var/lib/stoplesslab-cms
 Restart=always
 RestartSec=3
 MemoryMax=160M
+
+# 以专用低权限账号运行（setup-cms.sh 会创建 stoplesslab 账号并把数据目录交给它）
+User=stoplesslab
+Group=stoplesslab
+UMask=0077
+
+# 沙箱：除数据目录外整个文件系统只读，看不到 /home、/root 和其他进程的临时文件
 NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/stoplesslab-cms
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 [Install]
 WantedBy=multi-user.target
