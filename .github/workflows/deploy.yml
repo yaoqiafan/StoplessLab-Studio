@@ -8,7 +8,7 @@ on:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    # 仅在配置了 SERVER_HOST Secret 时才自动执行，未配置前推送代码不会报红
+    # 推送时只有把仓库变量 ENABLE_AUTO_DEPLOY 设为 true 才会部署；也可以在 Actions 页手动运行
     if: ${{ vars.ENABLE_AUTO_DEPLOY == 'true' || github.event_name == 'workflow_dispatch' }}
 
     steps:
@@ -30,25 +30,56 @@ jobs:
       - name: Build static bundle
         run: npm run build
 
-      - name: Deploy dist/ via rsync over SSH
+      - name: Prepare SSH (pinned host key)
         env:
           SERVER_HOST: ${{ secrets.SERVER_HOST }}
           SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
           SERVER_USER: ${{ secrets.SERVER_USER }}
           SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
-          SERVER_DEPLOY_PATH: ${{ secrets.SERVER_DEPLOY_PATH || '/var/www/stoplesslab' }}
-          # 可选：服务器主机公钥（在本机运行 ssh-keyscan 服务器IP 得到的那几行）。
-          # 配置后只信任这把公钥，防止部署时连到被冒充的服务器；未配置时退回运行时扫描。
+          # 服务器主机公钥（在自己电脑上运行 ssh-keyscan -p 端口 服务器IP 得到的那几行）。
+          # 只信任这把公钥：部署不会连到被冒充的服务器。
           SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
         run: |
+          for name in SERVER_HOST SERVER_USER SERVER_SSH_KEY SERVER_KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "::error::缺少 Secret ${name}，配置方法见 deploy/DEPLOY_GUIDE.md「方式二」"
+              exit 1
+            fi
+          done
           mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
           printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          if [ -n "$SERVER_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$SERVER_KNOWN_HOSTS" >> ~/.ssh/known_hosts
-          else
-            echo "::warning::SERVER_KNOWN_HOSTS secret is not set; trusting the host key scanned at deploy time."
-            ssh-keyscan -p "$SERVER_PORT" -H "$SERVER_HOST" >> ~/.ssh/known_hosts
-          fi
-          ssh -i ~/.ssh/deploy_key -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" "mkdir -p $SERVER_DEPLOY_PATH"
-          rsync -avz --delete -e "ssh -i ~/.ssh/deploy_key -p $SERVER_PORT" dist/ "$SERVER_USER@$SERVER_HOST:$SERVER_DEPLOY_PATH/"
+          printf '%s\n' "$SERVER_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CFG
+          Host deploy-target
+            HostName $SERVER_HOST
+            Port $SERVER_PORT
+            User $SERVER_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            BatchMode yes
+          CFG
+          chmod 600 ~/.ssh/config
+          ssh deploy-target true
+
+      # 先发布后端：失败时更新脚本会自动回滚，前端也不会被替换。
+      # 把仓库变量 DEPLOY_BACKEND 设为 false 可以只发布前端。
+      - name: Deploy server/ and restart the CMS
+        if: ${{ vars.DEPLOY_BACKEND != 'false' }}
+        run: |
+          rsync -az --delete server/ deploy-target:/opt/stoplesslab-cms-release/server/
+          ssh deploy-target 'if [ "$(id -u)" -eq 0 ]; then /usr/local/sbin/stoplesslab-cms-update; else sudo -n /usr/local/sbin/stoplesslab-cms-update; fi'
+
+      - name: Deploy dist/ via rsync over SSH
+        env:
+          SERVER_DEPLOY_PATH: ${{ secrets.SERVER_DEPLOY_PATH || '/var/www/stoplesslab' }}
+        run: |
+          ssh deploy-target "mkdir -p '$SERVER_DEPLOY_PATH'"
+          rsync -avz --delete dist/ "deploy-target:$SERVER_DEPLOY_PATH/"
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

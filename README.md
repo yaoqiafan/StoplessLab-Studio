@@ -61,7 +61,7 @@ npm run server     # 另开一个终端启动后台，默认 http://127.0.0.1:30
 | `COOKIE_SECURE` | 自动判断 | 强制登录 Cookie 带或不带 `Secure`，取值 `true` / `false` |
 | `COS_BUCKET`、`COS_REGION`、`COS_SECRET_ID`、`COS_SECRET_KEY`、`COS_PREFIX` | 无 | 笔记本加密同步用的腾讯云 COS 配置，优先于后台网页里保存的配置；`COS_PREFIX` 默认 `stopless-vault` |
 
-GitHub Actions 自动部署用到的 Secrets 和变量见部署指南的「方式二」一节。
+GitHub Actions 自动部署会把后端和前端一起发布，后端启动失败时自动回滚。用到的 Secrets（包括必填的 `SERVER_KNOWN_HOSTS`）和变量见部署指南的「方式二」一节。
 
 ---
 

@@ -4,16 +4,21 @@
 # 用法：将 server/ 与 deploy/ 上传后在服务器运行：
 #   chmod +x deploy/setup-cms.sh
 #   sudo ./deploy/setup-cms.sh
+# 让 GitHub Actions 一并发布后端时，带上 SSH 部署账号名（非 root 时会为它添加一条仅限更新脚本的 sudo 规则）：
+#   sudo DEPLOY_USER=ubuntu ./deploy/setup-cms.sh
 
 set -euo pipefail
 
 APP_DIR="/opt/stoplesslab-cms"
 DATA_DIR="/var/lib/stoplesslab-cms"
 SERVICE_USER="stoplesslab"
+RELEASE_DIR="/opt/stoplesslab-cms-release"
+UPDATE_BIN="/usr/local/sbin/stoplesslab-cms-update"
+DEPLOY_USER="${DEPLOY_USER:-}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-echo "==> [1/4] 检测 Node.js 版本（推荐 Node 22+ 以启用内置 SQLite）"
+echo "==> [1/5] 检测 Node.js 版本（推荐 Node 22+ 以启用内置 SQLite）"
 NEED_NODE=0
 if ! command -v node >/dev/null 2>&1; then
   NEED_NODE=1
@@ -31,7 +36,7 @@ if [ "${NEED_NODE}" -eq 1 ]; then
 fi
 echo "Node.js 就绪: $(node -v)"
 
-echo "==> [2/4] 复制零依赖后端代码至 ${APP_DIR}，并交给专用低权限账号 ${SERVICE_USER}"
+echo "==> [2/5] 复制零依赖后端代码至 ${APP_DIR}，并交给专用低权限账号 ${SERVICE_USER}"
 if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
   useradd --system --home-dir "${DATA_DIR}" --no-create-home --shell /usr/sbin/nologin "${SERVICE_USER}"
 fi
@@ -46,13 +51,48 @@ chmod -R go-w "${APP_DIR}"
 chown -R "${SERVICE_USER}:${SERVICE_USER}" "${DATA_DIR}"
 chmod 700 "${DATA_DIR}"
 
-echo "==> [3/4] 注册 systemd 守护服务 stoplesslab-cms"
+echo "==> [3/5] 安装后端更新脚本 ${UPDATE_BIN}（GitHub Actions 发布后端时调用）"
+if ! command -v rsync >/dev/null 2>&1; then
+  apt-get install -y rsync
+fi
+install -o root -g root -m 755 "${SCRIPT_DIR}/stoplesslab-cms-update.sh" "${UPDATE_BIN}"
+mkdir -p "${RELEASE_DIR}/server"
+if [ -n "${DEPLOY_USER}" ] && [ "${DEPLOY_USER}" != "root" ]; then
+  if ! [[ "${DEPLOY_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+    echo "DEPLOY_USER 只能包含小写字母、数字、下划线和连字符" >&2
+    exit 1
+  fi
+  if ! id -u "${DEPLOY_USER}" >/dev/null 2>&1; then
+    echo "找不到部署账号 ${DEPLOY_USER}，请检查 DEPLOY_USER" >&2
+    exit 1
+  fi
+  # 暂存目录交给部署账号写入；它只能通过下面这一条 sudo 规则触发更新，不能直接改线上代码
+  chown -R "${DEPLOY_USER}:" "${RELEASE_DIR}"
+  SUDOERS_FILE="/etc/sudoers.d/stoplesslab-deploy"
+  SUDOERS_TMP="$(mktemp)"
+  printf '%s ALL=(root) NOPASSWD: %s\n' "${DEPLOY_USER}" "${UPDATE_BIN}" > "${SUDOERS_TMP}"
+  if visudo -cf "${SUDOERS_TMP}" >/dev/null; then
+    install -o root -g root -m 440 "${SUDOERS_TMP}" "${SUDOERS_FILE}"
+    echo "已允许 ${DEPLOY_USER} 免密运行 ${UPDATE_BIN}（规则在 ${SUDOERS_FILE}）"
+  else
+    echo "生成的 sudo 规则没通过 visudo 检查，未写入" >&2
+    rm -f "${SUDOERS_TMP}"
+    exit 1
+  fi
+  rm -f "${SUDOERS_TMP}"
+elif [ ! -f /etc/sudoers.d/stoplesslab-deploy ]; then
+  # 以 root 部署：暂存目录只给 root。之前配过 DEPLOY_USER 的话保持原样，重跑脚本不会把它收回
+  chown -R root:root "${RELEASE_DIR}"
+  chmod 700 "${RELEASE_DIR}"
+fi
+
+echo "==> [4/5] 注册 systemd 守护服务 stoplesslab-cms"
 cp "${SCRIPT_DIR}/stoplesslab-cms.service" /etc/systemd/system/stoplesslab-cms.service
 systemctl daemon-reload
 systemctl enable stoplesslab-cms
 systemctl restart stoplesslab-cms
 
-echo "==> [4/4] 检查服务健康状态"
+echo "==> [5/5] 检查服务健康状态"
 sleep 1
 curl -fsS http://127.0.0.1:3080/api/health
 echo ""

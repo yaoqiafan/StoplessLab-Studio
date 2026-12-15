@@ -38,7 +38,9 @@ scp -r dist/* root@你的服务器公网IP:/var/www/stoplesslab/
 
 ## 方式二：GitHub Actions 推送代码自动发版（推荐长期使用）
 
-项目已内置 `.github/workflows/deploy.yml`。配置完成后，以后每次 `git push` 到 `main` 分支都会自动打包并同步到你的轻量服务器。
+项目已内置 `.github/workflows/deploy.yml`。配置完成后，以后每次 `git push` 到 `main` 分支都会自动测试、打包，把后端 `server/` 和前端 `dist/` 一起发布到你的轻量服务器。
+
+先按下文「方式三」在服务器上跑过一次 `setup-cms.sh`，自动发版才能更新后端。
 
 ### 1. 在 GitHub 仓库 → `Settings` → `Secrets and variables` → `Actions` 添加 **Secrets**：
 | Secret 名称 | 填写内容 |
@@ -48,17 +50,38 @@ scp -r dist/* root@你的服务器公网IP:/var/www/stoplesslab/
 | `SERVER_SSH_KEY` | 用于登录服务器的 SSH 私钥全文（`-----BEGIN OPENSSH PRIVATE KEY----- ...`） |
 | `SERVER_PORT` | （可选）SSH 端口，默认 `22` |
 | `SERVER_DEPLOY_PATH` | （可选）网站目录，默认 `/var/www/stoplesslab` |
-| `SERVER_KNOWN_HOSTS` | （推荐）服务器主机公钥：在自己电脑上运行 `ssh-keyscan -p 端口 服务器IP`，把输出整段粘进来。配置后部署只连这台服务器 |
+| `SERVER_KNOWN_HOSTS` | **必填**。服务器主机公钥，见下面第 2 步。部署只连公钥对得上的服务器，防止被冒充 |
 
-### 2. 在同页面的 **Variables** 标签页新增变量：
+### 2. 获取并核对 `SERVER_KNOWN_HOSTS`
+
+在自己电脑上运行（端口不是 22 时改成实际端口）：
+
+```bash
+ssh-keyscan -p 22 服务器IP
+```
+
+把输出的几行整段粘进 Secret。粘之前最好核对一下指纹：在服务器上运行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`，再在自己电脑上运行 `ssh-keyscan -p 22 服务器IP | ssh-keygen -lf -`，两边的 ED25519 指纹应当一致。重装系统或更换服务器后要重新获取。
+
+### 3. 让部署账号能更新后端
+
+部署会把 `server/` 传到服务器的 `/opt/stoplesslab-cms-release/server/`，再运行 `setup-cms.sh` 装好的 `/usr/local/sbin/stoplesslab-cms-update`。这个脚本先检查代码能否解析，备份旧版，换上新版并重启服务；健康检查失败会自动回滚，前端也不会被替换。
+
+- `SERVER_USER` 是 `root`：直接运行一次 `sudo ./deploy/setup-cms.sh` 即可。
+- `SERVER_USER` 是普通账号（如 `ubuntu`）：运行 `sudo DEPLOY_USER=ubuntu ./deploy/setup-cms.sh`。脚本会把暂存目录交给这个账号，并在 `/etc/sudoers.d/stoplesslab-deploy` 写入一条规则，只允许它免密运行这一个更新脚本。更新脚本不接受参数，路径全部写死。
+
+只想发布前端时，在 **Variables** 里新增 `DEPLOY_BACKEND`，值为 `false`。
+
+### 4. 在同页面的 **Variables** 标签页新增变量：
 - 名称：`ENABLE_AUTO_DEPLOY`
 - 值：`true`
+
+不设这个变量时，推送代码不会部署，但可以在 GitHub 的 Actions 页手动运行 Deploy 工作流。
 
 之后只要在本地修改作品或文案后 `git push`，约 1 分钟内线上站点就会自动更新！
 
 部署前会先跑一遍测试，测试不通过就不会上传。另有 `.github/workflows/ci.yml` 在每个 PR 和每次推送时做类型检查、测试和打包，它不需要任何密钥。
 
-> 自动部署只同步前端 `dist/`。`server/` 有改动时仍需按下文「方式三」手动上传并重启服务。
+> 改了 `deploy/` 里的 Nginx、Caddy 或 systemd 配置时，自动部署不会替你更新它们，仍需登录服务器手动替换并重载。
 
 ---
 
