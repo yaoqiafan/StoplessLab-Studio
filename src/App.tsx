@@ -10,13 +10,7 @@ import { ToolkitSection } from './components/ToolkitSection';
 import { LabNotesSection } from './components/LabNotesSection';
 import { TimelineSection } from './components/TimelineSection';
 import { FooterSection } from './components/FooterSection';
-import { ProjectModal } from './components/ProjectModal';
-import { NoteModal } from './components/NoteModal';
-import { ShareCardModal } from './components/ShareCardModal';
-import { ToolkitWorkbenchModal } from './components/ToolkitWorkbenchModal';
-import { AccountModal, type AccountModalMode } from './components/AccountModal';
-import { CommandPalette } from './components/CommandPalette';
-import { GeekTerminal } from './components/GeekTerminal';
+import type { AccountModalMode } from './components/AccountModal';
 import { CustomCursor, type CursorMode } from './components/CustomCursor';
 import { BackToTop } from './components/BackToTop';
 import { ParallaxBackdrop } from './components/ParallaxBackdrop';
@@ -35,6 +29,68 @@ import { loadUserPrefs, saveUserPrefs } from './utils/userPrefs';
 import { initPwaFileLaunchBridge } from './tools/reader/launchBridge';
 
 const AdminModal = lazy(() => import('./components/admin/AdminModal'));
+
+// 首屏用不到的弹层按需加载：第一次打开时才挂载，之后保持挂载以保留退出动画。
+// 页面空闲后会悄悄预取这些分包，点击时基本不用等。
+const loadShareCardModal = () => import('./components/ShareCardModal');
+const loadToolkitWorkbenchModal = () => import('./components/ToolkitWorkbenchModal');
+const loadAccountModal = () => import('./components/AccountModal');
+const loadCommandPalette = () => import('./components/CommandPalette');
+const loadGeekTerminal = () => import('./components/GeekTerminal');
+const loadProjectModal = () => import('./components/ProjectModal');
+const loadNoteModal = () => import('./components/NoteModal');
+const ProjectModal = lazy(() => loadProjectModal().then((m) => ({ default: m.ProjectModal })));
+const NoteModal = lazy(() => loadNoteModal().then((m) => ({ default: m.NoteModal })));
+const ShareCardModal = lazy(() => loadShareCardModal().then((m) => ({ default: m.ShareCardModal })));
+const ToolkitWorkbenchModal = lazy(() =>
+  loadToolkitWorkbenchModal().then((m) => ({ default: m.ToolkitWorkbenchModal })),
+);
+const AccountModal = lazy(() => loadAccountModal().then((m) => ({ default: m.AccountModal })));
+const CommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })));
+const GeekTerminal = lazy(() => loadGeekTerminal().then((m) => ({ default: m.GeekTerminal })));
+
+function prefetchOverlaysWhenIdle(): () => void {
+  const run = () => {
+    for (const load of [
+      loadCommandPalette,
+      loadAccountModal,
+      loadToolkitWorkbenchModal,
+      loadShareCardModal,
+      loadGeekTerminal,
+      loadProjectModal,
+      loadNoteModal,
+    ]) {
+      load().catch(() => {
+        /* 离线或分包失效时忽略，真正打开时会再加载一次 */
+      });
+    }
+  };
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (conn?.saveData) return () => {};
+  if (w.requestIdleCallback) {
+    const timer = window.setTimeout(() => {
+      idleId = w.requestIdleCallback!(run, { timeout: 4000 });
+    }, 2500);
+    let idleId: number | undefined;
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== undefined) w.cancelIdleCallback?.(idleId);
+    };
+  }
+  const timer = window.setTimeout(run, 4000);
+  return () => window.clearTimeout(timer);
+}
+
+/** 一旦变为 true 就保持 true，用于「第一次打开后再挂载」 */
+function useLatch(flag: boolean): boolean {
+  const [latched, setLatched] = useState(flag);
+  if (flag && !latched) setLatched(true);
+  return latched || flag;
+}
 
 function parseToolIdFromHash(hash: string): string | null {
   // An optional query after the id (e.g. #tool/deepsea?debug=motion) is the tool's own.
@@ -94,6 +150,15 @@ function AppShell() {
   const [shareOpen, setShareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const shareMounted = useLatch(shareOpen);
+  const workbenchMounted = useLatch(activeToolId !== null);
+  const accountMounted = useLatch(accountState.open);
+  const commandMounted = useLatch(commandOpen);
+  const terminalMounted = useLatch(terminalOpen);
+  const projectMounted = useLatch(selectedProject !== null);
+  const noteMounted = useLatch(selectedNote !== null);
+
+  useEffect(() => prefetchOverlaysWhenIdle(), []);
   const [heroModel, setHeroModelState] = useState<HeroModelId>(() => loadUserPrefs().heroModel);
   const [autoRotate, setAutoRotateState] = useState<boolean>(() => loadUserPrefs().autoRotate);
   const setHeroModel = useCallback((next: HeroModelId) => {
@@ -470,64 +535,84 @@ function AppShell() {
       />
 
       {/* 沉浸式工程级作品详情弹窗 */}
-      <ProjectModal
-        project={selectedProject}
-        githubStats={githubStats}
-        pulseCount={selectedProject ? (reactionCounts[`project:${selectedProject.id}`] ?? 0) : 0}
-        myPulseCount={selectedProject ? (myReactions[`project:${selectedProject.id}`] ?? 0) : 0}
-        onPulse={
-          selectedProject
-            ? () => sendPulse(`project:${selectedProject.id}`)
-            : undefined
-        }
-        onCopyCommand={(cmd) => showToast(`${pick('已复制命令：', 'Copied CLI: ')}${cmd}`)}
-        onClose={() => setSelectedProject(null)}
-      />
+      {projectMounted && (
+        <Suspense fallback={null}>
+          <ProjectModal
+            project={selectedProject}
+            githubStats={githubStats}
+            pulseCount={selectedProject ? (reactionCounts[`project:${selectedProject.id}`] ?? 0) : 0}
+            myPulseCount={selectedProject ? (myReactions[`project:${selectedProject.id}`] ?? 0) : 0}
+            onPulse={
+              selectedProject
+                ? () => sendPulse(`project:${selectedProject.id}`)
+                : undefined
+            }
+            onCopyCommand={(cmd) => showToast(`${pick('已复制命令：', 'Copied CLI: ')}${cmd}`)}
+            onClose={() => setSelectedProject(null)}
+          />
+        </Suspense>
+      )}
 
       {/* 实验笔记与开发帖子全文阅读弹窗 */}
-      <NoteModal
-        note={selectedNote}
-        prevNote={prevNote}
-        nextNote={nextNote}
-        onNavigateNote={(n) => {
-          sfx.tap();
-          setSelectedNote(n);
-        }}
-        pulseCount={selectedNote ? (reactionCounts[`note:${selectedNote.id}`] ?? 0) : 0}
-        myPulseCount={selectedNote ? (myReactions[`note:${selectedNote.id}`] ?? 0) : 0}
-        onPulse={
-          selectedNote
-            ? () => sendPulse(`note:${selectedNote.id}`)
-            : undefined
-        }
-        onCopySnippet={() => showToast(pick('代码片段已复制到剪贴板', 'Code snippet copied'))}
-        onClose={() => setSelectedNote(null)}
-      />
+      {noteMounted && (
+        <Suspense fallback={null}>
+          <NoteModal
+            note={selectedNote}
+            prevNote={prevNote}
+            nextNote={nextNote}
+            onNavigateNote={(n) => {
+              sfx.tap();
+              setSelectedNote(n);
+            }}
+            pulseCount={selectedNote ? (reactionCounts[`note:${selectedNote.id}`] ?? 0) : 0}
+            myPulseCount={selectedNote ? (myReactions[`note:${selectedNote.id}`] ?? 0) : 0}
+            onPulse={
+              selectedNote
+                ? () => sendPulse(`note:${selectedNote.id}`)
+                : undefined
+            }
+            onCopySnippet={() => showToast(pick('代码片段已复制到剪贴板', 'Code snippet copied'))}
+            onClose={() => setSelectedNote(null)}
+          />
+        </Suspense>
+      )}
 
       {/* 专属分享名片与海报导出弹窗 */}
-      <ShareCardModal
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        onNotify={showToast}
-      />
+      {shareMounted && (
+        <Suspense fallback={null}>
+          <ShareCardModal
+            open={shareOpen}
+            onClose={() => setShareOpen(false)}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* 每日实用工具箱工作台弹窗 */}
-      <ToolkitWorkbenchModal
-        activeToolId={activeToolId}
-        onSelectTool={handleOpenTool}
-        onClose={handleCloseTool}
-        onNotify={showToast}
-      />
+      {workbenchMounted && (
+        <Suspense fallback={null}>
+          <ToolkitWorkbenchModal
+            activeToolId={activeToolId}
+            onSelectTool={handleOpenTool}
+            onClose={handleCloseTool}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* 账号登录 / 邀请码注册弹窗 */}
-      <AccountModal
-        open={accountState.open}
-        initialMode={accountState.mode}
-        prefillInviteCode={accountState.code}
-        onClose={handleCloseAccount}
-        onOpenAdmin={handleOpenAdmin}
-        onNotify={showToast}
-      />
+      {accountMounted && (
+        <Suspense fallback={null}>
+          <AccountModal
+            open={accountState.open}
+            initialMode={accountState.mode}
+            prefillInviteCode={accountState.code}
+            onClose={handleCloseAccount}
+            onOpenAdmin={handleOpenAdmin}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* 按需懒加载暗黑旗舰管理后台（访客首屏 0 KB 负担） */}
       {adminOpen && (
@@ -537,45 +622,53 @@ function AppShell() {
       )}
 
       {/* 全局 ⌘K 命令面板 */}
-      <CommandPalette
-        open={commandOpen}
-        onClose={() => setCommandOpen(false)}
-        modelId={heroModel}
-        onSelectModel={setHeroModel}
-        autoRotate={autoRotate}
-        onToggleAutoRotate={toggleAutoRotate}
-        audioPlaying={audioPlaying}
-        onToggleAudio={toggleAudio}
-        onCopyEmail={handleCopyEmail}
-        onOpenShareCard={() => setShareOpen(true)}
-        onOpenAdmin={handleOpenAdmin}
-        onOpenAccount={(m) => handleOpenAccount(m)}
-        onOpenTool={handleOpenTool}
-        onSelectProject={setSelectedProject}
-        onSelectNote={setSelectedNote}
-        onInstallPwa={() => void handleInstallPwa()}
-        onOpenTerminal={() => {
-          sfx.pop();
-          setTerminalOpen(true);
-        }}
-      />
+      {commandMounted && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandOpen}
+            onClose={() => setCommandOpen(false)}
+            modelId={heroModel}
+            onSelectModel={setHeroModel}
+            autoRotate={autoRotate}
+            onToggleAutoRotate={toggleAutoRotate}
+            audioPlaying={audioPlaying}
+            onToggleAudio={toggleAudio}
+            onCopyEmail={handleCopyEmail}
+            onOpenShareCard={() => setShareOpen(true)}
+            onOpenAdmin={handleOpenAdmin}
+            onOpenAccount={(m) => handleOpenAccount(m)}
+            onOpenTool={handleOpenTool}
+            onSelectProject={setSelectedProject}
+            onSelectNote={setSelectedNote}
+            onInstallPwa={() => void handleInstallPwa()}
+            onOpenTerminal={() => {
+              sfx.pop();
+              setTerminalOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Quake 风格深空极客下拉终端（快捷键 ` ） */}
-      <GeekTerminal
-        open={terminalOpen}
-        onClose={() => setTerminalOpen(false)}
-        modelId={heroModel}
-        onSelectModel={setHeroModel}
-        autoRotate={autoRotate}
-        onToggleAutoRotate={toggleAutoRotate}
-        audioPlaying={audioPlaying}
-        onToggleAudio={toggleAudio}
-        onOpenTool={handleOpenTool}
-        onSelectProject={setSelectedProject}
-        onSelectNote={setSelectedNote}
-        onOpenShareCard={() => setShareOpen(true)}
-        onOpenAdmin={handleOpenAdmin}
-      />
+      {terminalMounted && (
+        <Suspense fallback={null}>
+          <GeekTerminal
+            open={terminalOpen}
+            onClose={() => setTerminalOpen(false)}
+            modelId={heroModel}
+            onSelectModel={setHeroModel}
+            autoRotate={autoRotate}
+            onToggleAutoRotate={toggleAutoRotate}
+            audioPlaying={audioPlaying}
+            onToggleAudio={toggleAudio}
+            onOpenTool={handleOpenTool}
+            onSelectProject={setSelectedProject}
+            onSelectNote={setSelectedNote}
+            onOpenShareCard={() => setShareOpen(true)}
+            onOpenAdmin={handleOpenAdmin}
+          />
+        </Suspense>
+      )}
 
       {/* 轻量 Fluid Morph 灵动胶囊 Toast 提示 */}
       <AnimatePresence>
