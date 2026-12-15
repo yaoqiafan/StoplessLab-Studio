@@ -6,7 +6,7 @@ export const SESSION_COOKIE_NAME = 'stopless_admin_session';
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7; // 7 days
 
 /**
- * 持久化签名密钥（优先读取 JWT_SECRET 环境变量，否则自动生成写入 data/.secret）
+ * 持久化签名密钥（优先读取 JWT_SECRET 环境变量，否则自动生成写入 DATA_DIR/.session-secret）
  */
 export function loadOrCreateSecret(dataDir) {
   if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 24) {
