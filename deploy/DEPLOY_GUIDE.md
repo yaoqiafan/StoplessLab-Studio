@@ -48,12 +48,17 @@ scp -r dist/* root@你的服务器公网IP:/var/www/stoplesslab/
 | `SERVER_SSH_KEY` | 用于登录服务器的 SSH 私钥全文（`-----BEGIN OPENSSH PRIVATE KEY----- ...`） |
 | `SERVER_PORT` | （可选）SSH 端口，默认 `22` |
 | `SERVER_DEPLOY_PATH` | （可选）网站目录，默认 `/var/www/stoplesslab` |
+| `SERVER_KNOWN_HOSTS` | （推荐）服务器主机公钥：在自己电脑上运行 `ssh-keyscan -p 端口 服务器IP`，把输出整段粘进来。配置后部署只连这台服务器 |
 
 ### 2. 在同页面的 **Variables** 标签页新增变量：
 - 名称：`ENABLE_AUTO_DEPLOY`
 - 值：`true`
 
 之后只要在本地修改作品或文案后 `git push`，约 1 分钟内线上站点就会自动更新！
+
+部署前会先跑一遍测试，测试不通过就不会上传。另有 `.github/workflows/ci.yml` 在每个 PR 和每次推送时做类型检查、测试和打包，它不需要任何密钥。
+
+> 自动部署只同步前端 `dist/`。`server/` 有改动时仍需按下文「轻量 CMS 后台」手动上传并重启服务。
 
 ---
 

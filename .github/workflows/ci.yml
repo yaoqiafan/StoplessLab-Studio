@@ -1,0 +1,39 @@
+name: CI
+
+# 每个 PR 和每次推到 main 都跑：类型检查、测试、生产打包。
+# 只读权限，不碰任何部署密钥。
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc -b
+
+      - name: Tests
+        run: npm test
+
+      - name: Production build
+        run: npx vite build
