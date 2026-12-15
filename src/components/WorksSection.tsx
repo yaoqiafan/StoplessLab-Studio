@@ -363,7 +363,7 @@ export const WorksSection: React.FC<WorksSectionProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 text-xs">
                   {flagship.ecosystemNote && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/35 bg-violet-500/15 px-3 py-1 text-violet-200">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/35 bg-indigo-500/15 px-3 py-1 text-indigo-200">
                       <Link2 className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         {locale === 'zh'

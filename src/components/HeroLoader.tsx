@@ -50,7 +50,7 @@ export const HeroLoader: React.FC<HeroLoaderProps> = ({ progress, ceiling, label
         <div className="absolute inset-0 rounded-full border border-white/10" />
         <div className="absolute inset-0 animate-spin rounded-full border-t-2 border-sky-300/90 [animation-duration:1.4s] motion-reduce:animate-none" />
         <div className="absolute inset-[18%] animate-spin rounded-full border-b-2 border-indigo-300/80 [animation-direction:reverse] [animation-duration:2.2s] motion-reduce:animate-none" />
-        <div className="absolute inset-[38%] animate-pulse rounded-full bg-gradient-to-br from-sky-200 via-indigo-300 to-violet-400 shadow-[0_0_18px_rgba(129,140,248,0.9)] motion-reduce:animate-none" />
+        <div className="absolute inset-[38%] animate-pulse rounded-full bg-gradient-to-br from-sky-200 via-sky-300 to-indigo-400 shadow-[0_0_18px_rgba(129,140,248,0.9)] motion-reduce:animate-none" />
       </div>
 
       {!compact && (

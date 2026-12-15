@@ -22,10 +22,10 @@ export const TimelineSection: React.FC = () => {
       id="timeline"
       className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-20 pb-16 sm:pt-24 sm:pb-24"
     >
-      <SectionWatermark number="05" accent="violet" align="left" />
+      <SectionWatermark number="05" accent="sky" align="left" />
 
       <div className="mb-8 sm:mb-10">
-        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-violet-300/90">
+        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-sky-300/90">
           05 // EVOLUTION
         </p>
         <h2 className="font-display mt-2 text-2xl sm:text-5xl font-bold tracking-tight text-white">
@@ -40,7 +40,7 @@ export const TimelineSection: React.FC = () => {
       >
         <motion.div
           style={{ scaleX: railScaleX, transformOrigin: 'left' }}
-          className="h-full w-full bg-gradient-to-r from-indigo-400 via-sky-300 to-violet-400 shadow-[0_0_16px_rgba(129,140,248,0.8)]"
+          className="h-full w-full bg-gradient-to-r from-indigo-400 via-sky-300 to-indigo-300 shadow-[0_0_16px_rgba(129,140,248,0.8)]"
         />
       </div>
 

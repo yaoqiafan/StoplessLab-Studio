@@ -24,10 +24,10 @@ const categories: Array<'All' | NoteCategory> = [
 ];
 
 const CATEGORY_BADGE_STYLES: Record<NoteCategory, string> = {
-  Architecture: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200',
+  Architecture: 'border-indigo-300/25 bg-indigo-400/10 text-indigo-100',
   'AI Tooling': 'border-indigo-400/25 bg-indigo-500/12 text-indigo-200',
   'WebGL & Lab': 'border-sky-400/25 bg-sky-500/10 text-sky-200',
-  'Lab Log': 'border-violet-400/25 bg-violet-500/12 text-violet-200',
+  'Lab Log': 'border-sky-300/25 bg-sky-400/10 text-sky-100',
 };
 
 export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
@@ -83,11 +83,11 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
       id="notes"
       className="relative z-20 mx-auto w-full max-w-7xl scroll-mt-24 px-4 sm:px-8 pt-24 pb-16 sm:pt-32 sm:pb-24"
     >
-      <SectionWatermark number="04" accent="emerald" align="right" />
+      <SectionWatermark number="04" accent="indigo" align="right" />
       <div className="mb-7 sm:mb-9 flex flex-col gap-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300/90">
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-indigo-300/90">
               04 // DEV POSTS &amp; LAB NOTES
             </p>
             <h2 className="font-display mt-2 text-2xl sm:text-5xl font-bold tracking-tight text-white">
@@ -147,7 +147,7 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
                     <motion.span
                       layoutId="notesCategoryPill"
                       transition={{ type: 'spring', stiffness: 400, damping: 32 }}
-                      className="absolute inset-0 rounded-xl bg-gradient-to-r from-emerald-200 via-white to-sky-200 shadow-[0_0_20px_rgba(52,211,153,0.35)]"
+                      className="absolute inset-0 rounded-xl bg-gradient-to-r from-indigo-200 via-white to-sky-200 shadow-[0_0_20px_rgba(129,140,248,0.35)]"
                     />
                   )}
                   <span className="relative z-10">{cat}</span>
@@ -195,7 +195,7 @@ export const LabNotesSection: React.FC<LabNotesSectionProps> = ({
               const isLatest = note.id === latestNoteId;
               const badgeCls =
                 CATEGORY_BADGE_STYLES[note.category] ??
-                'border-emerald-400/25 bg-emerald-500/10 text-emerald-200';
+                'border-indigo-400/25 bg-indigo-500/12 text-indigo-200';
               const pulses = reactionCounts[`note:${note.id}`] ?? 0;
 
               return (

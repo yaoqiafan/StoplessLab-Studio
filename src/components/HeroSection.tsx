@@ -47,7 +47,7 @@ const INIT_TUNING: HeroOpticalTuning = DEFAULT_HERO_TUNING;
 
 const ASCII_PALETTE_LABELS: Record<HeroAsciiPalette, { zh: string; en: string; swatch: string }> = {
   original: { zh: '原色', en: 'Original', swatch: 'linear-gradient(135deg,#f472b6,#818cf8,#38bdf8)' },
-  cyber: { zh: '极光', en: 'Aurora', swatch: 'linear-gradient(135deg,#38bdf8,#a78bfa)' },
+  cyber: { zh: '极光', en: 'Aurora', swatch: 'linear-gradient(135deg,#38bdf8,#818cf8)' },
   amber: { zh: '琥珀', en: 'Amber', swatch: '#fbbf24' },
   matrix: { zh: '矩阵', en: 'Matrix', swatch: '#34d399' },
   mono: { zh: '单色', en: 'Mono', swatch: '#dbe4f5' },
@@ -190,12 +190,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             aria-pressed={tuning.asciiMode}
             className={`press-tactile inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-mono-tabular text-[11px] font-semibold tracking-[0.14em] cursor-pointer backdrop-blur-md ${
               tuning.asciiMode
-                ? 'border-violet-300/50 bg-gradient-to-r from-sky-500/18 to-violet-500/18 text-violet-100 shadow-[0_0_20px_rgba(167,139,250,0.35)]'
-                : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-violet-400/40 hover:text-white'
+                ? 'border-indigo-300/50 bg-gradient-to-r from-sky-500/18 to-indigo-500/18 text-indigo-100 shadow-[0_0_20px_rgba(129,140,248,0.35)]'
+                : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-indigo-400/40 hover:text-white'
             }`}
             title={pick('切换实时 3D ASCII 着色器模式', 'Toggle real-time 3D ASCII shader mode')}
           >
-            <Terminal className="h-3.5 w-3.5 text-violet-300" />
+            <Terminal className="h-3.5 w-3.5 text-indigo-300" />
             <span>ASCII</span>
           </button>
 
@@ -297,7 +297,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   <label className="block space-y-1">
                     <div className="flex justify-between text-slate-300">
                       <span>{pick('自转速率 (Orbit)', 'Orbit Speed')}</span>
-                      <span className="font-mono-tabular text-violet-300">
+                      <span className="font-mono-tabular text-indigo-300">
                         {tuning.orbitSpeed.toFixed(1)}×
                       </span>
                     </div>
@@ -310,14 +310,14 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                       onChange={(e) =>
                         setTuning((prev) => ({ ...prev, orbitSpeed: Number(e.target.value) }))
                       }
-                      className="w-full accent-violet-400 cursor-pointer"
+                      className="w-full accent-indigo-400 cursor-pointer"
                     />
                   </label>
                 </div>
 
                 <div className="space-y-2.5 border-t border-white/10 pt-3 text-[11px]">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono-tabular text-[11px] font-semibold uppercase tracking-wider text-violet-200">
+                    <span className="font-mono-tabular text-[11px] font-semibold uppercase tracking-wider text-indigo-200">
                       {pick('ASCII 字符着色器', 'ASCII Shader')}
                     </span>
                     <button
@@ -329,7 +329,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                         setTuning((prev) => ({ ...prev, asciiMode: !prev.asciiMode }));
                       }}
                       className={`press-tactile relative h-5 w-9 rounded-full border cursor-pointer transition-colors ${
-                        tuning.asciiMode ? 'border-violet-300/60 bg-violet-500/40' : 'border-white/15 bg-white/5'
+                        tuning.asciiMode ? 'border-indigo-300/60 bg-indigo-500/40' : 'border-white/15 bg-white/5'
                       }`}
                       title={pick('开关 ASCII 模式', 'Toggle ASCII mode')}
                     >
@@ -346,7 +346,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                       <label className="block space-y-1">
                         <div className="flex justify-between text-slate-300">
                           <span>{pick('字符精细度', 'Glyph Cell')}</span>
-                          <span className="font-mono-tabular text-violet-300">{tuning.asciiCellSize}px</span>
+                          <span className="font-mono-tabular text-indigo-300">{tuning.asciiCellSize}px</span>
                         </div>
                         <input
                           type="range"
@@ -357,7 +357,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                           onChange={(e) =>
                             setTuning((prev) => ({ ...prev, asciiCellSize: Number(e.target.value) }))
                           }
-                          className="w-full accent-violet-400 cursor-pointer"
+                          className="w-full accent-indigo-400 cursor-pointer"
                         />
                       </label>
 
@@ -378,7 +378,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                                 aria-pressed={active}
                                 className={`press-tactile inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] cursor-pointer ${
                                   active
-                                    ? 'border-violet-300/60 bg-violet-500/20 text-white'
+                                    ? 'border-indigo-300/60 bg-indigo-500/20 text-white'
                                     : 'border-white/10 bg-white/[0.04] text-slate-400 hover:text-white'
                                 }`}
                               >
@@ -402,7 +402,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                             sfx.tap();
                             setTuning((prev) => ({ ...prev, asciiEdgeBoost: e.target.checked }));
                           }}
-                          className="h-3.5 w-3.5 accent-violet-400 cursor-pointer"
+                          className="h-3.5 w-3.5 accent-indigo-400 cursor-pointer"
                         />
                       </label>
 
@@ -535,7 +535,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               onMouseEnter={() => onCursorModeChange('view')}
               onMouseLeave={() => onCursorModeChange('default')}
               style={{ transform: 'perspective(900px) rotateY(-15deg) rotateZ(-1.5deg)' }}
-              className="pointer-events-auto w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-violet-300/50 transition-colors cursor-pointer"
+              className="pointer-events-auto w-56 rounded-2xl border border-white/15 bg-[#0b0e1a]/70 p-2 text-left backdrop-blur-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] hover:border-indigo-300/50 transition-colors cursor-pointer"
             >
               <div className="relative h-24 w-full overflow-hidden rounded-xl">
                 <ProjectVisual

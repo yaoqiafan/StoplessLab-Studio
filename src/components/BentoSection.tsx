@@ -155,7 +155,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
         >
           <div className="relative mb-5 sm:mb-6 flex h-52 sm:h-56 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070912]">
             <div className="absolute inset-0 bg-[radial-gradient(circle_at_35%_25%,rgba(129,140,248,0.45),transparent_55%),radial-gradient(circle_at_75%_80%,rgba(56,189,248,0.35),transparent_55%)]" />
-            <div className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-full p-[2px] bg-gradient-to-br from-sky-300/60 via-indigo-400/40 to-fuchsia-400/50 shadow-[0_0_55px_rgba(129,140,248,0.45)]">
+            <div className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-full p-[2px] bg-gradient-to-br from-sky-300/60 via-indigo-400/40 to-sky-400/50 shadow-[0_0_55px_rgba(129,140,248,0.45)]">
               <img
                 src="/avatar.svg"
                 alt={`${profile.ownerName} · ${profile.brandCn}`}
@@ -393,7 +393,7 @@ export const BentoSection: React.FC<BentoSectionProps> = ({
                   }}
                   className={`w-1 rounded-full transition-colors ${
                     audioPlaying
-                      ? 'bg-gradient-to-t from-indigo-500 via-violet-300 to-sky-300'
+                      ? 'bg-gradient-to-t from-indigo-500 via-indigo-300 to-sky-300'
                       : 'bg-slate-600/60'
                   }`}
                 />

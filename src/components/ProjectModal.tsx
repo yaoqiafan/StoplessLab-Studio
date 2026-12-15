@@ -248,7 +248,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
               <div className="space-y-4 border-t border-white/10 pt-5">
                 {project.ecosystemNote && (
-                  <div className="inline-flex items-center gap-2 rounded-2xl sm:rounded-full border border-violet-400/30 bg-violet-500/12 px-3.5 py-1.5 text-xs text-violet-200">
+                  <div className="inline-flex items-center gap-2 rounded-2xl sm:rounded-full border border-indigo-400/30 bg-indigo-500/12 px-3.5 py-1.5 text-xs text-indigo-200">
                     <Link2 className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       {pick('生态定位：', 'Ecosystem: ')}

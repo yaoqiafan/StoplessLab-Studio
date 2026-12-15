@@ -284,7 +284,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 /* 已登录账号面板 */
                 <div className="space-y-4">
                   <div className="flex items-center gap-3.5 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-400/40 via-sky-400/30 to-violet-400/40 border border-white/20 text-lg font-bold text-white uppercase">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-400/40 via-sky-400/30 to-indigo-400/40 border border-white/20 text-lg font-bold text-white uppercase">
                       {(user.displayName || user.username).slice(0, 1)}
                     </div>
                     <div className="min-w-0 flex-1">

@@ -20,7 +20,7 @@ interface BurstParticle {
   color: string;
 }
 
-const COLORS = ['#38BDF8', '#818CF8', '#C084FC', '#34D399', '#FDE68A'];
+const COLORS = ['#38BDF8', '#818CF8', '#A5B4FC', '#7DD3FC', '#E0E7FF'];
 
 /**
  * 访客能量脉冲共鸣按钮（物理光粒微爆 + 滚筒数字 Odometer + 陶瓷晶振音效）
@@ -69,7 +69,7 @@ export const PulseReactionButton: React.FC<PulseReactionButtonProps> = ({
       }
       className={`press-tactile relative inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-medium cursor-pointer select-none ${
         active
-          ? 'border-sky-300/45 bg-gradient-to-r from-indigo-500/20 via-sky-500/18 to-violet-500/20 text-sky-100 shadow-[0_0_24px_rgba(56,189,248,0.25)]'
+          ? 'border-sky-300/45 bg-gradient-to-r from-indigo-500/20 via-sky-500/18 to-indigo-500/20 text-sky-100 shadow-[0_0_24px_rgba(56,189,248,0.25)]'
           : 'border-white/14 bg-white/[0.05] text-slate-200 hover:border-sky-300/40 hover:bg-white/10 hover:text-white'
       }`}
     >

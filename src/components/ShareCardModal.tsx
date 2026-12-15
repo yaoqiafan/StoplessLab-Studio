@@ -476,7 +476,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
                   </div>
 
                   <div className="relative flex flex-col items-center">
-                    <div className="h-20 w-20 rounded-full p-[2px] bg-gradient-to-br from-sky-300/60 via-indigo-400/50 to-fuchsia-400/50 shadow-[0_0_40px_rgba(99,102,241,0.45)]">
+                    <div className="h-20 w-20 rounded-full p-[2px] bg-gradient-to-br from-sky-300/60 via-indigo-400/50 to-sky-400/50 shadow-[0_0_40px_rgba(99,102,241,0.45)]">
                       <img
                         src="/avatar.svg"
                         alt="StoplessLab"
@@ -486,7 +486,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ open, onClose, o
                     <h4 className="font-display mt-3 text-2xl font-extrabold tracking-tight text-white">
                       STOPLESSLAB
                     </h4>
-                    <p className="text-xs font-semibold text-transparent bg-clip-text bg-gradient-to-r from-sky-200 via-indigo-200 to-fuchsia-200">
+                    <p className="text-xs font-semibold text-transparent bg-clip-text bg-gradient-to-r from-sky-200 via-indigo-200 to-sky-100">
                       无限实验室 · Studio
                     </p>
                     <p className="mt-1 text-[10px] text-slate-400">

@@ -57,7 +57,7 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
             <h2 className="font-display mt-3 text-2xl sm:text-5xl font-bold tracking-tight text-white">
               {pick('有酷炫的想法？', 'Got an ambitious idea?')}
               <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-200 via-sky-200 to-violet-300">
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-200 via-sky-200 to-indigo-300">
                 {pick('一起把它做出来。', "Let's build it together.")}
               </span>
             </h2>
@@ -71,7 +71,7 @@ export const FooterSection: React.FC<FooterSectionProps> = ({
               transition={{ type: 'spring', stiffness: 420, damping: 30 }}
               className={`press-tactile inline-flex max-w-full items-center gap-2.5 rounded-full px-5 sm:px-6 py-3 sm:py-3.5 text-xs sm:text-sm font-semibold hover:-translate-y-0.5 cursor-pointer ${
                 emailCopied
-                  ? 'bg-gradient-to-r from-emerald-200 via-white to-teal-200 text-[#042318] shadow-[0_0_36px_rgba(52,211,153,0.45)]'
+                  ? 'bg-gradient-to-r from-emerald-200 via-white to-emerald-100 text-[#042318] shadow-[0_0_36px_rgba(52,211,153,0.45)]'
                   : 'bg-gradient-to-r from-indigo-200 via-white to-sky-200 text-[#05060B] shadow-[0_0_36px_rgba(129,140,248,0.4)]'
               }`}
             >

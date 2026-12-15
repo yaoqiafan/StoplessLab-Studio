@@ -185,7 +185,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           ? pick('关闭深空氛围合成音景', 'Mute Ambient Synth')
           : pick('开启深空氛围合成音景（含 3D 声画同步）', 'Play Ambient Synth (3D Reactive)'),
         hint: 'WebAudio',
-        icon: <Volume2 className="h-4 w-4 text-violet-300" />,
+        icon: <Volume2 className="h-4 w-4 text-indigo-300" />,
         run: () => {
           onToggleAudio();
           onClose();

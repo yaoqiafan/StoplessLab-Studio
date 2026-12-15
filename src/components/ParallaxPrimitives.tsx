@@ -95,13 +95,11 @@ export const ParallaxMediaFrame: React.FC<ParallaxMediaFrameProps> = ({
   );
 };
 
-type AccentTone = 'indigo' | 'sky' | 'emerald' | 'violet';
+type AccentTone = 'indigo' | 'sky';
 
 const ACCENT_HALOS: Record<AccentTone, string> = {
   indigo: 'bg-[radial-gradient(circle_at_center,rgba(99,102,241,0.2),transparent_70%)]',
   sky: 'bg-[radial-gradient(circle_at_center,rgba(56,189,248,0.18),transparent_70%)]',
-  emerald: 'bg-[radial-gradient(circle_at_center,rgba(16,185,129,0.16),transparent_70%)]',
-  violet: 'bg-[radial-gradient(circle_at_center,rgba(167,139,250,0.2),transparent_70%)]',
 };
 
 interface SectionWatermarkProps {
