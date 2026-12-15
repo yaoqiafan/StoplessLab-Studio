@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion, useMotionValue, useSpring } from 'framer-motion';
+import { motion, useMotionValue, useReducedMotion, useSpring } from 'framer-motion';
 
 export type CursorMode = 'default' | 'drag3d' | 'view' | 'play';
 
@@ -16,6 +16,8 @@ export const CustomCursor: React.FC<CustomCursorProps> = ({ mode }) => {
 
   const springX = useSpring(mouseX, { stiffness: 380, damping: 32, mass: 0.4 });
   const springY = useSpring(mouseY, { stiffness: 380, damping: 32, mass: 0.4 });
+  // 系统开启「减少动态效果」时光标标签直接跟手，不做弹簧拖尾
+  const reduced = useReducedMotion();
 
   useEffect(() => {
     const finePointer = window.matchMedia('(pointer: fine)').matches;
@@ -47,8 +49,8 @@ export const CustomCursor: React.FC<CustomCursorProps> = ({ mode }) => {
     <motion.div
       aria-hidden="true"
       style={{
-        x: springX,
-        y: springY,
+        x: reduced ? mouseX : springX,
+        y: reduced ? mouseY : springY,
       }}
       animate={{
         opacity: visible ? 1 : 0,

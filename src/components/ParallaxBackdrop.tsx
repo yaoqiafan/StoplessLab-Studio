@@ -51,10 +51,10 @@ export const ParallaxBackdrop: React.FC = () => {
         className="absolute -right-28 top-[34%] h-[480px] w-[480px] rounded-full bg-[radial-gradient(circle_at_center,rgba(56,189,248,0.14),transparent_68%)] blur-3xl"
       />
 
-      {/* 中景光晕 3：深紫氛围光 */}
+      {/* 中景光晕 3：靛蓝氛围光 */}
       <motion.div
         style={{ y: orbVioletY, willChange: 'transform' }}
-        className="absolute left-[22%] top-[72%] h-[440px] w-[440px] rounded-full bg-[radial-gradient(circle_at_center,rgba(167,139,250,0.13),transparent_68%)] blur-3xl"
+        className="absolute left-[22%] top-[72%] h-[440px] w-[440px] rounded-full bg-[radial-gradient(circle_at_center,rgba(129,140,248,0.12),transparent_68%)] blur-3xl"
       />
 
       {/* 极细光学轨道环（桌面端呈现轻盈空间纵深） */}

@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronRight, Radio, Send, Sparkles, X } from 'lucide-react';
 import { useLocale } from '../i18n/LocaleContext';
 import { sfx } from '../utils/sfx';
+import { usePageActive } from '../hooks/usePageActive';
 
 interface RadioSignalItem {
   id: number;
@@ -39,6 +40,9 @@ export const RadioSignalWall: React.FC<RadioSignalWallProps> = ({ onNotify }) =>
   const [city, setCity] = useState('');
   const [color, setColor] = useState(SIGNAL_COLORS[0]);
   const [sending, setSending] = useState(false);
+  const wallRef = useRef<HTMLDivElement>(null);
+  // 滚出屏幕或切到后台时停止轮播
+  const active = usePageActive(wallRef);
 
   useEffect(() => {
     let alive = true;
@@ -57,12 +61,12 @@ export const RadioSignalWall: React.FC<RadioSignalWallProps> = ({ onNotify }) =>
 
   // 每 5.5 秒柔和切换下一条深空访客电波
   useEffect(() => {
-    if (signals.length <= 1 || composerOpen) return;
+    if (signals.length <= 1 || composerOpen || !active) return;
     const t = window.setInterval(() => {
       setActiveIdx((i) => (i + 1) % signals.length);
     }, 5500);
     return () => window.clearInterval(t);
-  }, [composerOpen, signals.length]);
+  }, [active, composerOpen, signals.length]);
 
   const current = signals[activeIdx % Math.max(1, signals.length)] ?? FALLBACK_SIGNALS[0];
 
@@ -122,7 +126,7 @@ export const RadioSignalWall: React.FC<RadioSignalWallProps> = ({ onNotify }) =>
   };
 
   return (
-    <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3 backdrop-blur-md">
+    <div ref={wallRef} className="mt-6 rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3 backdrop-blur-md">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         {/* 左侧：实时轮播信号条 */}
         <div className="flex min-w-0 flex-1 items-center gap-2.5">

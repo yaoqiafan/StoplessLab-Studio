@@ -459,6 +459,14 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
       }
     });
 
+    // 切回标签页时：动画从离开处接着播（不跳一大段），并让性能监测重新预热，避免把这一帧算作掉帧
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      clock.elapsedTime -= clock.getDelta();
+      perfWarmup = PERF_WARMUP_FRAMES;
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const animate = () => {
       if (scenePaused || disposed) {
         rafId = 0;
@@ -572,6 +580,7 @@ export const LiquidSculptureCanvas: React.FC<LiquidSculptureCanvasProps> = ({
       switchModelFnRef.current = null;
       window.cancelAnimationFrame(rafId);
       offScenePause();
+      document.removeEventListener('visibilitychange', onVisibility);
       window.clearTimeout(backdropTimer);
       observer.disconnect();
       resizeObserver.disconnect();

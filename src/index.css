@@ -467,6 +467,12 @@
   .conic-glow-card::after {
     animation: none;
   }
+  /* 在线状态点、加载占位这类循环闪动；加载中的旋转图标保留，用来表示还在进行 */
+  .animate-ping,
+  .animate-pulse,
+  .animate-bounce {
+    animation: none;
+  }
   .press-tactile:active:not(:disabled) {
     scale: 1;
   }
