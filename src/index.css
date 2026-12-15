@@ -15,6 +15,7 @@
     background-color: var(--bg-obsidian);
     color: #f8fafc;
     font-family:
+      'Inter Variable',
       'Inter',
       'SF Pro Display',
       'PingFang SC',
@@ -55,6 +56,7 @@
   font-family:
     'SF Pro Display',
     'Segoe UI',
+    'Inter Variable',
     'Inter',
     'PingFang SC',
     system-ui,
@@ -63,7 +65,7 @@
 }
 
 .font-mono-tabular {
-  font-family: 'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', ui-monospace, monospace;
+  font-family: 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -236,7 +238,7 @@
 }
 
 .vault-rich-doc .ProseMirror code {
-  font-family: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+  font-family: 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
   font-size: 0.8rem;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.1);

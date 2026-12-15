@@ -112,6 +112,10 @@ function stoplessPwaPrecachePlugin(): Plugin {
         if (fileName.startsWith('assets/hugeImage.worker-') && fileName.endsWith('.js')) {
           addAsset(fileName);
         }
+        // 4. 自带字体的拉丁子集（中文走系统字体），离线打开阅读器时字形保持一致
+        if (/^assets\/(inter|jetbrains-mono)-latin-wght-normal-[\w-]+\.woff2$/.test(fileName)) {
+          addAsset(fileName);
+        }
       }
 
       precacheAssets = Array.from(collected).sort();
